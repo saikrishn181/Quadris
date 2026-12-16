@@ -1,26 +1,23 @@
-"""Headless PySide6 unit tests for interface/settings.py."""
+"""Unit tests for interface/settings.py helpers."""
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 import tempfile
 import unittest
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-
-from PySide6.QtWidgets import QApplication
-
-from config.settings import Settings, load_settings
-from interface.settings import SettingsDialog, format_allowed_apps_text, parse_allowed_apps_text
+from config.settings import Settings, SettingsError, load_settings
+from interface.settings import (
+    build_settings_from_payload,
+    format_allowed_apps_text,
+    parse_allowed_apps_text,
+    persist_updated_settings,
+    test_model_connection,
+)
 
 
 class TestInterfaceSettings(unittest.TestCase):
-    """Tests for SettingsDialog load, save, test connection, and validation."""
-
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.app = QApplication.instance() or QApplication([])
+    """Tests for settings form parsing, validation, connection test, and persistence."""
 
     def test_apps_text_round_trip(self) -> None:
         """Verify formatting and parsing Name=executable lines."""
@@ -28,22 +25,31 @@ class TestInterfaceSettings(unittest.TestCase):
         text = format_allowed_apps_text(apps)
         self.assertEqual(parse_allowed_apps_text(text), apps)
 
-    def test_load_save_and_test_connection(self) -> None:
-        """Verify SettingsDialog tests connection and saves updated settings to JSON and SQLite."""
+        with self.assertRaises(SettingsError):
+            parse_allowed_apps_text("invalid-line-without-equals")
+
+    def test_build_test_and_persist_settings(self) -> None:
+        """Verify Settings update, connection check, and JSON + SQLite persistence."""
         with tempfile.TemporaryDirectory() as tmp_dir:
             cfg_path = Path(tmp_dir) / "settings.json"
             db_path = Path(tmp_dir) / "quadris.db"
-            initial = Settings(allowed_folders=[tmp_dir], voice_speed=185, voice_muted=False)
-            dialog = SettingsDialog(settings=initial, config_path=cfg_path, db_path=db_path)
+            base = Settings(allowed_folders=[tmp_dir])
 
-            dialog.on_test_connection()
-            self.assertIn("working", dialog.test_status_label.text().lower())
+            updated = build_settings_from_payload(
+                base,
+                {
+                    "ai_provider": "mock",
+                    "voice_speed": 220,
+                    "voice_muted": True,
+                    "save_history_enabled": False,
+                    "allowed_apps_text": "Notepad=notepad.exe",
+                },
+            )
+            ok, msg = test_model_connection(updated)
+            self.assertTrue(ok)
+            self.assertIn("working", msg.lower())
 
-            dialog.voice_speed_spin.setValue(220)
-            dialog.voice_muted_check.setChecked(True)
-            dialog.save_history_check.setChecked(False)
-            dialog.on_save()
-
+            persist_updated_settings(updated, config_path=cfg_path, db_path=db_path)
             loaded = load_settings(cfg_path)
             self.assertEqual(loaded.voice_speed, 220)
             self.assertTrue(loaded.voice_muted)

@@ -1,7 +1,7 @@
 # Quadris v1 Python dependencies
 # Approved libraries (purpose, license, approximate size reviewed):
-PySide6-Essentials>=6.7.0  # LGPLv3 (~40-60 MB): Qt6 desktop UI (QtCore/QtGui/QtWidgets)
-numpy>=1.26.0              # BSD-3-Clause (~15-20 MB): in-memory float32 audio buffers
-sounddevice>=0.4.6         # MIT (~1 MB): push-to-talk microphone capture in RAM
-faster-whisper>=1.0.0      # MIT (~1.1 MB + ctranslate2 ~35-45 MB): local offline English STT
-pyttsx3>=2.90              # MPL-2.0 (~KB + Windows SAPI5): offline spoken replies
+pywebview>=5.0         # BSD-3-Clause (~500 KB-1 MB): native Windows WebView2 window for HTML/CSS/JS UI
+numpy>=1.26.0          # BSD-3-Clause (~15-20 MB): in-memory float32 audio buffers
+sounddevice>=0.4.6     # MIT (~1 MB): push-to-talk microphone capture in RAM
+faster-whisper>=1.0.0  # MIT (~1.1 MB + ctranslate2 ~35-45 MB): local offline English STT
+pyttsx3>=2.90          # MPL-2.0 (~KB + Windows SAPI5): offline spoken replies

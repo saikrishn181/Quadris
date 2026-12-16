@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-eval'; img-src 'self' data:; connect-src 'none';" />
+  <title>Quadris</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="ambient-glow ambient-one" aria-hidden="true"></div>
+  <div class="ambient-glow ambient-two" aria-hidden="true"></div>
+
+  <div class="app-shell">
+    <!-- Top Glass Bar -->
+    <header class="top-bar glass-panel">
+      <div class="brand-group">
+        <div class="brand-orb" aria-hidden="true"></div>
+        <div class="brand-meta">
+          <h1 class="brand-title">Quadris</h1>
+          <div class="pill-row">
+            <span id="model-pill" class="meta-pill">Model: mock</span>
+            <span id="status-pill" class="status-pill status-ready">
+              <span class="status-dot"></span>
+              <span id="status-text">Ready</span>
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <div class="top-actions">
+        <label class="switch-control" title="Save conversation history to SQLite">
+          <input id="save-history-toggle" type="checkbox" checked />
+          <span class="switch-track"><span class="switch-thumb"></span></span>
+          <span class="switch-label">Save History</span>
+        </label>
+        <button id="view-history-btn" class="glass-btn" type="button">History</button>
+        <button id="delete-history-btn" class="glass-btn glass-btn-subtle" type="button">Clear</button>
+        <button id="settings-btn" class="glass-btn" type="button">Settings</button>
+      </div>
+    </header>
+
+    <!-- Main Workspace: Chat + Action Log Drawer -->
+    <main class="workspace">
+      <section class="chat-panel glass-panel">
+        <div id="recording-banner" class="recording-banner hidden" role="status">
+          <span class="rec-dot"></span>
+          <span>Recording (Push-to-Talk ON) — Click Microphone again to transcribe</span>
+        </div>
+
+        <div id="chat-stream" class="chat-stream" aria-live="polite">
+          <div id="empty-state" class="empty-state">
+            <div class="empty-icon" aria-hidden="true">Q</div>
+            <h2>Ready when you are</h2>
+            <p>Type a command or tap Microphone to speak in English.</p>
+            <div class="suggestion-row">
+              <button class="chip-btn" type="button" data-prompt="open notepad">Open Notepad</button>
+              <button class="chip-btn" type="button" data-prompt="search files notes">Search Files</button>
+              <button class="chip-btn" type="button" data-prompt="web search Python 3.12">Web Search</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Floating Input Capsule -->
+        <footer class="input-dock glass-inset">
+          <input
+            id="chat-input"
+            class="chat-input"
+            type="text"
+            placeholder="Ask Quadris or type a command..."
+            autocomplete="off"
+          />
+          <button id="mic-btn" class="icon-btn mic-btn" type="button" title="Push-to-Talk Microphone" aria-pressed="false">
+            Mic
+          </button>
+          <button id="send-btn" class="primary-btn" type="button">Send</button>
+          <button id="stop-btn" class="danger-btn" type="button">Stop</button>
+        </footer>
+      </section>
+
+      <aside class="log-panel glass-panel">
+        <div class="panel-header">
+          <h2>Action Log</h2>
+          <span id="log-count" class="count-badge">0</span>
+        </div>
+        <div id="action-log-list" class="action-log-list">
+          <div class="log-empty">No actions recorded yet.</div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Confirmation Modal (defaults to No) -->
+  <div id="confirm-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+    <div class="modal-sheet glass-panel">
+      <h3 id="confirm-title">Confirm Action</h3>
+      <p id="confirm-message" class="modal-message"></p>
+      <div class="modal-actions">
+        <button id="confirm-no-btn" class="glass-btn" type="button">No (Cancel)</button>
+        <button id="confirm-yes-btn" class="primary-btn" type="button">Yes, Allow</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- History Viewer Modal -->
+  <div id="history-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="history-title">
+    <div class="modal-sheet modal-wide glass-panel">
+      <div class="modal-header">
+        <h3 id="history-title">Saved Conversation History</h3>
+        <button id="history-close-btn" class="glass-btn" type="button">Close</button>
+      </div>
+      <div id="history-list" class="history-list"></div>
+    </div>
+  </div>
+
+  <!-- Settings Modal -->
+  <div id="settings-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <div class="modal-sheet modal-wide glass-panel">
+      <div class="modal-header">
+        <h3 id="settings-title">Settings</h3>
+        <button id="settings-close-btn" class="glass-btn" type="button">Cancel</button>
+      </div>
+
+      <form id="settings-form" class="settings-form">
+        <div class="form-grid">
+          <label class="form-field">
+            <span>Model Provider</span>
+            <select id="set-provider">
+              <option value="mock">mock</option>
+              <option value="ollama">ollama</option>
+            </select>
+          </label>
+
+          <label class="form-field">
+            <span>Ollama Model</span>
+            <input id="set-ollama-model" type="text" placeholder="e.g. qwen2.5:7b (set after laptop specs)" />
+          </label>
+        </div>
+
+        <label class="form-field">
+          <span>Allowed Folders (one path per line)</span>
+          <textarea id="set-allowed-folders" rows="3"></textarea>
+        </label>
+
+        <label class="form-field">
+          <span>Allowed Apps (Name=executable, one per line)</span>
+          <textarea id="set-allowed-apps" rows="3"></textarea>
+        </label>
+
+        <div class="form-grid">
+          <label class="form-field">
+            <span>Voice Speed (<strong id="voice-speed-value">185</strong> wpm)</span>
+            <input id="set-voice-speed" type="range" min="80" max="400" step="5" value="185" />
+          </label>
+
+          <div class="form-toggles">
+            <label class="switch-control">
+              <input id="set-voice-muted" type="checkbox" />
+              <span class="switch-track"><span class="switch-thumb"></span></span>
+              <span class="switch-label">Mute Voice</span>
+            </label>
+            <label class="switch-control">
+              <input id="set-save-history" type="checkbox" checked />
+              <span class="switch-track"><span class="switch-thumb"></span></span>
+              <span class="switch-label">Save History</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="test-row">
+          <button id="test-conn-btn" class="glass-btn" type="button">Test Connection</button>
+          <span id="settings-status" class="settings-status"></span>
+        </div>
+
+        <div class="modal-actions">
+          <button id="settings-cancel-btn" class="glass-btn" type="button">Cancel</button>
+          <button id="settings-save-btn" class="primary-btn" type="submit">Save Settings</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

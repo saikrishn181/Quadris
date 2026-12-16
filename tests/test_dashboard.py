@@ -1,27 +1,26 @@
-"""Headless PySide6 unit tests for interface/dashboard.py."""
+"""Unit tests for interface/dashboard.py (QuadrisBridge and web assets)."""
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 import tempfile
-import time
+import threading
 import unittest
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-
-from PySide6.QtWidgets import QApplication
+import numpy as np
 
 from config.settings import Settings
 from core.ai_connector import MockConnector
 from core.brain import Brain
-from interface.dashboard import AppStatus, QuadrisDashboard
+from interface.dashboard import INDEX_HTML_PATH, QuadrisBridge, WEB_DIR
 from safety.action_log import ActionLog
+from voice.recorder import PushToTalkRecorder, SAMPLE_RATE_HZ
+from voice.speech_to_text import SpeechToTextEngine
 from voice.text_to_speech import SpeechSpeaker
 
 
 class _FakeSpeaker(SpeechSpeaker):
-    """Silent test speaker tracking speak/stop calls."""
+    """Silent test speaker tracking stop calls."""
 
     def __init__(self) -> None:
         super().__init__(muted=False)
@@ -31,120 +30,143 @@ class _FakeSpeaker(SpeechSpeaker):
         self.stopped = True
 
 
+class _FakeRecorder(PushToTalkRecorder):
+    """Fake recorder simulating push-to-talk audio in RAM."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._active = False
+
+    @property
+    def is_recording(self) -> bool:
+        return self._active
+
+    def start(self) -> None:
+        self._active = True
+
+    def stop_array(self) -> np.ndarray:
+        self._active = False
+        return 0.2 * np.sin(
+            2 * np.pi * 350.0 * np.arange(SAMPLE_RATE_HZ, dtype=np.float32) / SAMPLE_RATE_HZ
+        )
+
+    def cancel(self) -> None:
+        self._active = False
+
+
+class _FakeWhisperSegment:
+    text = "open notepad"
+    no_speech_prob = 0.01
+    avg_logprob = -0.1
+
+
+class _FakeWhisperModel:
+    def transcribe(self, audio: object, **kwargs: object) -> tuple[list[_FakeWhisperSegment], dict[str, str]]:
+        return [_FakeWhisperSegment()], {"language": "en"}
+
+
 class TestDashboard(unittest.TestCase):
-    """Tests for main window layout, Enter-to-send, busy lock, Stop, confirmation, and history."""
+    """Tests for QuadrisBridge events, confirmation flow, Stop, STT, and frontend assets."""
 
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.app = QApplication.instance() or QApplication([])
+    def test_frontend_assets_exist_and_have_no_external_cdns(self) -> None:
+        """Verify glossy HTML/CSS/JS frontend files exist and stay local-only."""
+        self.assertTrue(INDEX_HTML_PATH.is_file())
+        self.assertTrue((WEB_DIR / "styles.css").is_file())
+        self.assertTrue((WEB_DIR / "app.js").is_file())
+        html_text = INDEX_HTML_PATH.read_text(encoding="utf-8")
+        self.assertIn("styles.css", html_text)
+        self.assertIn("app.js", html_text)
+        self.assertNotIn("https://", html_text)
 
-    def _wait_until_ready(self, dashboard: QuadrisDashboard, timeout_sec: float = 2.0) -> None:
-        deadline = time.monotonic() + timeout_sec
-        while time.monotonic() < deadline:
-            self.app.processEvents()
-            if not dashboard._busy:
-                return
-            time.sleep(0.01)
-
-    def test_enter_sends_ignores_empty_and_updates_chat(self) -> None:
-        """Verify Enter sends non-empty messages, ignores blanks, and displays user + reply."""
+    def test_send_message_and_empty_ignored_and_confirmation_default_no(self) -> None:
+        """Verify bridge ignores blanks, runs Brain in background, and respects confirmation No."""
         with tempfile.TemporaryDirectory() as tmp_dir:
             db_path = Path(tmp_dir) / "quadris.db"
             settings = Settings(allowed_folders=[tmp_dir], voice_muted=True)
             connector = MockConnector()
-            connector.queue_text("Hi there!")
             action_log = ActionLog(db_path=db_path)
+            events: list[dict[str, object]] = []
+            done_event = threading.Event()
+
+            def collect_event(event: dict[str, object]) -> None:
+                events.append(event)
+                if event.get("type") == "status" and event.get("status") == "Ready" and any(
+                    e.get("type") == "chat_message" for e in events
+                ):
+                    done_event.set()
+
+            holder: dict[str, QuadrisBridge] = {}
             brain = Brain(
                 connector=connector,
                 settings=settings,
+                confirm_fn=lambda tool, args: holder["bridge"].request_user_confirmation(tool, args),
                 action_logger=action_log.record,
                 db_path=db_path,
             )
-
-            dashboard = QuadrisDashboard(
+            bridge = QuadrisBridge(
                 settings=settings,
                 brain=brain,
                 action_log=action_log,
                 speaker=_FakeSpeaker(),
                 db_path=db_path,
+                emit_event=collect_event,
             )
+            holder["bridge"] = bridge
 
-            # Empty input must be ignored when Enter is pressed.
-            dashboard.input_box.setText("   ")
-            dashboard.input_box.returnPressed.emit()
-            self.app.processEvents()
-            self.assertEqual(dashboard.chat_transcript.toPlainText().strip(), "")
+            # Blank message ignored
+            self.assertFalse(bridge.send_message("   ")["ok"])
 
-            dashboard.input_box.setText("Hello Quadris")
-            dashboard.input_box.returnPressed.emit()
-            self._wait_until_ready(dashboard)
-
-            transcript = dashboard.chat_transcript.toPlainText()
-            self.assertIn("You:", transcript)
-            self.assertIn("Hello Quadris", transcript)
-            self.assertIn("Quadris:", transcript)
-            self.assertIn("Hi there!", transcript)
-            self.assertEqual(dashboard.status_label.text(), AppStatus.READY.value)
-
-    def test_stop_cancels_speech_and_pending_request_and_confirmation_respects_no(self) -> None:
-        """Verify Stop cancels speaker & busy state, and confirmation dialog denies safely."""
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            db_path = Path(tmp_dir) / "quadris.db"
-            settings = Settings(allowed_folders=[tmp_dir], voice_muted=True)
-            connector = MockConnector()
-            action_log = ActionLog(db_path=db_path)
-            speaker = _FakeSpeaker()
-
-            holder: dict[str, QuadrisDashboard] = {}
-            brain = Brain(
-                connector=connector,
-                settings=settings,
-                confirm_fn=lambda tool, args: holder["dash"].request_user_confirmation(tool, args),
-                action_logger=action_log.record,
-                db_path=db_path,
-            )
-            dashboard = QuadrisDashboard(
-                settings=settings,
-                brain=brain,
-                action_log=action_log,
-                speaker=speaker,
-                db_path=db_path,
-                confirm_dialog_fn=lambda summary: False,
-            )
-            holder["dash"] = dashboard
-
-            target = Path(tmp_dir) / "BlockedFolder"
+            # Sensitive create_folder asks confirmation; deny it via resolve_confirmation(..., False)
+            target = Path(tmp_dir) / "ShouldNotExist"
             connector.queue_tool_request("create_folder", {"path": str(target)})
             connector.queue_text("Cancelled folder creation.")
-            dashboard.input_box.setText("create folder")
-            dashboard.on_send_clicked()
-            self._wait_until_ready(dashboard)
 
+            def auto_deny_listener(event: dict[str, object]) -> None:
+                collect_event(event)
+                if event.get("type") == "confirm_request":
+                    bridge.resolve_confirmation(int(event["confirm_id"]), False)
+
+            bridge._emit_override = auto_deny_listener
+            self.assertTrue(bridge.send_message("make a folder")["ok"])
+            self.assertTrue(done_event.wait(timeout=3.0))
             self.assertFalse(target.exists())
-            self.assertGreaterEqual(dashboard.action_log_list.count(), 1)
+            self.assertTrue(
+                any(e.get("type") == "chat_message" and "Cancelled" in str(e.get("text")) for e in events)
+            )
 
-            dashboard._set_busy(True)
-            dashboard.on_stop_clicked()
-            self.assertTrue(speaker.stopped)
-            self.assertFalse(dashboard._busy)
-            self.assertTrue(dashboard.send_button.isEnabled())
-            self.assertEqual(dashboard.status_label.text(), AppStatus.READY.value)
-
-    def test_save_history_switch_toggles_brain_setting(self) -> None:
-        """Verify Save History checkbox updates settings and Brain persistence flag."""
+    def test_push_to_talk_stt_and_stop_all(self) -> None:
+        """Verify mic toggle emits stt_text and stop_all halts speaker and recording."""
         with tempfile.TemporaryDirectory() as tmp_dir:
             db_path = Path(tmp_dir) / "quadris.db"
             settings = Settings(allowed_folders=[tmp_dir], voice_muted=True)
-            action_log = ActionLog(db_path=db_path)
-            brain = Brain(connector=MockConnector(), settings=settings, db_path=db_path)
-            dashboard = QuadrisDashboard(
+            events: list[dict[str, object]] = []
+            stt_done = threading.Event()
+
+            def on_event(event: dict[str, object]) -> None:
+                events.append(event)
+                if event.get("type") == "stt_text":
+                    stt_done.set()
+
+            speaker = _FakeSpeaker()
+            recorder = _FakeRecorder()
+            stt = SpeechToTextEngine(model_factory=lambda *a, **kw: _FakeWhisperModel())
+            bridge = QuadrisBridge(
                 settings=settings,
-                brain=brain,
-                action_log=action_log,
-                speaker=_FakeSpeaker(),
+                brain=Brain(connector=MockConnector(), settings=settings, db_path=db_path),
+                action_log=ActionLog(db_path=db_path),
+                recorder=recorder,
+                stt_engine=stt,
+                speaker=speaker,
                 db_path=db_path,
+                emit_event=on_event,
             )
 
-            dashboard.save_history_switch.setChecked(False)
-            self.app.processEvents()
-            self.assertFalse(settings.save_history_enabled)
+            start_res = bridge.toggle_microphone()
+            self.assertTrue(start_res["recording"])
+            stop_res = bridge.toggle_microphone()
+            self.assertFalse(stop_res["recording"])
+            self.assertTrue(stt_done.wait(timeout=3.0))
+            self.assertTrue(any(e.get("type") == "stt_text" and e.get("text") == "open notepad" for e in events))
+
+            bridge.stop_all()
+            self.assertTrue(speaker.stopped)
