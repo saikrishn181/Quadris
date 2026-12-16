@@ -1,0 +1,2 @@
+# Quadris v1 Python dependencies.
+# Third-party libraries are added only after reviewing purpose, license, and size (see AGENTS.md).
