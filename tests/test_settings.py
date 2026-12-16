@@ -13,6 +13,7 @@ from config.settings import (
     DEFAULT_AI_PROVIDER,
     DEFAULT_HISTORY_LIMIT,
     DEFAULT_OLLAMA_MODEL,
+    DEFAULT_SAVE_HISTORY_ENABLED,
     DEFAULT_STT_MODEL_SIZE,
     DEFAULT_SYSTEM_PROMPT,
     DEFAULT_TIMEOUT_SECONDS,
@@ -47,6 +48,8 @@ class TestConfigSettings(unittest.TestCase):
         self.assertEqual(settings.voice_speed, DEFAULT_VOICE_SPEED)
         self.assertEqual(settings.voice_muted, DEFAULT_VOICE_MUTED)
         self.assertEqual(settings.stt_model_size, DEFAULT_STT_MODEL_SIZE)
+        self.assertEqual(settings.save_history_enabled, DEFAULT_SAVE_HISTORY_ENABLED)
+        self.assertTrue(settings.save_history_enabled)
 
     def test_load_and_save_settings(self) -> None:
         """Verify settings round-trip save and load using JSON."""
@@ -60,6 +63,7 @@ class TestConfigSettings(unittest.TestCase):
                 allowed_folders=[tmp_dir],
                 voice_speed=210,
                 voice_muted=True,
+                save_history_enabled=False,
             )
             save_settings(custom, config_file)
             with patch.dict(os.environ, {}, clear=True):
@@ -70,6 +74,7 @@ class TestConfigSettings(unittest.TestCase):
             self.assertEqual(loaded.allowed_folders, [tmp_dir])
             self.assertEqual(loaded.voice_speed, 210)
             self.assertTrue(loaded.voice_muted)
+            self.assertFalse(loaded.save_history_enabled)
 
     def test_env_overrides_loaded_settings(self) -> None:
         """Verify environment variables override saved values."""

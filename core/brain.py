@@ -4,11 +4,19 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from config.settings import Settings
 from core.ai_connector import AIConnector, AIResponse, ToolRequest
 from core.tools import get_approved_tools, get_default_handlers, match_rule_command
+from database.database import (
+    delete_conversation_history,
+    fetch_all_conversation,
+    fetch_recent_conversation,
+    initialize_database,
+    save_conversation_message,
+)
 from safety.action_log import record_action
 from safety.permissions import requires_confirmation, validate_tool_request
 
@@ -60,6 +68,7 @@ class Brain:
         tool_executor: ToolExecutor | None = None,
         action_logger: ActionLogger | None = None,
         max_tool_steps: int = MAX_TOOL_STEPS,
+        db_path: Path | None = None,
     ) -> None:
         """Initialize the conversation brain with replaceable backend and policy hooks."""
         if max_tool_steps <= 0:
@@ -73,7 +82,40 @@ class Brain:
         self._tool_executor = tool_executor or self._execute_default_handler
         self._action_logger = action_logger or record_action
         self._max_tool_steps = max_tool_steps
+        self._db_path = db_path
         self._history: list[dict[str, Any]] = []
+
+        if self._db_path is not None:
+            initialize_database(self._db_path)
+            self._history = self._load_recent_model_messages()
+
+    def _load_recent_model_messages(self) -> list[dict[str, Any]]:
+        """Load only the latest settings.history_limit messages from SQLite."""
+        if self._db_path is None:
+            return []
+        rows = fetch_recent_conversation(self._db_path, limit=self._settings.history_limit)
+        messages: list[dict[str, Any]] = []
+        for row in rows:
+            msg: dict[str, Any] = {"role": row["role"], "content": row["content"]}
+            if "tool_name" in row:
+                msg["name"] = row["tool_name"]
+            if "tool_request" in row:
+                msg["tool_request"] = row["tool_request"]
+            messages.append(msg)
+        return messages
+
+    def _persist_new_messages(self, new_messages: list[dict[str, Any]]) -> None:
+        """Persist new turn messages to SQLite only when saving is enabled."""
+        if self._db_path is None or not self._settings.save_history_enabled:
+            return
+        for msg in new_messages:
+            save_conversation_message(
+                self._db_path,
+                role=str(msg["role"]),
+                content=str(msg.get("content", "")),
+                tool_name=msg.get("name"),
+                tool_request=msg.get("tool_request"),
+            )
 
     def _execute_default_handler(self, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         """Execute an approved tool using the default computer/ handler."""
@@ -87,8 +129,25 @@ class Brain:
         """Return a shallow copy of stored non-system conversation messages."""
         return list(self._history)
 
+    def set_save_history_enabled(self, enabled: bool) -> None:
+        """Toggle whether conversation history is saved to SQLite."""
+        self._settings.save_history_enabled = bool(enabled)
+
+    def get_saved_history(self) -> list[dict[str, Any]]:
+        """Return all saved conversation messages from SQLite (or in-memory history)."""
+        if self._db_path is None:
+            return list(self._history)
+        return fetch_all_conversation(self._db_path)
+
+    def clear_saved_history(self) -> int:
+        """Delete saved conversation history from SQLite and clear in-memory history."""
+        self._history.clear()
+        if self._db_path is None:
+            return 0
+        return delete_conversation_history(self._db_path)
+
     def clear_history(self) -> None:
-        """Clear all stored conversation history."""
+        """Clear in-memory conversation history."""
         self._history.clear()
 
     def _approved_tool_names(self) -> set[str]:
@@ -108,7 +167,7 @@ class Brain:
         return list(messages[-limit:])
 
     def _build_model_messages(self, pending_history: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Prepend the system prompt to the trimmed conversation history."""
+        """Prepend the system prompt to the trimmed recent conversation history."""
         trimmed = self._trim_history(pending_history)
         return [{"role": "system", "content": self._settings.system_prompt}, *trimmed]
 
@@ -177,10 +236,12 @@ class Brain:
     def _handle_rule_command(self, user_text: str, request: ToolRequest) -> BrainReply:
         """Execute a simple rule-matched command without calling the model, via safety checks."""
         record = self._run_single_tool(request)
-        pending_history = list(self._history)
-        pending_history.append({"role": "user", "content": user_text})
-        pending_history.append({"role": "assistant", "content": record.output})
-        self._history = self._trim_history(pending_history)
+        new_messages = [
+            {"role": "user", "content": user_text},
+            {"role": "assistant", "content": record.output},
+        ]
+        self._persist_new_messages(new_messages)
+        self._history = self._trim_history([*self._history, *new_messages])
         return BrainReply(
             ok=record.ok,
             text=record.output,
@@ -203,8 +264,8 @@ class Brain:
         if rule_request is not None:
             return self._handle_rule_command(cleaned_text, rule_request)
 
-        pending_history = list(self._history)
-        pending_history.append({"role": "user", "content": cleaned_text})
+        new_messages: list[dict[str, Any]] = [{"role": "user", "content": cleaned_text}]
+        pending_history = [*self._history, *new_messages]
         executed_results: list[ToolExecutionRecord] = []
         steps_used = 0
 
@@ -231,7 +292,10 @@ class Brain:
                 )
 
             if response.text is not None:
-                pending_history.append({"role": "assistant", "content": response.text})
+                assistant_msg = {"role": "assistant", "content": response.text}
+                new_messages.append(assistant_msg)
+                pending_history.append(assistant_msg)
+                self._persist_new_messages(new_messages)
                 self._history = self._trim_history(pending_history)
                 return BrainReply(
                     ok=True,
@@ -247,7 +311,10 @@ class Brain:
                 stop_message = (
                     f"Stopped after reaching the maximum limit of {self._max_tool_steps} tool steps."
                 )
-                pending_history.append({"role": "assistant", "content": stop_message})
+                stop_msg = {"role": "assistant", "content": stop_message}
+                new_messages.append(stop_msg)
+                pending_history.append(stop_msg)
+                self._persist_new_messages(new_messages)
                 self._history = self._trim_history(pending_history)
                 return BrainReply(
                     ok=False,
@@ -257,23 +324,23 @@ class Brain:
                     error="Tool step limit reached.",
                 )
 
-            pending_history.append(
-                {
-                    "role": "assistant",
-                    "content": "",
-                    "tool_request": {
-                        "name": tool_request.name,
-                        "arguments": tool_request.arguments,
-                    },
-                }
-            )
+            tool_call_msg = {
+                "role": "assistant",
+                "content": "",
+                "tool_request": {
+                    "name": tool_request.name,
+                    "arguments": tool_request.arguments,
+                },
+            }
+            new_messages.append(tool_call_msg)
+            pending_history.append(tool_call_msg)
             record = self._run_single_tool(tool_request)
             executed_results.append(record)
             steps_used += 1
-            pending_history.append(
-                {
-                    "role": "tool",
-                    "name": tool_request.name,
-                    "content": record.output,
-                }
-            )
+            tool_result_msg = {
+                "role": "tool",
+                "name": tool_request.name,
+                "content": record.output,
+            }
+            new_messages.append(tool_result_msg)
+            pending_history.append(tool_result_msg)

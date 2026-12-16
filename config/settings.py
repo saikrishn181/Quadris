@@ -23,6 +23,7 @@ DEFAULT_DB_PATH = "data/quadris.db"
 DEFAULT_VOICE_SPEED = 185
 DEFAULT_VOICE_MUTED = False
 DEFAULT_STT_MODEL_SIZE = "base.en"
+DEFAULT_SAVE_HISTORY_ENABLED = True
 
 
 class SettingsError(ValueError):
@@ -65,6 +66,7 @@ class Settings:
     voice_speed: int = DEFAULT_VOICE_SPEED
     voice_muted: bool = DEFAULT_VOICE_MUTED
     stt_model_size: str = DEFAULT_STT_MODEL_SIZE
+    save_history_enabled: bool = DEFAULT_SAVE_HISTORY_ENABLED
 
     def __post_init__(self) -> None:
         """Validate core settings fields."""
@@ -125,6 +127,9 @@ class Settings:
             raise SettingsError("stt_model_size must be a non-empty string.")
         self.stt_model_size = self.stt_model_size.strip()
 
+        if not isinstance(self.save_history_enabled, bool):
+            raise SettingsError("save_history_enabled must be a boolean.")
+
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-serializable dictionary of all settings."""
         return asdict(self)
@@ -150,6 +155,9 @@ class Settings:
             voice_speed=data.get("voice_speed", defaults.voice_speed),
             voice_muted=data.get("voice_muted", defaults.voice_muted),
             stt_model_size=data.get("stt_model_size", defaults.stt_model_size),
+            save_history_enabled=data.get(
+                "save_history_enabled", defaults.save_history_enabled
+            ),
         )
 
 
@@ -229,6 +237,11 @@ def _apply_env_overrides(data: dict[str, Any]) -> dict[str, Any]:
 
     if "QUADRIS_STT_MODEL_SIZE" in os.environ:
         updated["stt_model_size"] = os.environ["QUADRIS_STT_MODEL_SIZE"]
+
+    if "QUADRIS_SAVE_HISTORY" in os.environ:
+        updated["save_history_enabled"] = _parse_bool_env(
+            "QUADRIS_SAVE_HISTORY", os.environ["QUADRIS_SAVE_HISTORY"]
+        )
 
     return updated
 

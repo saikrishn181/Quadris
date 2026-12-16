@@ -10,6 +10,7 @@ import unittest
 from config.settings import Settings
 from core.ai_connector import ConnectorError, MockConnector
 from core.brain import Brain
+from database.database import fetch_all_conversation
 
 
 class TestBrain(unittest.TestCase):
@@ -206,3 +207,36 @@ class TestBrain(unittest.TestCase):
         failed_mid_loop = brain.ask("Will fail after tool")
         self.assertFalse(failed_mid_loop.ok)
         self.assertEqual(brain.history, history_before_failure)
+
+    def test_sqlite_history_saving_toggle_and_delete(self) -> None:
+        """Verify SQLite persistence respects save_history_enabled and sends only recent messages."""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            db_path = Path(tmp_dir) / "quadris.db"
+            connector = MockConnector()
+            settings = Settings(history_limit=2, save_history_enabled=True)
+            brain = Brain(connector=connector, settings=settings, db_path=db_path)
+
+            connector.queue_text("reply 1")
+            brain.ask("hello 1")
+            connector.queue_text("reply 2")
+            brain.ask("hello 2")
+
+            self.assertEqual(len(fetch_all_conversation(db_path)), 4)
+
+            # Turn saving off: DB stays at 4 rows even after another turn.
+            brain.set_save_history_enabled(False)
+            connector.queue_text("reply 3")
+            brain.ask("hello 3")
+            self.assertEqual(len(fetch_all_conversation(db_path)), 4)
+
+            # New Brain instance loads only recent 2 messages for the model.
+            reloaded = Brain(connector=MockConnector(), settings=settings, db_path=db_path)
+            self.assertEqual(len(reloaded.history), 2)
+            self.assertEqual(reloaded.history[0]["content"], "hello 2")
+            self.assertEqual(reloaded.history[1]["content"], "reply 2")
+            self.assertEqual(len(reloaded.get_saved_history()), 4)
+
+            removed = reloaded.clear_saved_history()
+            self.assertEqual(removed, 4)
+            self.assertEqual(reloaded.get_saved_history(), [])
+            self.assertEqual(reloaded.history, [])
