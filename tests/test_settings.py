@@ -1,17 +1,83 @@
-"""Unit test outlines for config/settings.py."""
+"""Unit tests for config/settings.py."""
 
 from __future__ import annotations
 
+import json
+import os
+from pathlib import Path
+import tempfile
 import unittest
+from unittest.mock import patch
+
+from config.settings import (
+    DEFAULT_AI_PROVIDER,
+    DEFAULT_HISTORY_LIMIT,
+    DEFAULT_OLLAMA_MODEL,
+    DEFAULT_SYSTEM_PROMPT,
+    DEFAULT_TIMEOUT_SECONDS,
+    Settings,
+    SettingsError,
+    get_default_settings,
+    load_settings,
+    save_settings,
+)
 
 
 class TestConfigSettings(unittest.TestCase):
-    """Tests for default, loaded, and saved settings."""
+    """Tests for default settings, validation, persistence, and env overrides."""
 
     def test_get_default_settings(self) -> None:
-        """Verify default settings structure."""
-        pass
+        """Verify all required default v1 settings values."""
+        settings = get_default_settings()
+        self.assertEqual(settings.ai_provider, DEFAULT_AI_PROVIDER)
+        self.assertEqual(settings.ai_provider, "mock")
+        self.assertEqual(settings.ollama_model, DEFAULT_OLLAMA_MODEL)
+        self.assertEqual(settings.ollama_model, "")
+        self.assertEqual(settings.timeout_seconds, DEFAULT_TIMEOUT_SECONDS)
+        self.assertEqual(settings.timeout_seconds, 60)
+        self.assertEqual(settings.history_limit, DEFAULT_HISTORY_LIMIT)
+        self.assertEqual(settings.history_limit, 20)
+        self.assertEqual(settings.system_prompt, DEFAULT_SYSTEM_PROMPT)
+        self.assertIn("Quadris", settings.system_prompt)
+        self.assertGreaterEqual(len(settings.allowed_folders), 1)
 
     def test_load_and_save_settings(self) -> None:
-        """Verify settings round-trip persistence."""
-        pass
+        """Verify settings round-trip save and load using JSON."""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            config_file = Path(tmp_dir) / "settings.json"
+            custom = Settings(
+                ai_provider="mock",
+                ollama_model="",
+                timeout_seconds=45,
+                history_limit=15,
+                allowed_folders=[tmp_dir],
+            )
+            save_settings(custom, config_file)
+            with patch.dict(os.environ, {}, clear=True):
+                loaded = load_settings(config_file)
+
+            self.assertEqual(loaded.timeout_seconds, 45)
+            self.assertEqual(loaded.history_limit, 15)
+            self.assertEqual(loaded.allowed_folders, [tmp_dir])
+
+    def test_env_overrides_loaded_settings(self) -> None:
+        """Verify environment variables override saved values."""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            config_file = Path(tmp_dir) / "settings.json"
+            config_file.write_text(json.dumps({"ai_provider": "mock"}), encoding="utf-8")
+            with patch.dict(
+                os.environ,
+                {"AI_PROVIDER": "ollama", "OLLAMA_MODEL": "llama3.2:3b"},
+                clear=True,
+            ):
+                loaded = load_settings(config_file)
+
+            self.assertEqual(loaded.ai_provider, "ollama")
+            self.assertEqual(loaded.ollama_model, "llama3.2:3b")
+
+    def test_invalid_settings_raise_readable_error(self) -> None:
+        """Verify invalid timeout or history limit raises SettingsError."""
+        with self.assertRaises(SettingsError):
+            Settings(timeout_seconds=0)
+        with self.assertRaises(SettingsError):
+            Settings(history_limit=-5)

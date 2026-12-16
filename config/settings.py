@@ -1,21 +1,197 @@
-"""All Quadris settings in one place (defaults, loading, and saving)."""
+"""All Quadris settings in one place (defaults, loading, validation, and saving)."""
 
 from __future__ import annotations
 
+from dataclasses import asdict, dataclass, field
+import json
+import os
 from pathlib import Path
 from typing import Any
 
+DEFAULT_AI_PROVIDER = "mock"
+DEFAULT_OLLAMA_MODEL = ""
+DEFAULT_OLLAMA_HOST = "http://localhost:11434"
+DEFAULT_TIMEOUT_SECONDS = 60
+DEFAULT_HISTORY_LIMIT = 20
+DEFAULT_SYSTEM_PROMPT = (
+    "You are Quadris, a helpful Windows desktop assistant. "
+    "Be brief. Reply in the user's language. "
+    "Never say an action happened unless the tool confirmed it. "
+    "Ask when unsure."
+)
+DEFAULT_DB_PATH = "data/quadris.db"
 
-def get_default_settings() -> dict[str, Any]:
-    """Return the default v1 configuration dictionary."""
-    pass
+
+class SettingsError(ValueError):
+    """Raised when configuration values or files are invalid."""
 
 
-def load_settings(config_path: Path | None = None) -> dict[str, Any]:
-    """Load settings from disk or environment, falling back to defaults."""
-    pass
+def default_allowed_folders() -> list[str]:
+    """Return default user folders resolved at runtime without hardcoded usernames."""
+    home = Path.home()
+    return [
+        str(home / "Desktop"),
+        str(home / "Documents"),
+        str(home / "Downloads"),
+    ]
 
 
-def save_settings(settings: dict[str, Any], config_path: Path | None = None) -> None:
-    """Persist updated settings without storing secrets or hardcoded personal paths."""
-    pass
+@dataclass
+class Settings:
+    """Central configuration object for Quadris v1."""
+
+    ai_provider: str = DEFAULT_AI_PROVIDER
+    ollama_model: str = DEFAULT_OLLAMA_MODEL
+    ollama_host: str = DEFAULT_OLLAMA_HOST
+    timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS
+    history_limit: int = DEFAULT_HISTORY_LIMIT
+    system_prompt: str = DEFAULT_SYSTEM_PROMPT
+    allowed_folders: list[str] = field(default_factory=default_allowed_folders)
+    allowed_apps: dict[str, str] = field(default_factory=dict)
+    db_path: str = DEFAULT_DB_PATH
+    voice_enabled: bool = True
+
+    def __post_init__(self) -> None:
+        """Validate core settings fields."""
+        if not isinstance(self.ai_provider, str) or not self.ai_provider.strip():
+            raise SettingsError("AI_PROVIDER must be a non-empty string.")
+        self.ai_provider = self.ai_provider.strip().lower()
+
+        if not isinstance(self.ollama_model, str):
+            raise SettingsError("OLLAMA_MODEL must be a string.")
+        self.ollama_model = self.ollama_model.strip()
+
+        if not isinstance(self.ollama_host, str) or not self.ollama_host.strip():
+            raise SettingsError("OLLAMA_HOST must be a non-empty string.")
+        self.ollama_host = self.ollama_host.strip()
+
+        if not isinstance(self.timeout_seconds, int) or self.timeout_seconds <= 0:
+            raise SettingsError("timeout_seconds must be a positive integer.")
+
+        if not isinstance(self.history_limit, int) or self.history_limit <= 0:
+            raise SettingsError("history_limit must be a positive integer.")
+
+        if not isinstance(self.system_prompt, str) or not self.system_prompt.strip():
+            raise SettingsError("system_prompt must be a non-empty string.")
+
+        if not isinstance(self.allowed_folders, list) or not all(
+            isinstance(folder, str) and folder.strip() for folder in self.allowed_folders
+        ):
+            raise SettingsError("allowed_folders must be a list of non-empty folder paths.")
+
+        if not isinstance(self.allowed_apps, dict):
+            raise SettingsError("allowed_apps must be a mapping of app names to paths.")
+
+        if not isinstance(self.db_path, str) or not self.db_path.strip():
+            raise SettingsError("db_path must be a non-empty string.")
+
+        if not isinstance(self.voice_enabled, bool):
+            raise SettingsError("voice_enabled must be a boolean.")
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a JSON-serializable dictionary of all settings."""
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Settings:
+        """Create a validated Settings instance from a dictionary."""
+        if not isinstance(data, dict):
+            raise SettingsError("Settings data must be a JSON object.")
+
+        defaults = cls()
+        return cls(
+            ai_provider=data.get("ai_provider", defaults.ai_provider),
+            ollama_model=data.get("ollama_model", defaults.ollama_model),
+            ollama_host=data.get("ollama_host", defaults.ollama_host),
+            timeout_seconds=data.get("timeout_seconds", defaults.timeout_seconds),
+            history_limit=data.get("history_limit", defaults.history_limit),
+            system_prompt=data.get("system_prompt", defaults.system_prompt),
+            allowed_folders=data.get("allowed_folders", defaults.allowed_folders),
+            allowed_apps=data.get("allowed_apps", defaults.allowed_apps),
+            db_path=data.get("db_path", defaults.db_path),
+            voice_enabled=data.get("voice_enabled", defaults.voice_enabled),
+        )
+
+
+def get_default_settings() -> Settings:
+    """Return the default v1 Settings object."""
+    return Settings()
+
+
+def _parse_int_env(var_name: str, raw_value: str) -> int:
+    """Parse an integer environment variable with a readable error."""
+    try:
+        return int(raw_value.strip())
+    except ValueError as exc:
+        raise SettingsError(f"{var_name} must be an integer, got {raw_value!r}.") from exc
+
+
+def _parse_bool_env(var_name: str, raw_value: str) -> bool:
+    """Parse a boolean environment variable with a readable error."""
+    normalized = raw_value.strip().lower()
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off"}:
+        return False
+    raise SettingsError(f"{var_name} must be true/false, got {raw_value!r}.")
+
+
+def _apply_env_overrides(data: dict[str, Any]) -> dict[str, Any]:
+    """Apply environment variable overrides to a settings dictionary."""
+    updated = dict(data)
+
+    provider = os.environ.get("AI_PROVIDER") or os.environ.get("QUADRIS_AI_PROVIDER") or os.environ.get("QUADRIS_MODEL_BACKEND")
+    if provider is not None:
+        updated["ai_provider"] = provider
+
+    ollama_model = os.environ.get("OLLAMA_MODEL") if "OLLAMA_MODEL" in os.environ else os.environ.get("QUADRIS_OLLAMA_MODEL")
+    if ollama_model is not None:
+        updated["ollama_model"] = ollama_model
+
+    if "QUADRIS_OLLAMA_HOST" in os.environ:
+        updated["ollama_host"] = os.environ["QUADRIS_OLLAMA_HOST"]
+
+    if "QUADRIS_TIMEOUT_SECONDS" in os.environ:
+        updated["timeout_seconds"] = _parse_int_env(
+            "QUADRIS_TIMEOUT_SECONDS", os.environ["QUADRIS_TIMEOUT_SECONDS"]
+        )
+
+    if "QUADRIS_HISTORY_LIMIT" in os.environ:
+        updated["history_limit"] = _parse_int_env(
+            "QUADRIS_HISTORY_LIMIT", os.environ["QUADRIS_HISTORY_LIMIT"]
+        )
+
+    if "QUADRIS_DB_PATH" in os.environ:
+        updated["db_path"] = os.environ["QUADRIS_DB_PATH"]
+
+    if "QUADRIS_VOICE_ENABLED" in os.environ:
+        updated["voice_enabled"] = _parse_bool_env(
+            "QUADRIS_VOICE_ENABLED", os.environ["QUADRIS_VOICE_ENABLED"]
+        )
+
+    return updated
+
+
+def load_settings(config_path: Path | None = None) -> Settings:
+    """Load settings from JSON file (if present) and environment overrides."""
+    data = get_default_settings().to_dict()
+
+    if config_path is not None and config_path.exists():
+        try:
+            loaded = json.loads(config_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise SettingsError(f"Failed to read settings file '{config_path}': {exc}") from exc
+
+        if not isinstance(loaded, dict):
+            raise SettingsError(f"Settings file '{config_path}' must contain a JSON object.")
+        data.update(loaded)
+
+    data = _apply_env_overrides(data)
+    return Settings.from_dict(data)
+
+
+def save_settings(settings: Settings, config_path: Path) -> None:
+    """Persist validated settings to a JSON file."""
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps(settings.to_dict(), indent=2)
+    config_path.write_text(payload + "\n", encoding="utf-8")

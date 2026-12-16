@@ -1,17 +1,170 @@
-"""Unit test outlines for core/brain.py."""
+"""Unit tests for core/brain.py."""
 
 from __future__ import annotations
 
+from typing import Any
 import unittest
+
+from config.settings import Settings
+from core.ai_connector import ConnectorError, MockConnector
+from core.brain import Brain
 
 
 class TestBrain(unittest.TestCase):
-    """Tests for conversation handling and tool execution loop."""
+    """Tests for conversation history, system prompt, safety gating, limits, and failures."""
 
-    def test_handle_user_message(self) -> None:
-        """Verify end-to-end message handling."""
-        pass
+    def test_normal_reply_adds_system_prompt_and_keeps_history(self) -> None:
+        """Verify Brain sends system prompt, returns reply, and stores user + assistant turns."""
+        connector = MockConnector()
+        connector.queue_text("Hello! How can I help?")
+        settings = Settings()
+        brain = Brain(connector=connector, settings=settings)
 
-    def test_run_tool_steps(self) -> None:
-        """Verify sequential tool steps execute safely."""
-        pass
+        reply = brain.ask("Hi Quadris")
+
+        self.assertTrue(reply.ok)
+        self.assertEqual(reply.text, "Hello! How can I help?")
+        self.assertEqual(reply.steps_used, 0)
+        sent_messages, _ = connector.call_history[0]
+        self.assertEqual(sent_messages[0]["role"], "system")
+        self.assertEqual(sent_messages[0]["content"], settings.system_prompt)
+        self.assertEqual(len(brain.history), 2)
+        self.assertEqual(brain.history[0], {"role": "user", "content": "Hi Quadris"})
+        self.assertEqual(brain.history[1], {"role": "assistant", "content": "Hello! How can I help?"})
+
+    def test_history_limit_enforced(self) -> None:
+        """Verify stored and sent conversation history never exceeds settings.history_limit."""
+        connector = MockConnector()
+        settings = Settings(history_limit=4)
+        brain = Brain(connector=connector, settings=settings)
+
+        for idx in range(5):
+            connector.queue_text(f"reply {idx}")
+            reply = brain.ask(f"msg {idx}")
+            self.assertTrue(reply.ok)
+
+        self.assertEqual(len(brain.history), 4)
+        self.assertEqual(brain.history[0]["content"], "msg 3")
+        self.assertEqual(brain.history[-1]["content"], "reply 4")
+
+        sent_messages, _ = connector.call_history[-1]
+        # 1 system prompt + up to 4 most recent messages (current user message makes 4th)
+        self.assertEqual(sent_messages[0]["role"], "system")
+        self.assertLessEqual(len(sent_messages) - 1, settings.history_limit)
+
+    def test_unknown_tool_blocked_and_reported_to_model(self) -> None:
+        """Verify unknown tools never execute and blocked feedback goes back to the model."""
+        connector = MockConnector()
+        connector.queue_tool_request("run_terminal", {"cmd": "rm -rf /"})
+        connector.queue_text("I cannot run terminal commands.")
+
+        executed_calls: list[str] = []
+        logged_events: list[tuple[str, str]] = []
+
+        def executor(name: str, args: dict[str, Any]) -> dict[str, Any]:
+            executed_calls.append(name)
+            return {"ok": True}
+
+        def logger(name: str, args: dict[str, Any], approved: bool, status: str, detail: str) -> None:
+            logged_events.append((name, status))
+
+        brain = Brain(
+            connector=connector,
+            settings=Settings(),
+            tools=[{"name": "open_app"}],
+            safety_checker=lambda name, args, cfg: (True, "ok"),
+            confirm_fn=lambda name, args: True,
+            tool_executor=executor,
+            action_logger=logger,
+        )
+
+        reply = brain.ask("Run a shell command")
+
+        self.assertTrue(reply.ok)
+        self.assertEqual(reply.text, "I cannot run terminal commands.")
+        self.assertEqual(executed_calls, [])
+        self.assertEqual(logged_events, [("run_terminal", "blocked")])
+        self.assertEqual(len(reply.tool_results), 1)
+        self.assertFalse(reply.tool_results[0].ok)
+        self.assertIn("Blocked unknown", reply.tool_results[0].output)
+
+    def test_approved_tool_executes_and_returns_result_to_model(self) -> None:
+        """Verify approved tool passes safety + confirmation and sends result back to model."""
+        connector = MockConnector()
+        connector.queue_tool_request("create_folder", {"path": "Documents/QuadrisTest"})
+
+        brain = Brain(
+            connector=connector,
+            settings=Settings(),
+            tools=[{"name": "create_folder"}],
+            safety_checker=lambda name, args, cfg: (True, "allowed"),
+            confirm_fn=lambda name, args: True,
+            tool_executor=lambda name, args: {"ok": True, "message": "Created folder"},
+        )
+
+        reply = brain.ask("Create a folder")
+
+        self.assertTrue(reply.ok)
+        self.assertEqual(reply.steps_used, 1)
+        self.assertIn("Created folder", reply.text)
+        self.assertTrue(reply.tool_results[0].approved)
+        self.assertTrue(reply.tool_results[0].ok)
+
+    def test_step_limit_stops_after_five_tool_steps(self) -> None:
+        """Verify tool loop stops after 5 executed steps and does not run a 6th."""
+        connector = MockConnector()
+        for idx in range(7):
+            connector.queue_tool_request("find_files", {"query": f"file_{idx}"})
+
+        executions: list[str] = []
+
+        def executor(name: str, args: dict[str, Any]) -> dict[str, Any]:
+            executions.append(str(args.get("query")))
+            return {"ok": True, "message": "found 0 files"}
+
+        brain = Brain(
+            connector=connector,
+            settings=Settings(),
+            tools=[{"name": "find_files"}],
+            safety_checker=lambda name, args, cfg: (True, "allowed"),
+            confirm_fn=lambda name, args: True,
+            tool_executor=executor,
+        )
+
+        reply = brain.ask("Keep searching")
+
+        self.assertFalse(reply.ok)
+        self.assertEqual(reply.steps_used, 5)
+        self.assertEqual(len(executions), 5)
+        self.assertEqual(reply.error, "Tool step limit reached.")
+        self.assertIn("5 tool steps", reply.text)
+
+    def test_model_failure_does_not_corrupt_history(self) -> None:
+        """Verify history stays unchanged if the model fails mid-request (even after a tool step)."""
+        connector = MockConnector()
+        connector.queue_text("First reply")
+        brain = Brain(
+            connector=connector,
+            settings=Settings(),
+            tools=[{"name": "find_files"}],
+            safety_checker=lambda name, args, cfg: (True, "allowed"),
+            confirm_fn=lambda name, args: True,
+            tool_executor=lambda name, args: {"ok": True, "message": "ok"},
+        )
+
+        first = brain.ask("First message")
+        self.assertTrue(first.ok)
+        history_before_failure = brain.history
+
+        # Simulate a model failure directly on the next call.
+        connector.queue_error(ConnectorError("Timeout after 60s"))
+        failed_direct = brain.ask("Will fail immediately")
+        self.assertFalse(failed_direct.ok)
+        self.assertEqual(brain.history, history_before_failure)
+
+        # Simulate a tool step followed by a model failure on the follow-up call.
+        connector.queue_tool_request("find_files", {"query": "notes"})
+        connector.queue_error(ConnectorError("Backend crashed"))
+        failed_mid_loop = brain.ask("Will fail after tool")
+        self.assertFalse(failed_mid_loop.ok)
+        self.assertEqual(brain.history, history_before_failure)
