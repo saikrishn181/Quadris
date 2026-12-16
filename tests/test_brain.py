@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+import tempfile
 from typing import Any
 import unittest
 
@@ -48,7 +50,6 @@ class TestBrain(unittest.TestCase):
         self.assertEqual(brain.history[-1]["content"], "reply 4")
 
         sent_messages, _ = connector.call_history[-1]
-        # 1 system prompt + up to 4 most recent messages (current user message makes 4th)
         self.assertEqual(sent_messages[0]["role"], "system")
         self.assertLessEqual(len(sent_messages) - 1, settings.history_limit)
 
@@ -71,7 +72,7 @@ class TestBrain(unittest.TestCase):
         brain = Brain(
             connector=connector,
             settings=Settings(),
-            tools=[{"name": "open_app"}],
+            tools=[{"name": "open_application"}],
             safety_checker=lambda name, args, cfg: (True, "ok"),
             confirm_fn=lambda name, args: True,
             tool_executor=executor,
@@ -90,31 +91,76 @@ class TestBrain(unittest.TestCase):
 
     def test_approved_tool_executes_and_returns_result_to_model(self) -> None:
         """Verify approved tool passes safety + confirmation and sends result back to model."""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            folder = str(Path(tmp_dir) / "QuadrisTest")
+            connector = MockConnector()
+            connector.queue_tool_request("create_folder", {"path": folder})
+
+            brain = Brain(
+                connector=connector,
+                settings=Settings(allowed_folders=[tmp_dir]),
+                confirm_fn=lambda name, args: True,
+                tool_executor=lambda name, args: {"ok": True, "message": "Created folder"},
+            )
+
+            reply = brain.ask("Create a folder")
+
+            self.assertTrue(reply.ok)
+            self.assertEqual(reply.steps_used, 1)
+            self.assertIn("Created folder", reply.text)
+            self.assertTrue(reply.tool_results[0].approved)
+            self.assertTrue(reply.tool_results[0].ok)
+
+    def test_cancel_on_create_folder_prevents_execution(self) -> None:
+        """Verify denying confirmation prevents tool execution."""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            folder = str(Path(tmp_dir) / "CancelledFolder")
+            connector = MockConnector()
+            connector.queue_tool_request("create_folder", {"path": folder})
+            connector.queue_text("Okay, I cancelled creating the folder.")
+            ran: list[str] = []
+
+            brain = Brain(
+                connector=connector,
+                settings=Settings(allowed_folders=[tmp_dir]),
+                confirm_fn=lambda name, args: False,
+                tool_executor=lambda name, args: ran.append(name) or {"ok": True},
+            )
+
+            reply = brain.ask("Create a folder")
+
+            self.assertTrue(reply.ok)
+            self.assertEqual(ran, [])
+            self.assertFalse(reply.tool_results[0].approved)
+            self.assertIn("Cancelled", reply.tool_results[0].output)
+
+    def test_rule_command_open_notepad_bypasses_model_with_safety_check(self) -> None:
+        """Verify 'open notepad' runs via rule + safety check without calling the AI model."""
         connector = MockConnector()
-        connector.queue_tool_request("create_folder", {"path": "Documents/QuadrisTest"})
+        ran: list[tuple[str, dict[str, Any]]] = []
+
+        def executor(name: str, args: dict[str, Any]) -> dict[str, Any]:
+            ran.append((name, args))
+            return {"ok": True, "message": "Opened Notepad."}
 
         brain = Brain(
             connector=connector,
             settings=Settings(),
-            tools=[{"name": "create_folder"}],
-            safety_checker=lambda name, args, cfg: (True, "allowed"),
-            confirm_fn=lambda name, args: True,
-            tool_executor=lambda name, args: {"ok": True, "message": "Created folder"},
+            tool_executor=executor,
         )
 
-        reply = brain.ask("Create a folder")
+        reply = brain.ask("open notepad")
 
         self.assertTrue(reply.ok)
-        self.assertEqual(reply.steps_used, 1)
-        self.assertIn("Created folder", reply.text)
-        self.assertTrue(reply.tool_results[0].approved)
-        self.assertTrue(reply.tool_results[0].ok)
+        self.assertEqual(reply.text, "Opened Notepad.")
+        self.assertEqual(ran, [("open_application", {"name": "Notepad"})])
+        self.assertEqual(connector.call_history, [])
 
     def test_step_limit_stops_after_five_tool_steps(self) -> None:
         """Verify tool loop stops after 5 executed steps and does not run a 6th."""
         connector = MockConnector()
         for idx in range(7):
-            connector.queue_tool_request("find_files", {"query": f"file_{idx}"})
+            connector.queue_tool_request("search_files", {"query": f"file_{idx}"})
 
         executions: list[str] = []
 
@@ -125,9 +171,6 @@ class TestBrain(unittest.TestCase):
         brain = Brain(
             connector=connector,
             settings=Settings(),
-            tools=[{"name": "find_files"}],
-            safety_checker=lambda name, args, cfg: (True, "allowed"),
-            confirm_fn=lambda name, args: True,
             tool_executor=executor,
         )
 
@@ -146,9 +189,6 @@ class TestBrain(unittest.TestCase):
         brain = Brain(
             connector=connector,
             settings=Settings(),
-            tools=[{"name": "find_files"}],
-            safety_checker=lambda name, args, cfg: (True, "allowed"),
-            confirm_fn=lambda name, args: True,
             tool_executor=lambda name, args: {"ok": True, "message": "ok"},
         )
 
@@ -156,14 +196,12 @@ class TestBrain(unittest.TestCase):
         self.assertTrue(first.ok)
         history_before_failure = brain.history
 
-        # Simulate a model failure directly on the next call.
         connector.queue_error(ConnectorError("Timeout after 60s"))
         failed_direct = brain.ask("Will fail immediately")
         self.assertFalse(failed_direct.ok)
         self.assertEqual(brain.history, history_before_failure)
 
-        # Simulate a tool step followed by a model failure on the follow-up call.
-        connector.queue_tool_request("find_files", {"query": "notes"})
+        connector.queue_tool_request("search_files", {"query": "notes"})
         connector.queue_error(ConnectorError("Backend crashed"))
         failed_mid_loop = brain.ask("Will fail after tool")
         self.assertFalse(failed_mid_loop.ok)

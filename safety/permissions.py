@@ -1,35 +1,219 @@
-"""Permission checks, path/app allowlists, and user confirmation rules."""
+"""Permission checks, path/app allowlists, argument validation, and confirmation rules."""
 
 from __future__ import annotations
 
-from pathlib import Path
+import os
+from pathlib import Path, PurePath
 from typing import Any
+
+from config.settings import Settings
+
+APPROVED_TOOL_SCHEMAS: dict[str, dict[str, tuple[type[Any], bool]]] = {
+    "open_application": {
+        "name": (str, True),
+    },
+    "search_files": {
+        "query": (str, True),
+    },
+    "create_folder": {
+        "path": (str, True),
+    },
+    "web_search": {
+        "query": (str, True),
+    },
+}
+
+TOOLS_REQUIRING_CONFIRMATION = frozenset({"create_folder"})
+SHORTCUT_EXTENSIONS = frozenset({".lnk", ".url"})
 
 
 def is_tool_allowed(tool_name: str) -> bool:
-    """Return True if the requested tool name is in the approved v1 registry."""
-    pass
+    """Return True if tool_name is one of the approved v1 tools."""
+    return isinstance(tool_name, str) and tool_name in APPROVED_TOOL_SCHEMAS
 
 
-def is_path_allowed(target_path: Path, allowed_roots: list[Path]) -> bool:
-    """Normalize target_path and verify it stays inside approved user folders."""
-    pass
+def _contains_parent_traversal(raw_path: str) -> bool:
+    """Detect '..' path segments across both Windows and POSIX separators."""
+    normalized_slashes = raw_path.replace("\\", "/")
+    parts = [part for part in normalized_slashes.split("/") if part]
+    return ".." in parts
+
+
+def _contains_shortcut_component(raw_path: str) -> bool:
+    """Detect Windows shortcut (.lnk / .url) components in a path."""
+    normalized_slashes = raw_path.replace("\\", "/")
+    for part in normalized_slashes.split("/"):
+        if part and PurePath(part).suffix.lower() in SHORTCUT_EXTENSIONS:
+            return True
+    return False
+
+
+def _has_symlink_inside_root(candidate: Path, resolved_root: Path) -> bool:
+    """Return True if candidate or any parent below resolved_root is a symlink."""
+    try:
+        absolute_candidate = candidate if candidate.is_absolute() else candidate.absolute()
+        relative = absolute_candidate.relative_to(resolved_root)
+    except ValueError:
+        relative = None
+
+    if relative is not None:
+        cursor = resolved_root
+        for part in relative.parts:
+            cursor = cursor / part
+            if cursor.is_symlink():
+                return True
+        return False
+
+    # Fallback: check candidate and all parents if lexical root differed (e.g., OS symlinked /tmp).
+    if candidate.is_symlink():
+        return True
+    for parent in candidate.parents:
+        if parent == resolved_root:
+            break
+        if parent.is_symlink():
+            return True
+    return False
+
+
+def resolve_safe_path(raw_path: str | Path, allowed_folders: list[str] | list[Path]) -> tuple[Path | None, str]:
+    """Resolve raw_path and verify it stays strictly inside allowed_folders.
+
+    Blocks '..', Windows shortcut files (.lnk/.url), symlinks pointing outside or
+    nested inside allowed roots, and any path outside configured allowed folders.
+    """
+    raw_str = str(raw_path).strip()
+    if not raw_str or "\x00" in raw_str:
+        return None, "Path must be a non-empty string without null bytes."
+
+    if _contains_parent_traversal(raw_str):
+        return None, "Blocked path containing '..' parent traversal."
+
+    if _contains_shortcut_component(raw_str):
+        return None, "Blocked shortcut path (.lnk/.url)."
+
+    candidate = Path(raw_str).expanduser()
+    try:
+        resolved_target = Path(os.path.realpath(candidate))
+    except OSError as exc:
+        return None, f"Could not resolve path '{raw_str}': {exc}"
+
+    if resolved_target.suffix.lower() in SHORTCUT_EXTENSIONS:
+        return None, "Blocked shortcut target (.lnk/.url)."
+
+    for root_entry in allowed_folders:
+        root_str = str(root_entry).strip()
+        if not root_str:
+            continue
+        resolved_root = Path(os.path.realpath(Path(root_str).expanduser()))
+        if resolved_target.is_relative_to(resolved_root):
+            if _has_symlink_inside_root(candidate, resolved_root):
+                return None, "Blocked symlink shortcut inside allowed folder."
+            return resolved_target, "Path is inside an allowed folder."
+
+    return None, f"Blocked path outside allowed folders: '{resolved_target}'."
+
+
+def is_path_allowed(target_path: str | Path, allowed_roots: list[str] | list[Path]) -> bool:
+    """Return True if target_path resolves strictly inside allowed_roots."""
+    resolved, _ = resolve_safe_path(target_path, allowed_roots)
+    return resolved is not None
+
+
+def resolve_allowed_app_name(app_name: str, allowed_apps: dict[str, str]) -> str | None:
+    """Match an app name case-insensitively against settings.allowed_apps."""
+    if not isinstance(app_name, str) or not app_name.strip():
+        return None
+    target = app_name.strip().lower()
+    for configured_name in allowed_apps:
+        if configured_name.strip().lower() == target:
+            return configured_name
+    return None
 
 
 def is_app_allowed(app_name: str, allowed_apps: dict[str, str]) -> bool:
-    """Return True if the application is in the user's approved app list."""
-    pass
+    """Return True if app_name matches an entry in allowed_apps."""
+    return resolve_allowed_app_name(app_name, allowed_apps) is not None
 
 
 def requires_confirmation(tool_name: str, arguments: dict[str, Any]) -> bool:
-    """Determine whether an action requires explicit user confirmation."""
-    pass
+    """Return True when the tool requires explicit user confirmation before running."""
+    return tool_name in TOOLS_REQUIRING_CONFIRMATION
+
+
+def _validate_argument_types(tool_name: str, arguments: dict[str, Any]) -> tuple[bool, str]:
+    """Check argument dictionary keys, types, and non-empty string values."""
+    if not isinstance(arguments, dict):
+        return False, "Tool arguments must be a dictionary."
+
+    schema = APPROVED_TOOL_SCHEMAS[tool_name]
+    unexpected_keys = set(arguments.keys()) - set(schema.keys())
+    if unexpected_keys:
+        joined = ", ".join(sorted(unexpected_keys))
+        return False, f"Unexpected argument(s) for '{tool_name}': {joined}."
+
+    for arg_name, (expected_type, required) in schema.items():
+        if arg_name not in arguments:
+            if required:
+                return False, f"Missing required argument '{arg_name}' for '{tool_name}'."
+            continue
+
+        value = arguments[arg_name]
+        if expected_type is int and isinstance(value, bool):
+            return False, f"Argument '{arg_name}' for '{tool_name}' must be an integer."
+        if not isinstance(value, expected_type):
+            return (
+                False,
+                f"Argument '{arg_name}' for '{tool_name}' must be {expected_type.__name__}.",
+            )
+        if expected_type is str and not value.strip():
+            return False, f"Argument '{arg_name}' for '{tool_name}' cannot be empty."
+
+    return True, "Arguments are valid."
 
 
 def validate_tool_request(
     tool_name: str,
     arguments: dict[str, Any],
-    settings: dict[str, Any],
+    settings: Settings | dict[str, Any],
 ) -> tuple[bool, str]:
-    """Validate a proposed tool call and return (is_valid, readable_reason)."""
-    pass
+    """Validate tool existence, argument types, app allowlist, and folder containment."""
+    if not is_tool_allowed(tool_name):
+        return False, f"Unknown or disallowed tool '{tool_name}'."
+
+    args_ok, args_reason = _validate_argument_types(tool_name, arguments)
+    if not args_ok:
+        return False, args_reason
+
+    allowed_apps = (
+        settings.allowed_apps if isinstance(settings, Settings) else settings.get("allowed_apps", {})
+    )
+    allowed_folders = (
+        settings.allowed_folders
+        if isinstance(settings, Settings)
+        else settings.get("allowed_folders", [])
+    )
+
+    if tool_name == "open_application":
+        matched_app = resolve_allowed_app_name(arguments["name"], allowed_apps)
+        if matched_app is None:
+            return False, f"Application '{arguments['name']}' is not in allowed apps."
+        return True, f"Allowed application '{matched_app}'."
+
+    if tool_name == "create_folder":
+        resolved, reason = resolve_safe_path(arguments["path"], allowed_folders)
+        if resolved is None:
+            return False, reason
+        return True, reason
+
+    if tool_name == "search_files":
+        if not allowed_folders:
+            return False, "No allowed folders configured for search_files."
+        query = arguments["query"]
+        if _contains_parent_traversal(query) or "\x00" in query:
+            return False, "Blocked invalid search query containing '..' or null bytes."
+        return True, "Search query is valid."
+
+    if tool_name == "web_search":
+        return True, "Web search query is valid."
+
+    return False, f"Unhandled tool '{tool_name}'."

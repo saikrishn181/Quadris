@@ -1,20 +1,185 @@
-"""Registry and schemas of approved v1 tools (no terminal or shell tool)."""
+"""Approved v1 tools, rule-based command matching, and safety-gated execution."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
+import re
 from typing import Any
+
+from config.settings import Settings
+from core.ai_connector import ToolRequest
+from safety.action_log import ActionLog, record_action
+from safety.permissions import (
+    resolve_allowed_app_name,
+    requires_confirmation,
+    validate_tool_request,
+)
+
+MAX_SEARCH_RESULTS = 20
+
+ToolHandler = Callable[[dict[str, Any], Settings], dict[str, Any]]
+ConfirmationFn = Callable[[str, dict[str, Any]], bool]
+ActionLogger = Callable[[str, dict[str, Any], bool, str, str], Any]
+
+_APPROVED_TOOLS: list[dict[str, Any]] = [
+    {
+        "name": "open_application",
+        "description": "Open an approved application by name from settings (e.g., Notepad, Calculator, Chrome).",
+        "parameters": {
+            "name": {"type": "string", "required": True},
+        },
+        "needs_confirmation": False,
+    },
+    {
+        "name": "search_files",
+        "description": "Search for files inside allowed folders (maximum 20 results).",
+        "parameters": {
+            "query": {"type": "string", "required": True},
+        },
+        "needs_confirmation": False,
+    },
+    {
+        "name": "create_folder",
+        "description": "Create a folder inside an allowed folder (requires user confirmation).",
+        "parameters": {
+            "path": {"type": "string", "required": True},
+        },
+        "needs_confirmation": True,
+    },
+    {
+        "name": "web_search",
+        "description": "Open a web search query in the user's default browser.",
+        "parameters": {
+            "query": {"type": "string", "required": True},
+        },
+        "needs_confirmation": False,
+    },
+]
 
 
 def get_approved_tools() -> list[dict[str, Any]]:
     """Return metadata for all tools the AI model is allowed to request."""
-    pass
+    return [dict(tool) for tool in _APPROVED_TOOLS]
 
 
 def get_tool_spec(tool_name: str) -> dict[str, Any] | None:
     """Look up the specification for a single approved tool."""
-    pass
+    for tool in _APPROVED_TOOLS:
+        if tool["name"] == tool_name:
+            return dict(tool)
+    return None
+
+
+def match_rule_command(user_text: str, settings: Settings) -> ToolRequest | None:
+    """Match simple direct commands (e.g., 'open notepad') without calling the AI model."""
+    cleaned = user_text.strip()
+    if not cleaned:
+        return None
+
+    open_match = re.fullmatch(r"(?:open|launch|start)\s+(.+?)[.!?]*", cleaned, re.IGNORECASE)
+    if open_match:
+        raw_app = open_match.group(1).strip()
+        matched_app = resolve_allowed_app_name(raw_app, settings.allowed_apps)
+        if matched_app is not None:
+            return ToolRequest(name="open_application", arguments={"name": matched_app})
+
+    web_match = re.fullmatch(
+        r"(?:web\s+search|search\s+(?:the\s+)?web\s+for|google)\s+(.+)",
+        cleaned,
+        re.IGNORECASE,
+    )
+    if web_match:
+        query = web_match.group(1).strip()
+        if query:
+            return ToolRequest(name="web_search", arguments={"query": query})
+
+    file_match = re.fullmatch(
+        r"(?:search\s+files(?:\s+for)?|find\s+files?(?:\s+named)?)\s+(.+)",
+        cleaned,
+        re.IGNORECASE,
+    )
+    if file_match:
+        query = file_match.group(1).strip()
+        if query:
+            return ToolRequest(name="search_files", arguments={"query": query})
+
+    return None
+
+
+def _unconfigured_handler(tool_name: str) -> ToolHandler:
+    """Return a safe fallback handler until computer/ modules are wired."""
+
+    def _handler(arguments: dict[str, Any], settings: Settings) -> dict[str, Any]:
+        return {
+            "ok": False,
+            "error": f"Tool '{tool_name}' handler is not wired yet (pending computer/ module).",
+        }
+
+    return _handler
+
+
+def execute_tool_safely(
+    tool_name: str,
+    arguments: dict[str, Any],
+    settings: Settings,
+    handlers: dict[str, ToolHandler] | None = None,
+    confirm_fn: ConfirmationFn | None = None,
+    action_log: ActionLog | None = None,
+    action_logger: ActionLogger | None = None,
+) -> dict[str, Any]:
+    """Validate, check confirmation, run an approved tool, and log time/tool/args/result."""
+    log_fn: ActionLogger
+    if action_logger is not None:
+        log_fn = action_logger
+    elif action_log is not None:
+        log_fn = action_log.record
+    else:
+        log_fn = record_action
+
+    is_valid, reason = validate_tool_request(tool_name, arguments, settings)
+    if not is_valid:
+        log_fn(tool_name, arguments, False, "blocked", reason)
+        return {"ok": False, "approved": False, "status": "blocked", "error": reason}
+
+    if requires_confirmation(tool_name, arguments):
+        if confirm_fn is None or not confirm_fn(tool_name, arguments):
+            cancel_msg = f"Cancelled tool '{tool_name}'."
+            log_fn(tool_name, arguments, False, "cancelled", cancel_msg)
+            return {
+                "ok": False,
+                "approved": False,
+                "status": "cancelled",
+                "error": cancel_msg,
+            }
+
+    handler_map = handlers or {}
+    handler = handler_map.get(tool_name) or _unconfigured_handler(tool_name)
+
+    try:
+        raw_result = handler(arguments, settings)
+    except Exception as exc:
+        error_msg = f"Tool '{tool_name}' failed: {exc}"
+        log_fn(tool_name, arguments, True, "error", error_msg)
+        return {"ok": False, "approved": True, "status": "error", "error": error_msg}
+
+    ok = bool(raw_result.get("ok", False)) if isinstance(raw_result, dict) else False
+    detail = str(
+        raw_result.get("message") or raw_result.get("error") or raw_result
+        if isinstance(raw_result, dict)
+        else raw_result
+    )
+    status = "ok" if ok else "error"
+    log_fn(tool_name, arguments, True, status, detail)
+    return {
+        "ok": ok,
+        "approved": True,
+        "status": status,
+        "message": detail if ok else "",
+        "error": "" if ok else detail,
+        "data": raw_result if isinstance(raw_result, dict) else {},
+    }
 
 
 def execute_tool(tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-    """Dispatch an approved, already-validated tool call and return its result."""
-    pass
+    """Convenience entry point using default settings and fail-closed confirmation."""
+    return execute_tool_safely(tool_name=tool_name, arguments=arguments, settings=Settings())

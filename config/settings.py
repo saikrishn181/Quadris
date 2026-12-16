@@ -36,6 +36,15 @@ def default_allowed_folders() -> list[str]:
     ]
 
 
+def default_allowed_apps() -> dict[str, str]:
+    """Return default approved Windows applications without personal paths."""
+    return {
+        "Notepad": "notepad.exe",
+        "Calculator": "calc.exe",
+        "Chrome": "chrome.exe",
+    }
+
+
 @dataclass
 class Settings:
     """Central configuration object for Quadris v1."""
@@ -47,7 +56,7 @@ class Settings:
     history_limit: int = DEFAULT_HISTORY_LIMIT
     system_prompt: str = DEFAULT_SYSTEM_PROMPT
     allowed_folders: list[str] = field(default_factory=default_allowed_folders)
-    allowed_apps: dict[str, str] = field(default_factory=dict)
+    allowed_apps: dict[str, str] = field(default_factory=default_allowed_apps)
     db_path: str = DEFAULT_DB_PATH
     voice_enabled: bool = True
 
@@ -65,10 +74,10 @@ class Settings:
             raise SettingsError("OLLAMA_HOST must be a non-empty string.")
         self.ollama_host = self.ollama_host.strip()
 
-        if not isinstance(self.timeout_seconds, int) or self.timeout_seconds <= 0:
+        if not isinstance(self.timeout_seconds, int) or isinstance(self.timeout_seconds, bool) or self.timeout_seconds <= 0:
             raise SettingsError("timeout_seconds must be a positive integer.")
 
-        if not isinstance(self.history_limit, int) or self.history_limit <= 0:
+        if not isinstance(self.history_limit, int) or isinstance(self.history_limit, bool) or self.history_limit <= 0:
             raise SettingsError("history_limit must be a positive integer.")
 
         if not isinstance(self.system_prompt, str) or not self.system_prompt.strip():
@@ -80,7 +89,7 @@ class Settings:
             raise SettingsError("allowed_folders must be a list of non-empty folder paths.")
 
         if not isinstance(self.allowed_apps, dict):
-            raise SettingsError("allowed_apps must be a mapping of app names to paths.")
+            raise SettingsError("allowed_apps must be a mapping of app names to executables.")
 
         if not isinstance(self.db_path, str) or not self.db_path.strip():
             raise SettingsError("db_path must be a non-empty string.")
@@ -140,11 +149,19 @@ def _apply_env_overrides(data: dict[str, Any]) -> dict[str, Any]:
     """Apply environment variable overrides to a settings dictionary."""
     updated = dict(data)
 
-    provider = os.environ.get("AI_PROVIDER") or os.environ.get("QUADRIS_AI_PROVIDER") or os.environ.get("QUADRIS_MODEL_BACKEND")
+    provider = (
+        os.environ.get("AI_PROVIDER")
+        or os.environ.get("QUADRIS_AI_PROVIDER")
+        or os.environ.get("QUADRIS_MODEL_BACKEND")
+    )
     if provider is not None:
         updated["ai_provider"] = provider
 
-    ollama_model = os.environ.get("OLLAMA_MODEL") if "OLLAMA_MODEL" in os.environ else os.environ.get("QUADRIS_OLLAMA_MODEL")
+    ollama_model = (
+        os.environ.get("OLLAMA_MODEL")
+        if "OLLAMA_MODEL" in os.environ
+        else os.environ.get("QUADRIS_OLLAMA_MODEL")
+    )
     if ollama_model is not None:
         updated["ollama_model"] = ollama_model
 

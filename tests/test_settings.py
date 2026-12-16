@@ -40,6 +40,7 @@ class TestConfigSettings(unittest.TestCase):
         self.assertEqual(settings.system_prompt, DEFAULT_SYSTEM_PROMPT)
         self.assertIn("Quadris", settings.system_prompt)
         self.assertGreaterEqual(len(settings.allowed_folders), 1)
+        self.assertEqual(set(settings.allowed_apps.keys()), {"Notepad", "Calculator", "Chrome"})
 
     def test_load_and_save_settings(self) -> None:
         """Verify settings round-trip save and load using JSON."""

@@ -8,13 +8,16 @@ from typing import Any
 
 from config.settings import Settings
 from core.ai_connector import AIConnector, AIResponse, ToolRequest
+from core.tools import get_approved_tools, match_rule_command
+from safety.action_log import record_action
+from safety.permissions import requires_confirmation, validate_tool_request
 
 MAX_TOOL_STEPS = 5
 
 SafetyChecker = Callable[[str, dict[str, Any], Settings], tuple[bool, str]]
 ConfirmationFn = Callable[[str, dict[str, Any]], bool]
 ToolExecutor = Callable[[str, dict[str, Any]], dict[str, Any]]
-ActionLogger = Callable[[str, dict[str, Any], bool, str, str], None]
+ActionLogger = Callable[[str, dict[str, Any], bool, str, str], Any]
 
 
 @dataclass(frozen=True)
@@ -39,33 +42,14 @@ class BrainReply:
     error: str | None = None
 
 
-def _default_safety_checker(
-    tool_name: str,
-    arguments: dict[str, Any],
-    settings: Settings,
-) -> tuple[bool, str]:
-    """Fail closed until safety/permissions.py is wired."""
-    return False, f"Safety validator rejected '{tool_name}': permissions are not configured."
-
-
 def _default_confirmation(tool_name: str, arguments: dict[str, Any]) -> bool:
-    """Deny sensitive actions by default when no confirmation handler is provided."""
+    """Deny actions needing confirmation by default when no confirmation UI is provided."""
     return False
 
 
 def _default_tool_executor(tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     """Fail safely if no tool executor is provided."""
     return {"ok": False, "error": f"No executor configured for tool '{tool_name}'."}
-
-
-def _default_action_logger(
-    tool_name: str,
-    arguments: dict[str, Any],
-    approved: bool,
-    status: str,
-    detail: str,
-) -> None:
-    """No-op logger when no persistent action logger is wired."""
 
 
 class Brain:
@@ -88,11 +72,11 @@ class Brain:
 
         self._connector = connector
         self._settings = settings
-        self._tools = list(tools or [])
-        self._safety_checker = safety_checker or _default_safety_checker
+        self._tools = list(tools) if tools is not None else get_approved_tools()
+        self._safety_checker = safety_checker or validate_tool_request
         self._confirm_fn = confirm_fn or _default_confirmation
         self._tool_executor = tool_executor or _default_tool_executor
-        self._action_logger = action_logger or _default_action_logger
+        self._action_logger = action_logger or record_action
         self._max_tool_steps = max_tool_steps
         self._history: list[dict[str, Any]] = []
 
@@ -127,7 +111,7 @@ class Brain:
         return [{"role": "system", "content": self._settings.system_prompt}, *trimmed]
 
     def _run_single_tool(self, request: ToolRequest) -> ToolExecutionRecord:
-        """Validate, confirm, execute, and log one tool request."""
+        """Validate, confirm (when required), execute, and log one tool request."""
         if request.name not in self._approved_tool_names():
             detail = f"Blocked unknown or unapproved tool '{request.name}'."
             self._action_logger(request.name, request.arguments, False, "blocked", detail)
@@ -151,16 +135,17 @@ class Brain:
                 output=detail,
             )
 
-        if not self._confirm_fn(request.name, request.arguments):
-            detail = f"User denied confirmation for tool '{request.name}'."
-            self._action_logger(request.name, request.arguments, False, "denied", detail)
-            return ToolExecutionRecord(
-                tool_name=request.name,
-                arguments=request.arguments,
-                approved=False,
-                ok=False,
-                output=detail,
-            )
+        if requires_confirmation(request.name, request.arguments):
+            if not self._confirm_fn(request.name, request.arguments):
+                detail = f"Cancelled tool '{request.name}'."
+                self._action_logger(request.name, request.arguments, False, "cancelled", detail)
+                return ToolExecutionRecord(
+                    tool_name=request.name,
+                    arguments=request.arguments,
+                    approved=False,
+                    ok=False,
+                    output=detail,
+                )
 
         try:
             raw_result = self._tool_executor(request.name, request.arguments)
@@ -187,6 +172,21 @@ class Brain:
             output=output,
         )
 
+    def _handle_rule_command(self, user_text: str, request: ToolRequest) -> BrainReply:
+        """Execute a simple rule-matched command without calling the model, via safety checks."""
+        record = self._run_single_tool(request)
+        pending_history = list(self._history)
+        pending_history.append({"role": "user", "content": user_text})
+        pending_history.append({"role": "assistant", "content": record.output})
+        self._history = self._trim_history(pending_history)
+        return BrainReply(
+            ok=record.ok,
+            text=record.output,
+            steps_used=1,
+            tool_results=[record],
+            error=None if record.ok else record.output,
+        )
+
     def ask(self, user_text: str) -> BrainReply:
         """Process one user message; keep history untouched if the model request fails."""
         cleaned_text = user_text.strip()
@@ -196,6 +196,10 @@ class Brain:
                 text="Please enter a command or question.",
                 error="Empty user input.",
             )
+
+        rule_request = match_rule_command(cleaned_text, self._settings)
+        if rule_request is not None:
+            return self._handle_rule_command(cleaned_text, rule_request)
 
         pending_history = list(self._history)
         pending_history.append({"role": "user", "content": cleaned_text})
