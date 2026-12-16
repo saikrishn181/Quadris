@@ -10,6 +10,7 @@ from config.settings import Settings
 from core.tools import (
     execute_tool_safely,
     get_approved_tools,
+    get_default_handlers,
     get_tool_spec,
     match_rule_command,
 )
@@ -28,6 +29,7 @@ class TestTools(unittest.TestCase):
         )
         self.assertIsNone(get_tool_spec("delete_file"))
         self.assertIsNone(get_tool_spec("run_terminal"))
+        self.assertEqual(set(get_default_handlers().keys()), names)
 
     def test_rule_command_matches_open_notepad_without_model(self) -> None:
         """Verify direct commands like 'open notepad' map to approved tool requests."""
@@ -42,53 +44,44 @@ class TestTools(unittest.TestCase):
     def test_cancel_prevents_execution_and_logs_cancellation(self) -> None:
         """Verify cancelling confirmation stops execution and records the cancellation."""
         with tempfile.TemporaryDirectory() as tmp_dir:
-            target = str(Path(tmp_dir) / "NewFolder")
+            target = Path(tmp_dir) / "NewFolder"
             settings = Settings(allowed_folders=[tmp_dir])
             log = ActionLog()
-            ran = []
-
-            def fake_create(args: dict[str, object], cfg: Settings) -> dict[str, object]:
-                ran.append(args)
-                return {"ok": True, "message": "Created."}
 
             result = execute_tool_safely(
                 tool_name="create_folder",
-                arguments={"path": target},
+                arguments={"path": str(target)},
                 settings=settings,
-                handlers={"create_folder": fake_create},
                 confirm_fn=lambda name, args: False,
                 action_log=log,
             )
 
             self.assertFalse(result["ok"])
             self.assertEqual(result["status"], "cancelled")
-            self.assertEqual(ran, [])
+            self.assertFalse(target.exists())
             entries = log.recent()
             self.assertEqual(len(entries), 1)
             self.assertEqual(entries[0]["status"], "cancelled")
             self.assertFalse(entries[0]["approved"])
 
-    def test_approved_tool_runs_and_logs_result(self) -> None:
-        """Verify valid and confirmed tool executes handler and logs outcome."""
+    def test_approved_tool_runs_default_computer_handler_and_logs_result(self) -> None:
+        """Verify valid and confirmed create_folder creates the folder on disk and logs it."""
         with tempfile.TemporaryDirectory() as tmp_dir:
-            target = str(Path(tmp_dir) / "NewFolder")
+            target = Path(tmp_dir) / "NewFolder"
             settings = Settings(allowed_folders=[tmp_dir])
             log = ActionLog()
 
             result = execute_tool_safely(
                 tool_name="create_folder",
-                arguments={"path": target},
+                arguments={"path": str(target)},
                 settings=settings,
-                handlers={
-                    "create_folder": lambda args, cfg: {"ok": True, "message": f"Created {args['path']}"}
-                },
                 confirm_fn=lambda name, args: True,
                 action_log=log,
             )
 
             self.assertTrue(result["ok"])
             self.assertEqual(result["status"], "ok")
-            self.assertIn("Created", result["message"])
+            self.assertTrue(target.is_dir())
             entries = log.recent()
             self.assertEqual(len(entries), 1)
             self.assertEqual(entries[0]["tool"], "create_folder")

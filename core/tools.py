@@ -6,12 +6,15 @@ from collections.abc import Callable
 import re
 from typing import Any
 
+from computer.apps import open_application
+from computer.files import create_folder, search_files
+from computer.web import web_search
 from config.settings import Settings
 from core.ai_connector import ToolRequest
 from safety.action_log import ActionLog, record_action
 from safety.permissions import (
-    resolve_allowed_app_name,
     requires_confirmation,
+    resolve_allowed_app_name,
     validate_tool_request,
 )
 
@@ -70,6 +73,18 @@ def get_tool_spec(tool_name: str) -> dict[str, Any] | None:
     return None
 
 
+def get_default_handlers() -> dict[str, ToolHandler]:
+    """Return default v1 tool handlers backed by the computer/ package."""
+    return {
+        "open_application": lambda args, cfg: open_application(args["name"], settings=cfg),
+        "search_files": lambda args, cfg: search_files(
+            args["query"], cfg.allowed_folders, max_results=MAX_SEARCH_RESULTS
+        ),
+        "create_folder": lambda args, cfg: create_folder(args["path"], settings=cfg),
+        "web_search": lambda args, cfg: web_search(args["query"]),
+    }
+
+
 def match_rule_command(user_text: str, settings: Settings) -> ToolRequest | None:
     """Match simple direct commands (e.g., 'open notepad') without calling the AI model."""
     cleaned = user_text.strip()
@@ -106,18 +121,6 @@ def match_rule_command(user_text: str, settings: Settings) -> ToolRequest | None
     return None
 
 
-def _unconfigured_handler(tool_name: str) -> ToolHandler:
-    """Return a safe fallback handler until computer/ modules are wired."""
-
-    def _handler(arguments: dict[str, Any], settings: Settings) -> dict[str, Any]:
-        return {
-            "ok": False,
-            "error": f"Tool '{tool_name}' handler is not wired yet (pending computer/ module).",
-        }
-
-    return _handler
-
-
 def execute_tool_safely(
     tool_name: str,
     arguments: dict[str, Any],
@@ -152,8 +155,12 @@ def execute_tool_safely(
                 "error": cancel_msg,
             }
 
-    handler_map = handlers or {}
-    handler = handler_map.get(tool_name) or _unconfigured_handler(tool_name)
+    handler_map = handlers if handlers is not None else get_default_handlers()
+    handler = handler_map.get(tool_name)
+    if handler is None:
+        missing_msg = f"No handler configured for tool '{tool_name}'."
+        log_fn(tool_name, arguments, True, "error", missing_msg)
+        return {"ok": False, "approved": True, "status": "error", "error": missing_msg}
 
     try:
         raw_result = handler(arguments, settings)

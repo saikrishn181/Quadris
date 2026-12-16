@@ -8,7 +8,7 @@ from typing import Any
 
 from config.settings import Settings
 from core.ai_connector import AIConnector, AIResponse, ToolRequest
-from core.tools import get_approved_tools, match_rule_command
+from core.tools import get_approved_tools, get_default_handlers, match_rule_command
 from safety.action_log import record_action
 from safety.permissions import requires_confirmation, validate_tool_request
 
@@ -47,11 +47,6 @@ def _default_confirmation(tool_name: str, arguments: dict[str, Any]) -> bool:
     return False
 
 
-def _default_tool_executor(tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-    """Fail safely if no tool executor is provided."""
-    return {"ok": False, "error": f"No executor configured for tool '{tool_name}'."}
-
-
 class Brain:
     """Coordinates conversation history, system prompt, model calls, and gated tool steps."""
 
@@ -75,10 +70,17 @@ class Brain:
         self._tools = list(tools) if tools is not None else get_approved_tools()
         self._safety_checker = safety_checker or validate_tool_request
         self._confirm_fn = confirm_fn or _default_confirmation
-        self._tool_executor = tool_executor or _default_tool_executor
+        self._tool_executor = tool_executor or self._execute_default_handler
         self._action_logger = action_logger or record_action
         self._max_tool_steps = max_tool_steps
         self._history: list[dict[str, Any]] = []
+
+    def _execute_default_handler(self, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        """Execute an approved tool using the default computer/ handler."""
+        handler = get_default_handlers().get(tool_name)
+        if handler is None:
+            return {"ok": False, "error": f"No executor configured for tool '{tool_name}'."}
+        return handler(arguments, self._settings)
 
     @property
     def history(self) -> list[dict[str, Any]]:
