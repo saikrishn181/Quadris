@@ -13,8 +13,11 @@ from config.settings import (
     DEFAULT_AI_PROVIDER,
     DEFAULT_HISTORY_LIMIT,
     DEFAULT_OLLAMA_MODEL,
+    DEFAULT_STT_MODEL_SIZE,
     DEFAULT_SYSTEM_PROMPT,
     DEFAULT_TIMEOUT_SECONDS,
+    DEFAULT_VOICE_MUTED,
+    DEFAULT_VOICE_SPEED,
     Settings,
     SettingsError,
     get_default_settings,
@@ -41,6 +44,9 @@ class TestConfigSettings(unittest.TestCase):
         self.assertIn("Quadris", settings.system_prompt)
         self.assertGreaterEqual(len(settings.allowed_folders), 1)
         self.assertEqual(set(settings.allowed_apps.keys()), {"Notepad", "Calculator", "Chrome"})
+        self.assertEqual(settings.voice_speed, DEFAULT_VOICE_SPEED)
+        self.assertEqual(settings.voice_muted, DEFAULT_VOICE_MUTED)
+        self.assertEqual(settings.stt_model_size, DEFAULT_STT_MODEL_SIZE)
 
     def test_load_and_save_settings(self) -> None:
         """Verify settings round-trip save and load using JSON."""
@@ -52,6 +58,8 @@ class TestConfigSettings(unittest.TestCase):
                 timeout_seconds=45,
                 history_limit=15,
                 allowed_folders=[tmp_dir],
+                voice_speed=210,
+                voice_muted=True,
             )
             save_settings(custom, config_file)
             with patch.dict(os.environ, {}, clear=True):
@@ -60,6 +68,8 @@ class TestConfigSettings(unittest.TestCase):
             self.assertEqual(loaded.timeout_seconds, 45)
             self.assertEqual(loaded.history_limit, 15)
             self.assertEqual(loaded.allowed_folders, [tmp_dir])
+            self.assertEqual(loaded.voice_speed, 210)
+            self.assertTrue(loaded.voice_muted)
 
     def test_env_overrides_loaded_settings(self) -> None:
         """Verify environment variables override saved values."""
@@ -77,8 +87,10 @@ class TestConfigSettings(unittest.TestCase):
             self.assertEqual(loaded.ollama_model, "llama3.2:3b")
 
     def test_invalid_settings_raise_readable_error(self) -> None:
-        """Verify invalid timeout or history limit raises SettingsError."""
+        """Verify invalid timeout, history limit, or voice speed raises SettingsError."""
         with self.assertRaises(SettingsError):
             Settings(timeout_seconds=0)
         with self.assertRaises(SettingsError):
             Settings(history_limit=-5)
+        with self.assertRaises(SettingsError):
+            Settings(voice_speed=20)

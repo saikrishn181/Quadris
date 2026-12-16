@@ -1,2 +1,6 @@
-# Quadris v1 Python dependencies.
-# Third-party libraries are added only after reviewing purpose, license, and size (see AGENTS.md).
+# Quadris v1 Python dependencies
+# Approved libraries (purpose, license, approximate size reviewed):
+numpy>=1.26.0          # BSD-3-Clause (~15-20 MB): in-memory float32 audio buffers
+sounddevice>=0.4.6     # MIT (~1 MB): push-to-talk microphone capture in RAM
+faster-whisper>=1.0.0  # MIT (~1.1 MB + ctranslate2 ~35-45 MB): local offline English STT
+pyttsx3>=2.90          # MPL-2.0 (~KB + Windows SAPI5): offline spoken replies
