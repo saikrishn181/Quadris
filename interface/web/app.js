@@ -692,8 +692,8 @@
         const timer = setTimeout(async () => {
           const cleaned = stripPolite(text);
           const lower = cleaned.toLowerCase();
-          let reply =
-            "Preview mode active (Python /api/ping unreachable — run 'python3 main.py --web --port 8091' and refresh). Preview commands: 'open youtube and search for AI', 'open github.com', 'open notepad', 'open calculator', 'search python 3.12', 'search files notes', or 'create folder Documents/QuadrisDemo'.";
+          let reply = "";
+          let isError = false;
 
           const siteSearchUrl = matchPreviewSiteSearch(cleaned);
           const visitMatch = cleaned.match(/^(?:go\s+to|visit|browse(?:\s+to)?)\s+(.+?)[.!?]*$/i);
@@ -702,7 +702,17 @@
           const fileMatch = cleaned.match(/^(?:search\s+files(?:\s+for)?|find\s+files?(?:\s+named)?)\s+(.+?)[.!?]*$/i);
           const folderMatch = cleaned.match(/^(?:create|make)(?:\s+a)?\s+(?:folder|directory)(?:\s+at|\s+named)?\s+(.+?)[.!?]*$/i);
 
-          if (siteSearchUrl) {
+          if (/^(?:hi|hello|hey|good\s+(?:morning|afternoon|evening)|yo)[!.,\s]*$/i.test(cleaned)) {
+            reply = "Hello! I am Quadris. How can I help you today?";
+          } else if (/^(?:how\s+are\s+you|how\s+r\s+u|whats\s+up|what's\s+up)[?!.,\s]*$/i.test(cleaned)) {
+            reply = "I am online and ready. Tell me what website, app, or question you have.";
+          } else if (/^(?:who\s+are\s+you|what\s+is\s+your\s+name)[?!.,\s]*$/i.test(cleaned)) {
+            reply = "I am Quadris, your desktop and web assistant.";
+          } else if (/^(?:what\s+can\s+you\s+do|help|commands)[?!.,\s]*$/i.test(cleaned)) {
+            reply = "I can chat with you, open websites like YouTube or GitHub, search YouTube ('open youtube and search for AI'), search files, create folders with confirmation, and check your camera preview.";
+          } else if (/^(?:thanks|thank\s+you|thx)[!.,\s]*$/i.test(cleaned)) {
+            reply = "You are welcome! Let me know if you need anything else.";
+          } else if (siteSearchUrl) {
             window.open(siteSearchUrl, "_blank", "noopener,noreferrer");
             pushLog("open_website", "ok", "Opened search URL " + siteSearchUrl);
             reply = "Opened " + siteSearchUrl + ".";
@@ -742,6 +752,7 @@
             } else {
               pushLog("open_application", "blocked", "Blocked unapproved target: " + target);
               reply = "Blocked: '" + target + "' is not in allowed apps or a valid http/https website.";
+              isError = true;
             }
           } else if (webMatch) {
             const q = webMatch[1].trim();
@@ -762,6 +773,9 @@
               pushLog("create_folder", "ok", "Confirmed folder action for " + folderPath);
               reply = "Folder creation confirmed for '" + folderPath + "' (writes to disk in desktop mode).";
             }
+          } else {
+            reply =
+              "Python AI backend is not connected to this tab yet. Open http://127.0.0.1:8091 (or refresh with python3 main.py --web running) for full NVIDIA Cloud AI replies.";
           }
 
           if (state.settings.save_history_enabled) {
@@ -769,7 +783,10 @@
             persist();
           }
           window.quadrisOnEvent({ type: "busy", busy: false });
-          window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: reply, is_error: false });
+          window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: reply, is_error: isError });
+          if (!state.settings.voice_muted && !isError) {
+            browserMedia.speakText(reply, state.settings.voice_speed);
+          }
           window.quadrisOnEvent({ type: "status", status: "Ready" });
         }, 280);
         state.timers.push(timer);
