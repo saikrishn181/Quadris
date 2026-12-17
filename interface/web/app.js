@@ -885,6 +885,7 @@
 
         function matchPreviewSiteSearch(rawText) {
           const endpoints = {
+            spotify: (q) => "https://open.spotify.com/search/" + encodeURIComponent(q),
             youtube: (q) => "https://www.youtube.com/results?search_query=" + encodeURIComponent(q),
             google: (q) => "https://www.google.com/search?q=" + encodeURIComponent(q),
             github: (q) => "https://github.com/search?q=" + encodeURIComponent(q),
@@ -893,8 +894,8 @@
             amazon: (q) => "https://www.amazon.in/s?k=" + encodeURIComponent(q),
           };
           const patterns = [
-            /^(?:open|launch|go\s+to|visit)\s+([a-z0-9.\s]+?)\s+(?:and|then)\s+(?:search(?:\s+for)?|find|look\s+up)\s+(.+?)[.!?]*$/i,
-            /^search\s+(?:on\s+)?(youtube|google|github|wikipedia|reddit|amazon)\s+(?:for\s+)?(.+?)[.!?]*$/i,
+            /^(?:open|launch|go\s+to|visit)\s+([a-z0-9.\s]+?)\s+(?:and|then)\s+(?:search(?:\s+for)?|find|look\s+up|play|listen\s+to)\s+(.+?)[.!?]*$/i,
+            /^(?:search(?:\s+(?:on|in))?|play(?:\s+(?:on|in))?|listen(?:\s+to)?(?:\s+(?:on|in))?)\s+(spotify|youtube|google|github|wikipedia|reddit|amazon)\s+(?:for\s+)?(.+?)[.!?]*$/i,
           ];
           for (const re of patterns) {
             const m = rawText.match(re);
@@ -909,7 +910,7 @@
             if (endpoints[site] && q) return endpoints[site](q);
           }
           const rev = rawText.match(
-            /^(?:search(?:\s+for)?|find)\s+(.+?)\s+(?:on|in)\s+(youtube|google|github|wikipedia|reddit|amazon)[.!?]*$/i
+            /^(?:search(?:\s+for)?|find|play|listen\s+to)\s+(.+?)\s+(?:on|in)\s+(spotify|youtube|google|github|wikipedia|reddit|amazon)[.!?]*$/i
           );
           if (rev && rev[1].trim()) {
             const fn = endpoints[rev[2].trim().toLowerCase()];
@@ -980,12 +981,12 @@
             pushLog("create_note", "ok", "Created note '" + createNoteReq.title + "'");
             reply = "Created note '" + createNoteReq.title + "':\n\n" + createNoteReq.content;
           } else if (siteSearchUrl) {
-            window.open(siteSearchUrl, "_blank", "noopener,noreferrer");
+            openMobileOrWebTarget(siteSearchUrl);
             pushLog("open_website", "ok", "Opened " + siteSearchUrl);
             reply = "Opened " + siteSearchUrl + ".";
           } else if (visitMatch && matchPreviewWebsite(visitMatch[1])) {
             const url = matchPreviewWebsite(visitMatch[1]);
-            window.open(url, "_blank", "noopener,noreferrer");
+            openMobileOrWebTarget(url);
             pushLog("open_website", "ok", "Opened " + url);
             reply = "Opened " + url + ".";
           } else if (openMatch) {
@@ -1445,7 +1446,7 @@
             return { ok: true };
           }
           const directOpenMatch = rawTrimmed.match(/^(?:open|launch|start)(?:\s+up)?\s+(.+?)[.!?]*$/i);
-          if (directOpenMatch && !/\s+(?:and|then)\s+(?:search|find|draft|compose|write|create|make)\b/i.test(rawTrimmed)) {
+          if (directOpenMatch && !/\s+(?:and|then)\s+(?:search|find|play|listen|draft|compose|write|create|make)\b/i.test(rawTrimmed)) {
             const androidApp = tryOpenAndroidApp(directOpenMatch[1].trim());
             if (androidApp) {
               const openedReply = "Opened " + androidApp.app + " on your device.";

@@ -55,6 +55,13 @@ class TestVercelAPI(unittest.TestCase):
         self.assertEqual(win_res["result"]["action_urls"], [])
         self.assertIn("python main.py", win_res["result"]["reply"].lower())
 
+        _, sp_res = handle_vercel_rpc("send_message", ["open Spotify and play Kalyani song", [], {}])
+        self.assertTrue(sp_res["result"]["ok"])
+        self.assertEqual(
+            sp_res["result"]["action_urls"],
+            ["https://open.spotify.com/search/Kalyani%20song"],
+        )
+
     def test_cloud_chat_and_tool_call(self) -> None:
         """Verify Cloud chat returns text and forwards safe web tool URLs."""
         with patch("api.call.create_connector", return_value=_FakeCloudConn()):

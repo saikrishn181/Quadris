@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 import re
 from typing import Any
-from urllib.parse import urlencode, urlparse
+from urllib.parse import quote, urlencode, urlparse
 import webbrowser
 
 BrowserOpener = Callable[[str], bool]
@@ -231,6 +231,8 @@ def build_site_search_url(site: str, query: str) -> str:
     cleaned_query = query.strip() if isinstance(query, str) else ""
     if not cleaned_query:
         raise ValueError("Search query must be a non-empty string.")
+    if cleaned_site == "spotify":
+        return f"https://open.spotify.com/search/{quote(cleaned_query, safe='')}"
     target = _SITE_SEARCH_ENDPOINTS.get(cleaned_site)
     if target is None:
         raise ValueError(f"Unsupported site search '{site}'.")

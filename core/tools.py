@@ -210,11 +210,11 @@ def _match_website_target(raw_target: str) -> str | None:
 
 
 def _match_site_search(cleaned: str) -> str | None:
-    """Match 'open youtube and search for AI', 'search youtube for AI', or 'search AI on youtube'."""
+    """Match 'open Spotify/YouTube and play/search ...' and 'play/search ... on Spotify/YouTube'."""
     patterns = (
-        r"(?:open|launch|go\s+to|visit)\s+(?P<site>[a-z0-9.\s]+?)\s+(?:and|then)\s+(?:search(?:\s+for)?|find|look\s+up)\s+(?P<query>.+?)[.!?]*",
-        r"search\s+(?:on\s+)?(?P<site>youtube|google|github|wikipedia|reddit|amazon)\s+(?:for\s+)?(?P<query>.+?)[.!?]*",
-        r"(?:search(?:\s+for)?|find)\s+(?P<query>.+?)\s+(?:on|in)\s+(?P<site>youtube|google|github|wikipedia|reddit|amazon)[.!?]*",
+        r"(?:open|launch|go\s+to|visit)\s+(?P<site>[a-z0-9.\s]+?)\s+(?:and|then)\s+(?:search(?:\s+for)?|find|look\s+up|play|listen\s+to)\s+(?P<query>.+?)[.!?]*",
+        r"(?:search(?:\s+(?:on|in))?|play(?:\s+(?:on|in))?|listen(?:\s+to)?(?:\s+(?:on|in))?)\s+(?P<site>spotify|youtube|google|github|wikipedia|reddit|amazon)\s+(?:for\s+)?(?P<query>.+?)[.!?]*",
+        r"(?:search(?:\s+for)?|find|play|listen\s+to)\s+(?P<query>.+?)\s+(?:on|in)\s+(?P<site>spotify|youtube|google|github|wikipedia|reddit|amazon)[.!?]*",
     )
     for pattern in patterns:
         match = re.fullmatch(pattern, cleaned, re.IGNORECASE)

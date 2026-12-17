@@ -79,6 +79,22 @@ class TestTools(unittest.TestCase):
             {"url": "https://www.youtube.com/results?search_query=AI"},
         )
 
+        spotify_play = match_rule_command("open Spotify and play Kalyani song", settings)
+        self.assertIsNotNone(spotify_play)
+        self.assertEqual(spotify_play.name, "open_website")
+        self.assertEqual(
+            spotify_play.arguments,
+            {"url": "https://open.spotify.com/search/Kalyani%20song"},
+        )
+
+        spotify_rev = match_rule_command("play Kalyani on Spotify", settings)
+        self.assertIsNotNone(spotify_rev)
+        self.assertEqual(spotify_rev.name, "open_website")
+        self.assertEqual(
+            spotify_rev.arguments,
+            {"url": "https://open.spotify.com/search/Kalyani"},
+        )
+
         gh_req = match_rule_command("visit github.com", settings)
         self.assertIsNotNone(gh_req)
         self.assertEqual(gh_req.name, "open_website")
