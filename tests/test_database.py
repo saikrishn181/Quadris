@@ -73,11 +73,11 @@ class TestDatabase(unittest.TestCase):
             db_path = Path(tmp_dir) / "test_quadris.db"
             save_settings_to_db(
                 db_path,
-                {"ai_provider": "mock", "voice_speed": 200, "save_history_enabled": False},
+                {"ai_provider": "mock", "history_limit": 30, "save_history_enabled": False},
             )
             loaded = load_settings_from_db(db_path)
             self.assertEqual(loaded["ai_provider"], "mock")
-            self.assertEqual(loaded["voice_speed"], 200)
+            self.assertEqual(loaded["history_limit"], 30)
             self.assertFalse(loaded["save_history_enabled"])
 
     def test_blocks_passwords_api_keys_and_audio(self) -> None:

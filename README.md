@@ -11,7 +11,7 @@ See [PROJECT.md](PROJECT.md) for product scope and [AGENTS.md](AGENTS.md) for en
 - `core/` — Replaceable AI backends (`ai_connector.py`), conversation/tool loop (`brain.py`), approved tools (`tools.py`)
 - `safety/` — Validation & confirmation rules (`permissions.py`), action records (`action_log.py`)
 - `computer/` — Approved OS actions: apps (`apps.py`), files/folders (`files.py`), web search (`web.py`)
-- `voice/` — Push-to-talk mic (`recorder.py`), English STT (`speech_to_text.py`), spoken replies (`text_to_speech.py`)
+- `voice/` — Push-to-talk mic (`recorder.py`), English STT (`speech_to_text.py`)
 - `interface/` — `pywebview` bridge (`dashboard.py`), settings helpers (`settings.py`), and glossy Apple-style HTML/CSS/JS frontend (`interface/web/`)
 - `database/database.py` — SQLite storage
 - `tests/` — Unit test files (one per module)

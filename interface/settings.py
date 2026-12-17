@@ -57,8 +57,6 @@ def build_settings_from_payload(base: Settings, payload: dict[str, Any]) -> Sett
             "cloud_model": str(payload.get("cloud_model", base.cloud_model)).strip() or base.cloud_model,
             "allowed_folders": folders,
             "allowed_apps": allowed_apps,
-            "voice_speed": int(payload.get("voice_speed", base.voice_speed)),
-            "voice_muted": bool(payload.get("voice_muted", base.voice_muted)),
             "save_history_enabled": bool(
                 payload.get("save_history_enabled", base.save_history_enabled)
             ),

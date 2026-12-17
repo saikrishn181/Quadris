@@ -16,18 +16,6 @@ from interface.dashboard import INDEX_HTML_PATH, QuadrisBridge, WEB_DIR
 from safety.action_log import ActionLog
 from voice.recorder import PushToTalkRecorder, SAMPLE_RATE_HZ
 from voice.speech_to_text import SpeechToTextEngine
-from voice.text_to_speech import SpeechSpeaker
-
-
-class _FakeSpeaker(SpeechSpeaker):
-    """Silent test speaker tracking stop calls."""
-
-    def __init__(self) -> None:
-        super().__init__(muted=False)
-        self.stopped = False
-
-    def stop(self) -> None:
-        self.stopped = True
 
 
 class _FakeRecorder(PushToTalkRecorder):
@@ -90,18 +78,19 @@ class TestDashboard(unittest.TestCase):
         self.assertNotIn("connect-src 'none'", html_text)
         self.assertIn("connect-src 'self' http://localhost:* http://127.0.0.1:*", html_text)
         self.assertNotIn("vrhs.sai.ai.2026-2027", js_text)
+        self.assertNotIn("speechSynthesis", js_text)
+        self.assertNotIn("browser_speak", js_text)
         self.assertNotIn("https://", html_text)
 
     def test_first_launch_password_gate_blocks_until_unlocked(self) -> None:
         """Verify new bridge starts locked and blocks tools/settings/history until password succeeds."""
         with tempfile.TemporaryDirectory() as tmp_dir:
             db_path = Path(tmp_dir) / "quadris.db"
-            settings = Settings(allowed_folders=[tmp_dir], voice_muted=True, device_authorized=False)
+            settings = Settings(allowed_folders=[tmp_dir], device_authorized=False)
             bridge = QuadrisBridge(
                 settings=settings,
                 brain=Brain(connector=MockConnector(), settings=settings, db_path=db_path),
                 action_log=ActionLog(db_path=db_path),
-                speaker=_FakeSpeaker(),
                 db_path=db_path,
                 emit_event=lambda e: None,
             )
@@ -124,7 +113,7 @@ class TestDashboard(unittest.TestCase):
         """Verify bridge ignores blanks, runs Brain in background, and respects confirmation No."""
         with tempfile.TemporaryDirectory() as tmp_dir:
             db_path = Path(tmp_dir) / "quadris.db"
-            settings = Settings(allowed_folders=[tmp_dir], voice_muted=True, device_authorized=True)
+            settings = Settings(allowed_folders=[tmp_dir], device_authorized=True)
             connector = MockConnector()
             action_log = ActionLog(db_path=db_path)
             events: list[dict[str, object]] = []
@@ -149,7 +138,6 @@ class TestDashboard(unittest.TestCase):
                 settings=settings,
                 brain=brain,
                 action_log=action_log,
-                speaker=_FakeSpeaker(),
                 db_path=db_path,
                 emit_event=collect_event,
             )
@@ -175,10 +163,10 @@ class TestDashboard(unittest.TestCase):
             )
 
     def test_push_to_talk_stt_and_stop_all(self) -> None:
-        """Verify mic toggle emits stt_text and stop_all halts speaker and recording."""
+        """Verify mic toggle emits stt_text and stop_all cancels active recording."""
         with tempfile.TemporaryDirectory() as tmp_dir:
             db_path = Path(tmp_dir) / "quadris.db"
-            settings = Settings(allowed_folders=[tmp_dir], voice_muted=True, device_authorized=True)
+            settings = Settings(allowed_folders=[tmp_dir], device_authorized=True)
             events: list[dict[str, object]] = []
             stt_done = threading.Event()
 
@@ -187,7 +175,6 @@ class TestDashboard(unittest.TestCase):
                 if event.get("type") == "stt_text":
                     stt_done.set()
 
-            speaker = _FakeSpeaker()
             recorder = _FakeRecorder()
             stt = SpeechToTextEngine(model_factory=lambda *a, **kw: _FakeWhisperModel())
             bridge = QuadrisBridge(
@@ -196,7 +183,6 @@ class TestDashboard(unittest.TestCase):
                 action_log=ActionLog(db_path=db_path),
                 recorder=recorder,
                 stt_engine=stt,
-                speaker=speaker,
                 db_path=db_path,
                 emit_event=on_event,
             )
@@ -216,7 +202,7 @@ class TestDashboard(unittest.TestCase):
             )
 
             bridge.stop_all()
-            self.assertTrue(speaker.stopped)
+            self.assertFalse(recorder.is_recording)
 
     def test_get_settings_exposes_key_flag_without_leaking_secret_and_web_open_url(self) -> None:
         """Verify get_settings hides raw secrets and --web mode emits open_url cleanly."""
@@ -225,7 +211,7 @@ class TestDashboard(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp_dir:
             db_path = Path(tmp_dir) / "quadris.db"
-            settings = Settings(allowed_folders=[tmp_dir], voice_muted=True, device_authorized=True)
+            settings = Settings(allowed_folders=[tmp_dir], device_authorized=True)
             events: list[dict[str, object]] = []
             done = threading.Event()
 
@@ -238,11 +224,10 @@ class TestDashboard(unittest.TestCase):
                 settings=settings,
                 brain=Brain(connector=MockConnector(), settings=settings, db_path=db_path),
                 action_log=ActionLog(db_path=db_path),
-                speaker=_FakeSpeaker(),
                 db_path=db_path,
                 emit_event=on_event,
             )
-            bridge.set_browser_tts(True)
+            bridge.set_web_mode(True)
 
             with patch.dict(os.environ, {"QUADRIS_CLOUD_API_KEY": "secret-should-not-leak"}, clear=True):
                 form_data = bridge.get_settings()

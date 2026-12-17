@@ -24,7 +24,6 @@ from safety.action_log import ActionLog
 from safety.permissions import verify_access_password
 from voice.recorder import PushToTalkRecorder, RecorderError
 from voice.speech_to_text import SpeechToTextEngine, TranscriptionResult
-from voice.text_to_speech import SpeechSpeaker
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 INDEX_HTML_PATH = WEB_DIR / "index.html"
@@ -36,7 +35,6 @@ class AppStatus(str, Enum):
     READY = "Ready"
     LISTENING = "Listening"
     THINKING = "Thinking"
-    SPEAKING = "Speaking"
     ERROR = "Error"
 
 
@@ -68,7 +66,6 @@ class QuadrisBridge:
         action_log: ActionLog,
         recorder: PushToTalkRecorder | None = None,
         stt_engine: SpeechToTextEngine | None = None,
-        speaker: SpeechSpeaker | None = None,
         config_path: Path | None = None,
         db_path: Path | None = None,
         emit_event: Callable[[dict[str, Any]], None] | None = None,
@@ -80,17 +77,12 @@ class QuadrisBridge:
         self._action_log = action_log
         self._recorder = recorder or PushToTalkRecorder()
         self._stt_engine = stt_engine or SpeechToTextEngine(model_size=settings.stt_model_size)
-        self._speaker = speaker or SpeechSpeaker(
-            speed=settings.voice_speed,
-            muted=settings.voice_muted,
-        )
         self._config_path = config_path
         self._db_path = db_path
         self._emit_override = emit_event
         self._connector_factory = connector_factory or create_connector
 
         self._window: Any | None = None
-        self._browser_tts = False
         self._lock = threading.Lock()
         self._unlocked = bool(settings.device_authorized)
         self._busy = False
@@ -121,10 +113,9 @@ class QuadrisBridge:
         """Attach or replace an external event callback (used by local web server mode)."""
         self._emit_override = emit_fn
 
-    def set_browser_tts(self, enabled: bool) -> None:
-        """Route spoken replies and browser URL openings to the active web browser (--web mode)."""
+    def set_web_mode(self, enabled: bool) -> None:
+        """Route browser URL openings to the active web browser (--web mode)."""
         flag = bool(enabled)
-        self._browser_tts = flag
         if flag and self._brain._tool_executor == self._brain._execute_default_handler:
             self._brain._tool_executor = self._execute_web_browser_tool
         elif not flag and self._brain._tool_executor == self._execute_web_browser_tool:
@@ -318,52 +309,7 @@ class QuadrisBridge:
                 "is_error": False,
             }
         )
-        self._speak_in_background(request_id, reply.text)
-
-    def _speak_in_background(self, request_id: int, text: str) -> None:
-        """Speak assistant reply asynchronously via pyttsx3 or browser SpeechSynthesis."""
-        if not self._settings.voice_enabled or self._settings.voice_muted:
-            self._set_status(AppStatus.READY)
-            return
-
-        if self._browser_tts:
-            self._emit(
-                {
-                    "type": "browser_speak",
-                    "text": text,
-                    "speed": self._settings.voice_speed,
-                }
-            )
-            self._set_status(AppStatus.READY)
-            return
-
-        self._set_status(AppStatus.SPEAKING)
-        self._speaker.speak_async(
-            text,
-            speed=self._settings.voice_speed,
-            muted=self._settings.voice_muted,
-            on_done=lambda: self._on_tts_done(request_id),
-            on_error=lambda err: self._on_tts_error(request_id, err),
-        )
-
-    def _on_tts_done(self, request_id: int) -> None:
-        """Return status to Ready once speech finishes."""
-        with self._lock:
-            busy = self._busy
-        if not busy and not self._recorder.is_recording:
-            self._set_status(AppStatus.READY)
-
-    def _on_tts_error(self, request_id: int, error_text: str) -> None:
-        """Report spoken reply error in plain words."""
-        self._emit(
-            {
-                "type": "chat_message",
-                "sender": "Quadris",
-                "text": error_text,
-                "is_error": True,
-            }
-        )
-        self._set_status(AppStatus.ERROR)
+        self._set_status(AppStatus.READY)
 
     def toggle_microphone(self) -> dict[str, Any]:
         """Start push-to-talk recording if off, or stop and transcribe in background if on."""
@@ -456,7 +402,7 @@ class QuadrisBridge:
         self._set_status(AppStatus.ERROR)
 
     def stop_all(self) -> dict[str, Any]:
-        """Cancel speech, active recording, pending confirmations, and turns."""
+        """Cancel active recording, pending confirmations, and turns."""
         with self._lock:
             if self._request_counter > 0:
                 self._cancelled_requests.add(self._request_counter)
@@ -465,7 +411,6 @@ class QuadrisBridge:
             self._busy = False
 
         self._stt_cancel_event.set()
-        self._speaker.stop()
         if self._recorder.is_recording:
             self._recorder.cancel()
 
@@ -576,8 +521,6 @@ class QuadrisBridge:
         self._settings = updated
         self._brain._settings = updated
         self._brain._connector = connector
-        self._speaker.set_speed(updated.voice_speed)
-        self._speaker.set_muted(updated.voice_muted)
         self._emit(
             {
                 "type": "state",

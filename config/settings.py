@@ -22,8 +22,6 @@ DEFAULT_SYSTEM_PROMPT = (
     "Ask when unsure."
 )
 DEFAULT_DB_PATH = "data/quadris.db"
-DEFAULT_VOICE_SPEED = 185
-DEFAULT_VOICE_MUTED = False
 DEFAULT_STT_MODEL_SIZE = "base.en"
 DEFAULT_SAVE_HISTORY_ENABLED = True
 DEFAULT_DEVICE_AUTHORIZED = False
@@ -66,9 +64,6 @@ class Settings:
     allowed_folders: list[str] = field(default_factory=default_allowed_folders)
     allowed_apps: dict[str, str] = field(default_factory=default_allowed_apps)
     db_path: str = DEFAULT_DB_PATH
-    voice_enabled: bool = True
-    voice_speed: int = DEFAULT_VOICE_SPEED
-    voice_muted: bool = DEFAULT_VOICE_MUTED
     stt_model_size: str = DEFAULT_STT_MODEL_SIZE
     save_history_enabled: bool = DEFAULT_SAVE_HISTORY_ENABLED
     device_authorized: bool = DEFAULT_DEVICE_AUTHORIZED
@@ -119,19 +114,6 @@ class Settings:
         if not isinstance(self.db_path, str) or not self.db_path.strip():
             raise SettingsError("db_path must be a non-empty string.")
 
-        if not isinstance(self.voice_enabled, bool):
-            raise SettingsError("voice_enabled must be a boolean.")
-
-        if (
-            not isinstance(self.voice_speed, int)
-            or isinstance(self.voice_speed, bool)
-            or not (80 <= self.voice_speed <= 400)
-        ):
-            raise SettingsError("voice_speed must be an integer between 80 and 400.")
-
-        if not isinstance(self.voice_muted, bool):
-            raise SettingsError("voice_muted must be a boolean.")
-
         if not isinstance(self.stt_model_size, str) or not self.stt_model_size.strip():
             raise SettingsError("stt_model_size must be a non-empty string.")
         self.stt_model_size = self.stt_model_size.strip()
@@ -164,9 +146,6 @@ class Settings:
             allowed_folders=data.get("allowed_folders", defaults.allowed_folders),
             allowed_apps=data.get("allowed_apps", defaults.allowed_apps),
             db_path=data.get("db_path", defaults.db_path),
-            voice_enabled=data.get("voice_enabled", defaults.voice_enabled),
-            voice_speed=data.get("voice_speed", defaults.voice_speed),
-            voice_muted=data.get("voice_muted", defaults.voice_muted),
             stt_model_size=data.get("stt_model_size", defaults.stt_model_size),
             save_history_enabled=data.get(
                 "save_history_enabled", defaults.save_history_enabled
@@ -265,21 +244,6 @@ def _apply_env_overrides(data: dict[str, Any]) -> dict[str, Any]:
 
     if "QUADRIS_DB_PATH" in os.environ:
         updated["db_path"] = os.environ["QUADRIS_DB_PATH"]
-
-    if "QUADRIS_VOICE_ENABLED" in os.environ:
-        updated["voice_enabled"] = _parse_bool_env(
-            "QUADRIS_VOICE_ENABLED", os.environ["QUADRIS_VOICE_ENABLED"]
-        )
-
-    if "QUADRIS_VOICE_SPEED" in os.environ:
-        updated["voice_speed"] = _parse_int_env(
-            "QUADRIS_VOICE_SPEED", os.environ["QUADRIS_VOICE_SPEED"]
-        )
-
-    if "QUADRIS_VOICE_MUTED" in os.environ:
-        updated["voice_muted"] = _parse_bool_env(
-            "QUADRIS_VOICE_MUTED", os.environ["QUADRIS_VOICE_MUTED"]
-        )
 
     if "QUADRIS_STT_MODEL_SIZE" in os.environ:
         updated["stt_model_size"] = os.environ["QUADRIS_STT_MODEL_SIZE"]

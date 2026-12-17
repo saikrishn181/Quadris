@@ -278,7 +278,7 @@ def create_web_server(
     """Wire QuadrisBridge to a ThreadingHTTPServer and return (server, broadcaster)."""
     broadcaster = EventBroadcaster()
     bridge.set_emit_override(broadcaster.publish)
-    bridge.set_browser_tts(True)
+    bridge.set_web_mode(True)
 
     handler_cls = partial(
         _QuadrisWebHandler,

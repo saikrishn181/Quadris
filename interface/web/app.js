@@ -59,9 +59,6 @@
   const ollamaFieldsGroup = document.getElementById("ollama-fields-group");
   const setAllowedFolders = document.getElementById("set-allowed-folders");
   const setAllowedApps = document.getElementById("set-allowed-apps");
-  const setVoiceSpeed = document.getElementById("set-voice-speed");
-  const voiceSpeedValue = document.getElementById("voice-speed-value");
-  const setVoiceMuted = document.getElementById("set-voice-muted");
   const setSaveHistory = document.getElementById("set-save-history");
 
   let isBusy = false;
@@ -99,47 +96,6 @@
         clearTimeout(mediaState.silenceTimer);
         mediaState.silenceTimer = null;
       }
-    }
-
-    function stopSpeech() {
-      if ("speechSynthesis" in window) {
-        try {
-          window.speechSynthesis.cancel();
-        } catch (_) {}
-      }
-    }
-
-    function speakText(text, speed) {
-      if (!("speechSynthesis" in window) || !text) return;
-      try {
-        const synth = window.speechSynthesis;
-        const startUtterance = () => {
-          try {
-            if (synth.paused) synth.resume();
-            const utter = new SpeechSynthesisUtterance(String(text));
-            utter.lang = "en-US";
-            utter.volume = 1;
-            utter.rate = Math.max(0.6, Math.min(2.0, Number(speed || 185) / 185));
-            synth.speak(utter);
-          } catch (_) {}
-        };
-        if (synth.speaking || synth.pending) {
-          synth.cancel();
-          setTimeout(startUtterance, 50);
-        } else {
-          startUtterance();
-        }
-      } catch (_) {}
-    }
-
-    function primeSpeech() {
-      if (!("speechSynthesis" in window)) return;
-      try {
-        const probe = new SpeechSynthesisUtterance(" ");
-        probe.volume = 0;
-        probe.rate = 2;
-        window.speechSynthesis.speak(probe);
-      } catch (_) {}
     }
 
     async function toggleMic() {
@@ -305,7 +261,6 @@
         } catch (_) {}
         mediaState.recognition = null;
       }
-      stopSpeech();
       clearLocalConfirms();
       window.quadrisOnEvent({ type: "recording", active: false });
     }
@@ -313,8 +268,6 @@
     return {
       toggleMic,
       stopAllMedia,
-      speakText,
-      primeSpeech,
     };
   }
 
@@ -402,8 +355,6 @@
         cloud_model: "nvidia/nemotron-3.5-lightning-30b-a3b",
         allowed_folders: ["~/Desktop", "~/Documents", "~/Downloads"],
         allowed_apps_text: "Notepad=notepad.exe\nCalculator=calc.exe\nChrome=chrome.exe",
-        voice_speed: 185,
-        voice_muted: false,
         save_history_enabled: true,
       },
       history: [],
@@ -691,9 +642,6 @@
           }
           window.quadrisOnEvent({ type: "busy", busy: false });
           window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: reply, is_error: isError });
-          if (!state.settings.voice_muted && !isError) {
-            browserMedia.speakText(reply, state.settings.voice_speed);
-          }
           window.quadrisOnEvent({ type: "status", status: isError ? "Error" : "Ready" });
         }, 200);
         state.timers.push(timer);
@@ -1003,7 +951,6 @@
     const text = chatInput.value.trim();
     if (!text) return;
 
-    browserMedia.primeSpeech();
     await ensurePythonWebConnected();
     chatInput.value = "";
     appendMessage("You", text);
@@ -1085,9 +1032,6 @@
           recordingBannerText.textContent = 'Listening: "' + String(event.text || "") + '"';
         }
         break;
-      case "browser_speak":
-        browserMedia.speakText(event.text, event.speed);
-        break;
       case "open_url":
         if (event.url && /^https?:\/\/\S+$/i.test(String(event.url))) {
           window.open(String(event.url), "_blank", "noopener,noreferrer");
@@ -1126,7 +1070,6 @@
 
   authForm.addEventListener("submit", async (e) => {
     e.preventDefault();
-    browserMedia.primeSpeech();
     await ensurePythonWebConnected();
     try {
       const res = await api().unlock_app(authPasswordInput.value);
@@ -1173,7 +1116,6 @@
   });
 
   micBtn.addEventListener("click", async () => {
-    browserMedia.primeSpeech();
     try {
       await api().toggle_microphone();
     } catch (err) {
@@ -1266,17 +1208,10 @@
     }
     setAllowedFolders.value = (data.allowed_folders || []).join("\n");
     setAllowedApps.value = data.allowed_apps_text || "";
-    setVoiceSpeed.value = String(data.voice_speed || 185);
-    voiceSpeedValue.textContent = String(data.voice_speed || 185);
-    setVoiceMuted.checked = Boolean(data.voice_muted);
     setSaveHistory.checked = Boolean(data.save_history_enabled);
     setSettingsFeedback("", null);
     updateProviderFieldsVisibility();
   }
-
-  setVoiceSpeed.addEventListener("input", () => {
-    voiceSpeedValue.textContent = setVoiceSpeed.value;
-  });
 
   settingsBtn.addEventListener("click", async () => {
     await ensurePythonWebConnected();
@@ -1303,8 +1238,6 @@
         : "nvidia/nemotron-3.5-lightning-30b-a3b",
       allowed_folders: setAllowedFolders.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean),
       allowed_apps_text: setAllowedApps.value,
-      voice_speed: Number(setVoiceSpeed.value),
-      voice_muted: Boolean(setVoiceMuted.checked),
       save_history_enabled: Boolean(setSaveHistory.checked),
     };
     const pastedKey = setCloudApiKey ? setCloudApiKey.value.trim() : "";

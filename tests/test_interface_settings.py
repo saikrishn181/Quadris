@@ -41,8 +41,6 @@ class TestInterfaceSettings(unittest.TestCase):
                 base,
                 {
                     "ai_provider": "mock",
-                    "voice_speed": 220,
-                    "voice_muted": True,
                     "save_history_enabled": False,
                     "allowed_apps_text": "Notepad=notepad.exe",
                 },
@@ -53,8 +51,6 @@ class TestInterfaceSettings(unittest.TestCase):
 
             persist_updated_settings(updated, config_path=cfg_path, db_path=db_path)
             loaded = load_settings(cfg_path)
-            self.assertEqual(loaded.voice_speed, 220)
-            self.assertTrue(loaded.voice_muted)
             self.assertFalse(loaded.save_history_enabled)
 
             cloud_settings = build_settings_from_payload(

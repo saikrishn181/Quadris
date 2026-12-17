@@ -16,7 +16,6 @@ from interface.web_server import launch_web_server
 from safety.action_log import ActionLog
 from voice.recorder import PushToTalkRecorder
 from voice.speech_to_text import SpeechToTextEngine
-from voice.text_to_speech import SpeechSpeaker
 
 DEFAULT_CONFIG_PATH = Path("data/settings.json")
 
@@ -44,7 +43,6 @@ def initialize_app(
     connector = create_connector(settings)
     recorder = PushToTalkRecorder()
     stt_engine = SpeechToTextEngine(model_size=settings.stt_model_size)
-    speaker = SpeechSpeaker(speed=settings.voice_speed, muted=settings.voice_muted)
 
     bridge_holder: dict[str, QuadrisBridge] = {}
 
@@ -68,7 +66,6 @@ def initialize_app(
         action_log=action_log,
         recorder=recorder,
         stt_engine=stt_engine,
-        speaker=speaker,
         config_path=config_path,
         db_path=db_path,
     )

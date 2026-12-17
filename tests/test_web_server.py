@@ -16,12 +16,6 @@ from core.brain import Brain
 from interface.dashboard import QuadrisBridge
 from interface.web_server import create_web_server
 from safety.action_log import ActionLog
-from voice.text_to_speech import SpeechSpeaker
-
-
-class _SilentSpeaker(SpeechSpeaker):
-    def __init__(self) -> None:
-        super().__init__(muted=True)
 
 
 class TestWebServer(unittest.TestCase):
@@ -31,12 +25,11 @@ class TestWebServer(unittest.TestCase):
         """Verify /api/ping, index.html, /api/call, and blocked non-allowlisted methods."""
         with tempfile.TemporaryDirectory() as tmp_dir:
             db_path = Path(tmp_dir) / "quadris.db"
-            settings = Settings(allowed_folders=[tmp_dir], voice_muted=True, device_authorized=True)
+            settings = Settings(allowed_folders=[tmp_dir], device_authorized=True)
             bridge = QuadrisBridge(
                 settings=settings,
                 brain=Brain(connector=MockConnector(), settings=settings, db_path=db_path),
                 action_log=ActionLog(db_path=db_path),
-                speaker=_SilentSpeaker(),
                 db_path=db_path,
             )
             server, broadcaster = create_web_server(bridge, host="127.0.0.1", port=0)

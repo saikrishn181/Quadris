@@ -33,7 +33,6 @@ It is a desktop application, not only a chatbot: the user types or speaks a comm
 - **Typed chat:** Send natural text commands and view replies.
 - **Replaceable model backend:** Mock model working immediately; Ollama adapter ready once laptop specs are confirmed.
 - **Push-to-talk English voice input:** Hold/press a control to speak a command in English.
-- **Spoken English replies:** Read assistant responses aloud alongside text output.
 - **Approved device tools:**
   - **Open apps:** Open permitted applications (e.g., Chrome, VS Code, Notepad), with optional target file/folder arguments.
   - **Create file:** Create files inside permitted folders (e.g., creating a Python file).
@@ -53,7 +52,7 @@ It is a desktop application, not only a chatbot: the user types or speaks a comm
 
 ## 4. Later Vision (After v1 — Not Now)
 
-1. **Multilingual & mixed speech:** Telugu, Hindi, and code-switched speech (such as *"Chrome open cheyyi"*) for both input and spoken replies.
+1. **Multilingual & mixed speech:** Telugu, Hindi, and code-switched speech (such as *"Chrome open cheyyi"*) for voice input.
 2. **Wake word:** Hands-free voice activation.
 3. **Long-term memory & conversation history:** Persistent recall across sessions.
 4. **Mouse and keyboard control:** Direct GUI input automation with strict safety controls.

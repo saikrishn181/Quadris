@@ -18,8 +18,6 @@ from config.settings import (
     DEFAULT_STT_MODEL_SIZE,
     DEFAULT_SYSTEM_PROMPT,
     DEFAULT_TIMEOUT_SECONDS,
-    DEFAULT_VOICE_MUTED,
-    DEFAULT_VOICE_SPEED,
     Settings,
     SettingsError,
     get_default_settings,
@@ -46,8 +44,6 @@ class TestConfigSettings(unittest.TestCase):
         self.assertIn("Quadris", settings.system_prompt)
         self.assertGreaterEqual(len(settings.allowed_folders), 1)
         self.assertEqual(set(settings.allowed_apps.keys()), {"Notepad", "Calculator", "Chrome"})
-        self.assertEqual(settings.voice_speed, DEFAULT_VOICE_SPEED)
-        self.assertEqual(settings.voice_muted, DEFAULT_VOICE_MUTED)
         self.assertEqual(settings.stt_model_size, DEFAULT_STT_MODEL_SIZE)
         self.assertEqual(settings.save_history_enabled, DEFAULT_SAVE_HISTORY_ENABLED)
         self.assertTrue(settings.save_history_enabled)
@@ -64,8 +60,6 @@ class TestConfigSettings(unittest.TestCase):
                 timeout_seconds=45,
                 history_limit=15,
                 allowed_folders=[tmp_dir],
-                voice_speed=210,
-                voice_muted=True,
                 save_history_enabled=False,
                 device_authorized=True,
             )
@@ -76,8 +70,6 @@ class TestConfigSettings(unittest.TestCase):
             self.assertEqual(loaded.timeout_seconds, 45)
             self.assertEqual(loaded.history_limit, 15)
             self.assertEqual(loaded.allowed_folders, [tmp_dir])
-            self.assertEqual(loaded.voice_speed, 210)
-            self.assertTrue(loaded.voice_muted)
             self.assertFalse(loaded.save_history_enabled)
             self.assertTrue(loaded.device_authorized)
 
@@ -131,10 +123,10 @@ class TestConfigSettings(unittest.TestCase):
             self.assertEqual(loaded.ai_provider, "cloud")
 
     def test_invalid_settings_raise_readable_error(self) -> None:
-        """Verify invalid timeout, history limit, or voice speed raises SettingsError."""
+        """Verify invalid timeout, history limit, or stt_model_size raises SettingsError."""
         with self.assertRaises(SettingsError):
             Settings(timeout_seconds=0)
         with self.assertRaises(SettingsError):
             Settings(history_limit=-5)
         with self.assertRaises(SettingsError):
-            Settings(voice_speed=20)
+            Settings(stt_model_size="")

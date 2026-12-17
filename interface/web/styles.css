@@ -219,9 +219,6 @@ body {
 .status-thinking { color: var(--ink); border-color: var(--line-strong); }
 .status-thinking .status-dot { background: var(--ink); }
 
-.status-speaking { color: var(--ink); border-color: var(--line-strong); }
-.status-speaking .status-dot { background: var(--ok); }
-
 .status-error { color: var(--danger); border-color: var(--danger); }
 .status-error .status-dot { background: var(--danger); }
 
