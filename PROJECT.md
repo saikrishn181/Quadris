@@ -58,6 +58,5 @@ It is a desktop application, not only a chatbot: the user types or speaks a comm
 3. **Long-term memory & conversation history:** Persistent recall across sessions.
 4. **Mouse and keyboard control:** Direct GUI input automation with strict safety controls.
 5. **Browser tasks:** Deeper in-browser navigation and task automation beyond basic web search.
-6. **Webcam awareness:** Face detection and visible expression awareness.
-7. **Controlled multi-step tasks:** Larger planned workflows with checkpoints and pause/abort controls.
-8. **Cloud API model:** Optional cloud LLM backend plugged into the replaceable model interface.
+6. **Controlled multi-step tasks:** Larger planned workflows with checkpoints and pause/abort controls.
+7. **Cloud API model:** Optional cloud LLM backend plugged into the replaceable model interface.

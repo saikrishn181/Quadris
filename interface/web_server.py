@@ -25,8 +25,6 @@ ALLOWED_BRIDGE_METHODS = frozenset(
         "resolve_confirmation",
         "send_message",
         "toggle_microphone",
-        "toggle_camera",
-        "analyze_camera_expression",
         "stop_all",
         "set_save_history",
         "get_saved_history",

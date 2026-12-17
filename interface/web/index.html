@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-eval'; img-src 'self' data:; connect-src 'none';" />
   <title>QUADRIS // OS Assistant</title>
-  <link rel="stylesheet" href="styles.css?v=8" />
+  <link rel="stylesheet" href="styles.css?v=9" />
 </head>
 <body>
   <div class="hud-grid" aria-hidden="true"></div>
@@ -92,30 +92,6 @@
           </span>
         </div>
 
-        <div id="camera-banner" class="camera-banner hidden" role="status">
-          <span class="cam-dot"></span>
-          <span>CAMERA ON — Visible expressions only (nothing recorded)</span>
-          <button id="camera-off-btn" class="danger-btn cam-off-btn" type="button">Turn Camera Off</button>
-        </div>
-
-        <div id="camera-stage" class="camera-stage glass-panel hidden" aria-label="Live camera preview">
-          <div class="camera-stage-bar">
-            <span class="cam-dot"></span>
-            <span class="camera-stage-title">LIVE FACE PREVIEW</span>
-            <div class="camera-stage-actions">
-              <button id="camera-inspect-btn" class="glass-btn camera-mini-btn" type="button" title="Describe visible expression now">Check</button>
-              <button id="camera-pip-off-btn" class="danger-btn camera-mini-btn" type="button" title="Turn Camera Off">Off</button>
-            </div>
-          </div>
-          <div class="camera-feed-wrap">
-            <video id="camera-video" class="camera-feed hidden" autoplay playsinline muted></video>
-            <img id="camera-frame-img" class="camera-feed hidden" alt="Live camera preview" />
-            <div class="camera-reticle" aria-hidden="true"></div>
-            <div id="camera-feed-placeholder" class="camera-feed-placeholder">Starting camera...</div>
-          </div>
-          <div id="camera-cue-label" class="camera-cue-label">RAM preview active — nothing recorded</div>
-        </div>
-
         <div id="chat-stream" class="chat-stream" aria-live="polite">
           <div id="empty-state" class="empty-state">
             <div id="reactor-hero" class="reactor-hero reactor-ready" aria-hidden="true">
@@ -146,9 +122,6 @@
             placeholder="Issue command to Quadris and press Enter..."
             autocomplete="off"
           />
-          <button id="cam-btn" class="icon-btn cam-btn" type="button" title="Webcam Expression Check" aria-pressed="false">
-            Cam
-          </button>
           <button id="mic-btn" class="icon-btn mic-btn" type="button" title="Push-to-Talk Microphone" aria-pressed="false">
             Mic
           </button>
@@ -308,6 +281,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=18"></script>
+  <script src="app.js?v=19"></script>
 </body>
 </html>

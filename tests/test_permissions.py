@@ -40,7 +40,6 @@ class TestPermissions(unittest.TestCase):
         self.assertTrue(is_tool_allowed("search_files"))
         self.assertTrue(is_tool_allowed("create_folder"))
         self.assertTrue(is_tool_allowed("web_search"))
-        self.assertTrue(is_tool_allowed("describe_webcam_expression"))
 
         self.assertFalse(is_tool_allowed("delete_file"))
         self.assertFalse(is_tool_allowed("run_terminal"))
@@ -122,9 +121,8 @@ class TestPermissions(unittest.TestCase):
             self.assertFalse(ok)
 
     def test_confirmation_policy(self) -> None:
-        """Verify create_folder and webcam expression require confirmation while others do not."""
+        """Verify create_folder requires confirmation while read/launch tools do not."""
         self.assertTrue(requires_confirmation("create_folder", {"path": "Documents/New"}))
-        self.assertTrue(requires_confirmation("describe_webcam_expression", {}))
         self.assertFalse(requires_confirmation("open_application", {"name": "Notepad"}))
         self.assertFalse(requires_confirmation("open_website", {"url": "https://github.com"}))
         self.assertFalse(requires_confirmation("search_files", {"query": "notes"}))

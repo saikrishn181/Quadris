@@ -23,7 +23,6 @@ from safety.permissions import (
     resolve_allowed_app_name,
     validate_tool_request,
 )
-from vision.webcam import WebcamController, WebcamError
 
 MAX_SEARCH_RESULTS = 20
 
@@ -72,12 +71,6 @@ _APPROVED_TOOLS: list[dict[str, Any]] = [
         },
         "needs_confirmation": False,
     },
-    {
-        "name": "describe_webcam_expression",
-        "description": "Capture one RAM frame from the webcam (with user permission, nothing recorded) and describe visible facial expressions only.",
-        "parameters": {},
-        "needs_confirmation": True,
-    },
 ]
 
 
@@ -94,23 +87,8 @@ def get_tool_spec(tool_name: str) -> dict[str, Any] | None:
     return None
 
 
-def _run_webcam_expression(settings: Settings) -> dict[str, Any]:
-    """Capture one RAM frame via WebcamController and describe visible expression only."""
-    controller = WebcamController(model_path=settings.face_landmarker_model_path)
-    try:
-        obs = controller.capture_once_and_describe()
-    except WebcamError as exc:
-        return {"ok": False, "error": str(exc)}
-    return {
-        "ok": True,
-        "face_count": obs.face_count,
-        "cues": obs.cues,
-        "message": obs.description,
-    }
-
-
 def get_default_handlers() -> dict[str, ToolHandler]:
-    """Return default v1 + approved webcam tool handlers."""
+    """Return default approved v1 tool handlers."""
     return {
         "open_application": lambda args, cfg: open_application(args["name"], settings=cfg),
         "open_website": lambda args, cfg: open_website(args["url"]),
@@ -119,7 +97,6 @@ def get_default_handlers() -> dict[str, ToolHandler]:
         ),
         "create_folder": lambda args, cfg: create_folder(args["path"], settings=cfg),
         "web_search": lambda args, cfg: web_search(args["query"]),
-        "describe_webcam_expression": lambda args, cfg: _run_webcam_expression(cfg),
     }
 
 
@@ -213,7 +190,7 @@ def _match_site_search(cleaned: str) -> str | None:
 
 
 def match_rule_command(user_text: str, settings: Settings) -> ToolRequest | None:
-    """Match direct app, website, search, folder, and webcam commands without calling an AI model."""
+    """Match direct app, website, search, and folder commands without calling an AI model."""
     cleaned = _strip_polite_wrappers(user_text)
     if not cleaned:
         return None
@@ -276,13 +253,6 @@ def match_rule_command(user_text: str, settings: Settings) -> ToolRequest | None
         folder_path = folder_match.group(1).strip().strip("\"'")
         if folder_path:
             return ToolRequest(name="create_folder", arguments={"path": folder_path})
-
-    if re.fullmatch(
-        r"(?:check\s+my\s+expression|describe\s+my\s+expression|what\s+is\s+my\s+expression|look\s+at\s+me|check\s+webcam)[.!?]*",
-        cleaned,
-        re.IGNORECASE,
-    ):
-        return ToolRequest(name="describe_webcam_expression", arguments={})
 
     return None
 

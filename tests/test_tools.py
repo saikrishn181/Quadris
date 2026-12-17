@@ -31,7 +31,6 @@ class TestTools(unittest.TestCase):
                 "search_files",
                 "create_folder",
                 "web_search",
-                "describe_webcam_expression",
             },
         )
         self.assertIsNone(get_tool_spec("delete_file"))

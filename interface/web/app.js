@@ -27,19 +27,9 @@
 
   const recordingBanner = document.getElementById("recording-banner");
   const recordingBannerText = document.getElementById("recording-banner-text");
-  const cameraBanner = document.getElementById("camera-banner");
-  const cameraOffBtn = document.getElementById("camera-off-btn");
-  const cameraStage = document.getElementById("camera-stage");
-  const cameraVideo = document.getElementById("camera-video");
-  const cameraFrameImg = document.getElementById("camera-frame-img");
-  const cameraFeedPlaceholder = document.getElementById("camera-feed-placeholder");
-  const cameraCueLabel = document.getElementById("camera-cue-label");
-  const cameraInspectBtn = document.getElementById("camera-inspect-btn");
-  const cameraPipOffBtn = document.getElementById("camera-pip-off-btn");
   const chatStream = document.getElementById("chat-stream");
   const emptyState = document.getElementById("empty-state");
   const chatInput = document.getElementById("chat-input");
-  const camBtn = document.getElementById("cam-btn");
   const micBtn = document.getElementById("mic-btn");
   const sendBtn = document.getElementById("send-btn");
   const stopBtn = document.getElementById("stop-btn");
@@ -100,8 +90,6 @@
     const SILENCE_AUTO_SEND_MS = 2000;
     const mediaState = {
       recording: false,
-      cameraActive: false,
-      mediaStream: null,
       recognition: null,
       silenceTimer: null,
       speechErrorHandled: false,
@@ -114,20 +102,6 @@
         clearTimeout(mediaState.silenceTimer);
         mediaState.silenceTimer = null;
       }
-    }
-
-    function stopBrowserCamera() {
-      if (mediaState.mediaStream) {
-        try {
-          for (const track of mediaState.mediaStream.getTracks()) {
-            track.stop();
-          }
-        } catch (_) {}
-        mediaState.mediaStream = null;
-      }
-      mediaState.cameraActive = false;
-      window.quadrisOnEvent({ type: "camera_stream", stream: null });
-      window.quadrisOnEvent({ type: "camera", active: false });
     }
 
     function stopSpeech() {
@@ -316,72 +290,6 @@
       return { ok: true, recording: true };
     }
 
-    async function toggleCamera(logFn) {
-      if (mediaState.cameraActive) {
-        stopBrowserCamera();
-        if (logFn) logFn("webcam_off", "ok", "Turned camera off.");
-        return { ok: true, camera_active: false };
-      }
-      const ok = await askLocalConfirm(
-        "Allow Quadris to open your webcam to preview your face and describe visible expressions only?\n\nNothing is recorded or saved."
-      );
-      if (!ok) {
-        if (logFn) logFn("describe_webcam_expression", "cancelled", "Camera permission denied.");
-        window.quadrisOnEvent({ type: "camera", active: false });
-        window.quadrisOnEvent({
-          type: "chat_message",
-          sender: "Quadris",
-          text: "Camera stayed off.",
-          is_error: false,
-        });
-        return { ok: false, camera_active: false };
-      }
-      if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        const msg =
-          "Camera preview is unavailable here (requires localhost/HTTPS in browser, or desktop python main.py).";
-        if (logFn) logFn("describe_webcam_expression", "error", msg);
-        window.quadrisOnEvent({ type: "camera", active: false });
-        window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: msg, is_error: true });
-        return { ok: false, camera_active: false, error: msg };
-      }
-      try {
-        let stream;
-        try {
-          stream = await navigator.mediaDevices.getUserMedia({
-            video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
-            audio: false,
-          });
-        } catch (_) {
-          stream = await navigator.mediaDevices.getUserMedia({
-            video: true,
-            audio: false,
-          });
-        }
-        mediaState.mediaStream = stream;
-        mediaState.cameraActive = true;
-        if (logFn) logFn("describe_webcam_expression", "ok", "Live camera preview started (nothing recorded).");
-        window.quadrisOnEvent({ type: "camera", active: true, mode: "stream" });
-        window.quadrisOnEvent({ type: "camera_stream", stream });
-        window.quadrisOnEvent({
-          type: "camera_cue",
-          text: "Center face in frame — nothing recorded",
-        });
-        window.quadrisOnEvent({
-          type: "chat_message",
-          sender: "Quadris",
-          text: "Camera preview opened in the small HUD screen (nothing recorded).",
-          is_error: false,
-        });
-        return { ok: true, camera_active: true };
-      } catch (err) {
-        stopBrowserCamera();
-        const msg = "Could not open browser camera: " + (err && err.message ? err.message : err);
-        if (logFn) logFn("describe_webcam_expression", "error", msg);
-        window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: msg, is_error: true });
-        return { ok: false, camera_active: false, error: msg };
-      }
-    }
-
     function stopAllMedia() {
       clearSilenceTimer();
       mediaState.speechErrorHandled = true;
@@ -392,45 +300,20 @@
         } catch (_) {}
         mediaState.recognition = null;
       }
-      stopBrowserCamera();
       stopSpeech();
       clearLocalConfirms();
       window.quadrisOnEvent({ type: "recording", active: false });
     }
 
     return {
-      get cameraActive() {
-        return mediaState.cameraActive;
-      },
       toggleMic,
-      toggleCamera,
-      stopCamera: stopBrowserCamera,
       stopAllMedia,
       speakText,
       primeSpeech,
-      analyzePreview() {
-        if (!mediaState.cameraActive) return { ok: false, error: "Camera is off." };
-        const msg =
-          "Camera preview is live. MediaPipe expression detection runs in desktop python main.py.";
-        window.quadrisOnEvent({ type: "camera_cue", text: msg });
-        return { ok: true, description: msg };
-      },
     };
   }
 
   const browserMedia = createBrowserMediaController();
-
-  function isCameraOpenCommand(text) {
-    return /^(?:hey\s+quadris[\s,:-]*|please\s+|can\s+you\s+|could\s+you\s+)*(?:open\s+camera|turn\s+on(?:\s+the)?\s+camera|show\s+camera|show\s+my\s+face|start\s+camera|camera\s+on|open\s+webcam)[.!?]*$/i.test(
-      String(text || "").trim()
-    );
-  }
-
-  function isCameraCloseCommand(text) {
-    return /^(?:hey\s+quadris[\s,:-]*|please\s+|can\s+you\s+|could\s+you\s+)*(?:close\s+camera|turn\s+off(?:\s+the)?\s+camera|stop\s+camera|camera\s+off|hide\s+camera)[.!?]*$/i.test(
-      String(text || "").trim()
-    );
-  }
 
   // Salted SHA-256 hash for browser preview lock screen (never stores plaintext password).
   const ACCESS_SALT = "quadris-v1-access-salt";
@@ -592,7 +475,6 @@
           cloud_active: state.settings.ai_provider === "cloud",
           status: "Ready",
           save_history_enabled: state.settings.save_history_enabled,
-          camera_active: false,
           action_log: state.unlocked ? state.actionLog : [],
         };
       },
@@ -758,7 +640,7 @@
           } else if (/^(?:who\s+are\s+you|what\s+is\s+your\s+name)[?!.,\s]*$/i.test(cleaned)) {
             reply = "I am Quadris, your desktop and web assistant.";
           } else if (/^(?:what\s+can\s+you\s+do|help|commands)[?!.,\s]*$/i.test(cleaned)) {
-            reply = "I can chat with you, open websites like YouTube or GitHub, search YouTube ('open youtube and search for AI'), search files, create folders with confirmation, and check your camera preview.";
+            reply = "I can chat with you, open websites like YouTube or GitHub, search YouTube ('open youtube and search for AI'), search files, and create folders with confirmation.";
           } else if (/^(?:thanks|thank\s+you|thx)[!.,\s]*$/i.test(cleaned)) {
             reply = "You are welcome! Let me know if you need anything else.";
           } else if (siteSearchUrl) {
@@ -770,23 +652,6 @@
             window.open(url, "_blank", "noopener,noreferrer");
             pushLog("open_website", "ok", "Opened website " + url);
             reply = "Opened website " + url + ".";
-          } else if (isCameraOpenCommand(cleaned)) {
-            window.quadrisOnEvent({ type: "busy", busy: false });
-            window.quadrisOnEvent({ type: "status", status: "Ready" });
-            if (browserMedia.cameraActive) {
-              reply = "Camera preview is already active in the top-right window.";
-            } else {
-              await this.toggle_camera();
-              return;
-            }
-          } else if (isCameraCloseCommand(cleaned)) {
-            if (browserMedia.cameraActive) {
-              browserMedia.stopCamera();
-              pushLog("webcam_off", "ok", "Turned camera off.");
-              reply = "Turned camera off.";
-            } else {
-              reply = "Camera is already off.";
-            }
           } else if (openMatch) {
             const target = openMatch[1].trim();
             const appName = matchPreviewApp(target);
@@ -849,14 +714,6 @@
       async toggle_microphone() {
         if (!state.unlocked) return { ok: false, error: "Locked." };
         return browserMedia.toggleMic();
-      },
-      async toggle_camera() {
-        if (!state.unlocked) return { ok: false, error: "Locked." };
-        return browserMedia.toggleCamera(pushLog);
-      },
-      async analyze_camera_expression() {
-        if (!state.unlocked) return { ok: false, error: "Locked." };
-        return browserMedia.analyzePreview();
       },
       async stop_all() {
         for (const t of state.timers) clearTimeout(t);
@@ -977,33 +834,6 @@
         return callRpc("resolve_confirmation", [confirmId, approved]);
       },
       async send_message(text) {
-        if (isCameraOpenCommand(text)) {
-          window.quadrisOnEvent({ type: "busy", busy: false });
-          window.quadrisOnEvent({ type: "status", status: "Ready" });
-          if (browserMedia.cameraActive) {
-            window.quadrisOnEvent({
-              type: "chat_message",
-              sender: "Quadris",
-              text: "Camera preview is already active in the small HUD screen.",
-              is_error: false,
-            });
-            return { ok: true };
-          }
-          await this.toggle_camera();
-          return { ok: true };
-        }
-        if (isCameraCloseCommand(text)) {
-          browserMedia.stopCamera();
-          window.quadrisOnEvent({ type: "busy", busy: false });
-          window.quadrisOnEvent({ type: "status", status: "Ready" });
-          window.quadrisOnEvent({
-            type: "chat_message",
-            sender: "Quadris",
-            text: "Turned camera off.",
-            is_error: false,
-          });
-          return { ok: true };
-        }
         return callRpc("send_message", [text]);
       },
       async toggle_microphone() {
@@ -1011,12 +841,6 @@
           return browserMedia.toggleMic();
         }
         return callRpc("toggle_microphone");
-      },
-      async toggle_camera() {
-        return browserMedia.toggleCamera(null);
-      },
-      async analyze_camera_expression() {
-        return browserMedia.analyzePreview();
       },
       async stop_all() {
         browserMedia.stopAllMedia();
@@ -1233,66 +1057,6 @@
           recordingBannerText.textContent = 'LISTENING — "' + String(event.text || "") + '" (auto-sends after 2s pause)';
         }
         break;
-      case "camera": {
-        const active = Boolean(event.active);
-        cameraBanner.classList.toggle("hidden", !active);
-        if (cameraStage) cameraStage.classList.toggle("hidden", !active);
-        camBtn.classList.toggle("active", active);
-        camBtn.setAttribute("aria-pressed", String(active));
-        camBtn.textContent = active ? "Cam Off" : "Cam";
-        if (!active) {
-          if (cameraVideo) {
-            cameraVideo.srcObject = null;
-            cameraVideo.classList.add("hidden");
-          }
-          if (cameraFrameImg) {
-            cameraFrameImg.removeAttribute("src");
-            cameraFrameImg.classList.add("hidden");
-          }
-          if (cameraFeedPlaceholder) cameraFeedPlaceholder.classList.remove("hidden");
-          if (cameraCueLabel) cameraCueLabel.textContent = "RAM preview active — nothing recorded";
-        }
-        break;
-      }
-      case "camera_stream":
-        if (cameraVideo) {
-          cameraVideo.muted = true;
-          cameraVideo.playsInline = true;
-          cameraVideo.setAttribute("muted", "");
-          cameraVideo.setAttribute("playsinline", "");
-          cameraVideo.srcObject = event.stream || null;
-          if (event.stream) {
-            cameraVideo.classList.remove("hidden");
-            if (cameraFrameImg) cameraFrameImg.classList.add("hidden");
-            if (cameraFeedPlaceholder) cameraFeedPlaceholder.classList.add("hidden");
-            cameraVideo.onloadedmetadata = () => {
-              cameraVideo.play().catch(() => {});
-              if (cameraCueLabel && cameraVideo.videoWidth > 0) {
-                cameraCueLabel.textContent =
-                  "Live " +
-                  cameraVideo.videoWidth +
-                  "x" +
-                  cameraVideo.videoHeight +
-                  " preview — check face framing";
-              }
-            };
-            cameraVideo.play().catch(() => {});
-          }
-        }
-        break;
-      case "camera_frame":
-        if (cameraFrameImg && event.data_url) {
-          cameraFrameImg.src = String(event.data_url);
-          cameraFrameImg.classList.remove("hidden");
-          if (cameraVideo) cameraVideo.classList.add("hidden");
-          if (cameraFeedPlaceholder) cameraFeedPlaceholder.classList.add("hidden");
-        }
-        break;
-      case "camera_cue":
-        if (cameraCueLabel && event.text) {
-          cameraCueLabel.textContent = String(event.text);
-        }
-        break;
       case "browser_speak":
         browserMedia.speakText(event.text, event.speed);
         break;
@@ -1377,26 +1141,6 @@
     browserMedia.primeSpeech();
     await api().toggle_microphone();
   });
-
-  camBtn.addEventListener("click", async () => {
-    await api().toggle_camera();
-  });
-
-  cameraOffBtn.addEventListener("click", async () => {
-    await api().toggle_camera();
-  });
-
-  if (cameraPipOffBtn) {
-    cameraPipOffBtn.addEventListener("click", async () => {
-      await api().toggle_camera();
-    });
-  }
-
-  if (cameraInspectBtn) {
-    cameraInspectBtn.addEventListener("click", async () => {
-      await api().analyze_camera_expression();
-    });
-  }
 
   stopBtn.addEventListener("click", async () => {
     activeConfirmId = null;
@@ -1574,7 +1318,6 @@
     if (typeof initial.save_history_enabled === "boolean") {
       saveHistoryToggle.checked = initial.save_history_enabled;
     }
-    window.quadrisOnEvent({ type: "camera", active: Boolean(initial.camera_active) });
     renderActionLog(initial.action_log || []);
     setStatus(initial.status || "Ready");
   }

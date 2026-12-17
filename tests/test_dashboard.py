@@ -17,7 +17,6 @@ from safety.action_log import ActionLog
 from voice.recorder import PushToTalkRecorder, SAMPLE_RATE_HZ
 from voice.speech_to_text import SpeechToTextEngine
 from voice.text_to_speech import SpeechSpeaker
-from vision.webcam import WebcamController, WebcamError, WebcamObservation
 
 
 class _FakeSpeaker(SpeechSpeaker):
@@ -55,31 +54,6 @@ class _FakeRecorder(PushToTalkRecorder):
         self._active = False
 
 
-class _FakeWebcam(WebcamController):
-    """Fake RAM-only webcam for bridge permission and off-button tests."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self._fake_active = False
-        self.stopped_called = False
-
-    @property
-    def is_active(self) -> bool:
-        return self._fake_active
-
-    def start(self) -> None:
-        self._fake_active = True
-
-    def stop(self) -> None:
-        self._fake_active = False
-        self.stopped_called = True
-
-    def describe_current_expression(self) -> WebcamObservation:
-        return WebcamObservation(
-            face_count=1,
-            cues=["smiling"],
-            description="1 face visible; visible expression: smiling.",
-        )
 class _FakeWhisperSegment:
     text = "open notepad"
     no_speech_prob = 0.01
@@ -104,13 +78,9 @@ class TestDashboard(unittest.TestCase):
         js_text = (WEB_DIR / "app.js").read_text(encoding="utf-8")
         self.assertIn("auth-gate", html_text)
         self.assertIn("reactor-mini", html_text)
-        self.assertIn("camera-stage", html_text)
-        self.assertIn("camera-video", html_text)
-        self.assertIn("camera-frame-img", html_text)
         self.assertIn("100dvh", css_text)
         self.assertIn("createPreviewBridge", js_text)
         self.assertIn("SpeechRecognition", js_text)
-        self.assertIn("getUserMedia", js_text)
         self.assertIn("sha256Hex", js_text)
         self.assertNotIn("vrhs.sai.ai.2026-2027", js_text)
         self.assertNotIn("https://", html_text)
@@ -240,102 +210,6 @@ class TestDashboard(unittest.TestCase):
 
             bridge.stop_all()
             self.assertTrue(speaker.stopped)
-
-    def test_camera_requires_permission_and_turns_off_via_toggle_or_stop(self) -> None:
-        """Verify camera asks permission first, shows camera active on approve, and turns off cleanly."""
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            db_path = Path(tmp_dir) / "quadris.db"
-            settings = Settings(allowed_folders=[tmp_dir], voice_muted=True, device_authorized=True)
-            events: list[dict[str, object]] = []
-            cam_done = threading.Event()
-            webcam = _FakeWebcam()
-
-            bridge = QuadrisBridge(
-                settings=settings,
-                brain=Brain(connector=MockConnector(), settings=settings, db_path=db_path),
-                action_log=ActionLog(db_path=db_path),
-                speaker=_FakeSpeaker(),
-                webcam=webcam,
-                db_path=db_path,
-            )
-
-            def on_event_approve(event: dict[str, object]) -> None:
-                events.append(event)
-                if event.get("type") == "confirm_request":
-                    bridge.resolve_confirmation(int(event["confirm_id"]), True)
-                if event.get("type") == "chat_message" and "visible expression" in str(event.get("text")):
-                    cam_done.set()
-
-            bridge._emit_override = on_event_approve
-            bridge.toggle_camera()
-            self.assertTrue(cam_done.wait(timeout=3.0))
-            self.assertTrue(webcam.is_active)
-            self.assertTrue(any(e.get("type") == "camera" and e.get("active") is True for e in events))
-
-            bridge.toggle_camera()
-            self.assertFalse(webcam.is_active)
-            self.assertTrue(webcam.stopped_called)
-
-    def test_analyze_camera_expression_emits_camera_cue(self) -> None:
-        """Verify analyze_camera_expression updates camera_cue while camera is active."""
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            db_path = Path(tmp_dir) / "quadris.db"
-            settings = Settings(allowed_folders=[tmp_dir], voice_muted=True, device_authorized=True)
-            events: list[dict[str, object]] = []
-            webcam = _FakeWebcam()
-            bridge = QuadrisBridge(
-                settings=settings,
-                brain=Brain(connector=MockConnector(), settings=settings, db_path=db_path),
-                action_log=ActionLog(db_path=db_path),
-                speaker=_FakeSpeaker(),
-                webcam=webcam,
-                db_path=db_path,
-                emit_event=events.append,
-            )
-
-            self.assertFalse(bridge.analyze_camera_expression()["ok"])
-            webcam.start()
-            res = bridge.analyze_camera_expression()
-            self.assertTrue(res["ok"])
-            self.assertIn("smiling", res["description"])
-            self.assertTrue(any(e.get("type") == "camera_cue" for e in events))
-            bridge.stop_all()
-
-    def test_camera_preview_stays_active_even_if_expression_model_unavailable(self) -> None:
-        """Verify live camera preview stays on if start() works even when expression check fails."""
-        class _PreviewOnlyWebcam(_FakeWebcam):
-            def describe_current_expression(self) -> WebcamObservation:
-                raise WebcamError("Offline model unavailable")
-
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            db_path = Path(tmp_dir) / "quadris.db"
-            settings = Settings(allowed_folders=[tmp_dir], voice_muted=True, device_authorized=True)
-            events: list[dict[str, object]] = []
-            cam_done = threading.Event()
-            webcam = _PreviewOnlyWebcam()
-
-            bridge = QuadrisBridge(
-                settings=settings,
-                brain=Brain(connector=MockConnector(), settings=settings, db_path=db_path),
-                action_log=ActionLog(db_path=db_path),
-                speaker=_FakeSpeaker(),
-                webcam=webcam,
-                db_path=db_path,
-            )
-
-            def on_event(event: dict[str, object]) -> None:
-                events.append(event)
-                if event.get("type") == "confirm_request":
-                    bridge.resolve_confirmation(int(event["confirm_id"]), True)
-                if event.get("type") == "chat_message" and "Live preview active" in str(event.get("text")):
-                    cam_done.set()
-
-            bridge._emit_override = on_event
-            bridge.send_message("open camera")
-            self.assertTrue(cam_done.wait(timeout=3.0))
-            self.assertTrue(webcam.is_active)
-            self.assertTrue(any(e.get("type") == "camera" and e.get("active") is True for e in events))
-            bridge.stop_all()
 
     def test_get_settings_exposes_key_flag_without_leaking_secret_and_web_open_url(self) -> None:
         """Verify get_settings hides raw secrets and --web mode emits open_url cleanly."""

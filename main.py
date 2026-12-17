@@ -17,7 +17,6 @@ from safety.action_log import ActionLog
 from voice.recorder import PushToTalkRecorder
 from voice.speech_to_text import SpeechToTextEngine
 from voice.text_to_speech import SpeechSpeaker
-from vision.webcam import WebcamController
 
 DEFAULT_CONFIG_PATH = Path("data/settings.json")
 
@@ -46,7 +45,6 @@ def initialize_app(
     recorder = PushToTalkRecorder()
     stt_engine = SpeechToTextEngine(model_size=settings.stt_model_size)
     speaker = SpeechSpeaker(speed=settings.voice_speed, muted=settings.voice_muted)
-    webcam = WebcamController(model_path=Path(settings.face_landmarker_model_path))
 
     bridge_holder: dict[str, QuadrisBridge] = {}
 
@@ -71,7 +69,6 @@ def initialize_app(
         recorder=recorder,
         stt_engine=stt_engine,
         speaker=speaker,
-        webcam=webcam,
         config_path=config_path,
         db_path=db_path,
     )

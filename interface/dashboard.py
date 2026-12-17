@@ -7,9 +7,7 @@ from enum import Enum
 import json
 import os
 from pathlib import Path
-import re
 import threading
-import time
 from typing import Any
 
 from config.settings import Settings, SettingsError, get_cloud_api_key
@@ -27,7 +25,6 @@ from safety.permissions import verify_access_password
 from voice.recorder import PushToTalkRecorder, RecorderError
 from voice.speech_to_text import SpeechToTextEngine, TranscriptionResult
 from voice.text_to_speech import SpeechSpeaker
-from vision.webcam import WebcamController, WebcamError
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 INDEX_HTML_PATH = WEB_DIR / "index.html"
@@ -57,11 +54,6 @@ def format_confirmation_text(tool_name: str, arguments: dict[str, Any]) -> str:
     """Format an exact, plain-English action summary for confirmation."""
     if tool_name == "create_folder":
         return f"Allow Quadris to create this folder?\n\nPath: {arguments.get('path', '')}"
-    if tool_name == "describe_webcam_expression":
-        return (
-            "Allow Quadris to open your webcam to describe visible expressions only?\n\n"
-            "Nothing is recorded or saved."
-        )
     args_preview = ", ".join(f"{k}={v!r}" for k, v in arguments.items())
     return f"Allow Quadris to run '{tool_name}'?\n\nArguments: {args_preview or '(none)'}"
 
@@ -77,7 +69,6 @@ class QuadrisBridge:
         recorder: PushToTalkRecorder | None = None,
         stt_engine: SpeechToTextEngine | None = None,
         speaker: SpeechSpeaker | None = None,
-        webcam: WebcamController | None = None,
         config_path: Path | None = None,
         db_path: Path | None = None,
         emit_event: Callable[[dict[str, Any]], None] | None = None,
@@ -93,9 +84,6 @@ class QuadrisBridge:
             speed=settings.voice_speed,
             muted=settings.voice_muted,
         )
-        self._webcam = webcam or WebcamController(
-            model_path=Path(settings.face_landmarker_model_path)
-        )
         self._config_path = config_path
         self._db_path = db_path
         self._emit_override = emit_event
@@ -110,7 +98,6 @@ class QuadrisBridge:
         self._request_counter = 0
         self._cancelled_requests: set[int] = set()
         self._stt_cancel_event = threading.Event()
-        self._camera_preview_stop = threading.Event()
         self._confirm_counter = 0
         self._pending_confirms: dict[int, tuple[threading.Event, dict[str, bool]]] = {}
 
@@ -203,7 +190,6 @@ class QuadrisBridge:
             "cloud_active": self._settings.ai_provider == "cloud",
             "status": self._status.value,
             "save_history_enabled": self._settings.save_history_enabled,
-            "camera_active": self._webcam.is_active if unlocked else False,
             "action_log": self._action_log.recent(limit=50) if unlocked else [],
         }
 
@@ -267,51 +253,6 @@ class QuadrisBridge:
         cleaned = user_text.strip() if isinstance(user_text, str) else ""
         if not cleaned:
             return {"ok": False, "error": ""}
-
-        lowered = re.sub(r"[.!?]+$", "", cleaned.lower()).strip()
-        if lowered in {
-            "open camera",
-            "turn on camera",
-            "turn on the camera",
-            "show camera",
-            "show my face",
-            "start camera",
-            "camera on",
-            "open webcam",
-        }:
-            if self._webcam.is_active:
-                self._emit({"type": "camera", "active": True, "mode": "frames"})
-                self._emit(
-                    {
-                        "type": "chat_message",
-                        "sender": "Quadris",
-                        "text": "Camera preview is already on.",
-                        "is_error": False,
-                    }
-                )
-                return {"ok": True, "camera_active": True}
-            return self.toggle_camera()
-
-        if lowered in {
-            "close camera",
-            "turn off camera",
-            "turn off the camera",
-            "stop camera",
-            "camera off",
-            "hide camera",
-        }:
-            if not self._webcam.is_active:
-                self._emit({"type": "camera", "active": False})
-                self._emit(
-                    {
-                        "type": "chat_message",
-                        "sender": "Quadris",
-                        "text": "Camera is already off.",
-                        "is_error": False,
-                    }
-                )
-                return {"ok": True, "camera_active": False}
-            return self.toggle_camera()
 
         with self._lock:
             if self._busy:
@@ -514,123 +455,8 @@ class QuadrisBridge:
         )
         self._set_status(AppStatus.ERROR)
 
-    def toggle_camera(self) -> dict[str, Any]:
-        """Turn webcam off immediately if on, or ask permission before turning it on."""
-        locked = self._require_unlocked()
-        if locked is not None:
-            return locked
-
-        if self._webcam.is_active:
-            self._camera_preview_stop.set()
-            self._webcam.stop()
-            self._action_log.record("webcam_off", {}, True, "ok", "Turned camera off.")
-            self._emit({"type": "camera", "active": False})
-            self._emit({"type": "action_log", "entries": self._action_log.recent(limit=50)})
-            return {"ok": True, "camera_active": False}
-
-        threading.Thread(target=self._start_camera_with_permission, daemon=True).start()
-        return {"ok": True, "pending_permission": True}
-
-    def analyze_camera_expression(self) -> dict[str, Any]:
-        """Inspect one visible frame while the permitted webcam preview is already active."""
-        locked = self._require_unlocked()
-        if locked is not None:
-            return locked
-        if not self._webcam.is_active:
-            return {"ok": False, "error": "Camera is off."}
-        try:
-            obs = self._webcam.describe_current_expression()
-        except WebcamError as exc:
-            return {"ok": False, "error": str(exc)}
-        self._action_log.record("describe_webcam_expression", {}, True, "ok", obs.description)
-        self._emit({"type": "camera_cue", "text": obs.description})
-        self._emit({"type": "action_log", "entries": self._action_log.recent(limit=50)})
-        self._emit(
-            {
-                "type": "chat_message",
-                "sender": "Quadris",
-                "text": obs.description,
-                "is_error": False,
-            }
-        )
-        return {"ok": True, "description": obs.description}
-
-    def _camera_preview_loop(self) -> None:
-        """Push lightweight RAM-only JPEG preview frames while webcam is active."""
-        while not self._camera_preview_stop.is_set() and self._webcam.is_active:
-            try:
-                data_url = self._webcam.read_preview_jpeg_base64()
-            except Exception:
-                break
-            self._emit({"type": "camera_frame", "data_url": data_url})
-            time.sleep(0.12)
-
-    def _start_camera_with_permission(self) -> None:
-        """Ask user permission (default No), open webcam in RAM, and describe visible cues."""
-        approved = self._ask_confirmation_summary(
-            format_confirmation_text("describe_webcam_expression", {})
-        )
-        if not approved:
-            self._action_log.record(
-                "describe_webcam_expression", {}, False, "cancelled", "Camera permission denied."
-            )
-            self._emit({"type": "camera", "active": False})
-            self._emit({"type": "action_log", "entries": self._action_log.recent(limit=50)})
-            self._emit(
-                {
-                    "type": "chat_message",
-                    "sender": "Quadris",
-                    "text": "Camera stayed off.",
-                    "is_error": False,
-                }
-            )
-            return
-
-        try:
-            self._webcam.start()
-        except WebcamError as exc:
-            self._camera_preview_stop.set()
-            self._webcam.stop()
-            self._action_log.record("describe_webcam_expression", {}, True, "error", str(exc))
-            self._emit({"type": "camera", "active": False})
-            self._emit({"type": "action_log", "entries": self._action_log.recent(limit=50)})
-            self._emit(
-                {
-                    "type": "chat_message",
-                    "sender": "Quadris",
-                    "text": str(exc),
-                    "is_error": True,
-                }
-            )
-            self._set_status(AppStatus.ERROR)
-            return
-
-        self._camera_preview_stop.clear()
-        self._emit({"type": "camera", "active": True, "mode": "frames"})
-        threading.Thread(target=self._camera_preview_loop, daemon=True).start()
-
-        try:
-            obs = self._webcam.describe_current_expression()
-            cue_text = obs.description
-            status = "ok"
-        except WebcamError as exc:
-            cue_text = f"Live preview active (expression check unavailable: {exc})"
-            status = "ok"
-
-        self._action_log.record("describe_webcam_expression", {}, True, status, cue_text)
-        self._emit({"type": "camera_cue", "text": cue_text})
-        self._emit({"type": "action_log", "entries": self._action_log.recent(limit=50)})
-        self._emit(
-            {
-                "type": "chat_message",
-                "sender": "Quadris",
-                "text": cue_text,
-                "is_error": False,
-            }
-        )
-
     def stop_all(self) -> dict[str, Any]:
-        """Cancel speech, active recording, active webcam, pending confirmations, and turns."""
+        """Cancel speech, active recording, pending confirmations, and turns."""
         with self._lock:
             if self._request_counter > 0:
                 self._cancelled_requests.add(self._request_counter)
@@ -639,19 +465,15 @@ class QuadrisBridge:
             self._busy = False
 
         self._stt_cancel_event.set()
-        self._camera_preview_stop.set()
         self._speaker.stop()
         if self._recorder.is_recording:
             self._recorder.cancel()
-        if self._webcam.is_active:
-            self._webcam.stop()
 
         for wait_event, box in pending:
             box["approved"] = False
             wait_event.set()
 
         self._emit({"type": "recording", "active": False})
-        self._emit({"type": "camera", "active": False})
         self._emit({"type": "confirm_close"})
         self._emit({"type": "busy", "busy": False})
         self._set_status(AppStatus.READY)
