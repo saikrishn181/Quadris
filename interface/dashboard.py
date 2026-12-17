@@ -12,6 +12,7 @@ import time
 from typing import Any
 
 from config.settings import Settings, SettingsError
+from computer.web import build_search_url, normalize_website_url
 from core.ai_connector import create_connector
 from core.brain import Brain, BrainReply
 from interface.settings import (
@@ -100,6 +101,7 @@ class QuadrisBridge:
         self._connector_factory = connector_factory or create_connector
 
         self._window: Any | None = None
+        self._browser_tts = False
         self._lock = threading.Lock()
         self._unlocked = bool(settings.device_authorized)
         self._busy = False
@@ -126,6 +128,14 @@ class QuadrisBridge:
     def set_window(self, window: Any) -> None:
         """Attach the pywebview Window instance for pushing UI events."""
         self._window = window
+
+    def set_emit_override(self, emit_fn: Callable[[dict[str, Any]], None] | None) -> None:
+        """Attach or replace an external event callback (used by local web server mode)."""
+        self._emit_override = emit_fn
+
+    def set_browser_tts(self, enabled: bool) -> None:
+        """Route spoken replies to browser SpeechSynthesis when running in --web mode."""
+        self._browser_tts = bool(enabled)
 
     def _emit(self, payload: dict[str, Any]) -> None:
         """Push a JSON event to the frontend JS handler or test observer."""
@@ -316,6 +326,21 @@ class QuadrisBridge:
             self._set_status(AppStatus.READY)
             return
 
+        if self._browser_tts:
+            for rec in reply.tool_results:
+                if not rec.approved:
+                    continue
+                if rec.tool_name == "open_website":
+                    try:
+                        self._emit({"type": "open_url", "url": normalize_website_url(str(rec.arguments.get("url", "")))})
+                    except ValueError:
+                        pass
+                elif rec.tool_name == "web_search":
+                    try:
+                        self._emit({"type": "open_url", "url": build_search_url(str(rec.arguments.get("query", "")))})
+                    except ValueError:
+                        pass
+
         self._set_busy(False)
         if not reply.ok:
             self._emit(
@@ -340,8 +365,19 @@ class QuadrisBridge:
         self._speak_in_background(request_id, reply.text)
 
     def _speak_in_background(self, request_id: int, text: str) -> None:
-        """Speak assistant reply asynchronously unless muted or disabled."""
+        """Speak assistant reply asynchronously via pyttsx3 or browser SpeechSynthesis."""
         if not self._settings.voice_enabled or self._settings.voice_muted:
+            self._set_status(AppStatus.READY)
+            return
+
+        if self._browser_tts:
+            self._emit(
+                {
+                    "type": "browser_speak",
+                    "text": text,
+                    "speed": self._settings.voice_speed,
+                }
+            )
             self._set_status(AppStatus.READY)
             return
 

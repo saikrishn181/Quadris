@@ -75,6 +75,313 @@
 
   let isBusy = false;
   let activeConfirmId = null;
+  let localConfirmCounter = 0;
+  const localPendingConfirms = new Map();
+
+  function askLocalConfirm(summary) {
+    return new Promise((resolve) => {
+      localConfirmCounter -= 1;
+      const id = localConfirmCounter;
+      localPendingConfirms.set(id, resolve);
+      window.quadrisOnEvent({ type: "confirm_request", confirm_id: id, summary });
+    });
+  }
+
+  function clearLocalConfirms() {
+    for (const resolve of localPendingConfirms.values()) resolve(false);
+    localPendingConfirms.clear();
+  }
+
+  function createBrowserMediaController() {
+    const mediaState = {
+      recording: false,
+      cameraActive: false,
+      mediaStream: null,
+      recognition: null,
+      speechErrorHandled: false,
+      speechFinal: "",
+      speechInterim: "",
+    };
+
+    function stopBrowserCamera() {
+      if (mediaState.mediaStream) {
+        try {
+          for (const track of mediaState.mediaStream.getTracks()) {
+            track.stop();
+          }
+        } catch (_) {}
+        mediaState.mediaStream = null;
+      }
+      mediaState.cameraActive = false;
+      window.quadrisOnEvent({ type: "camera_stream", stream: null });
+      window.quadrisOnEvent({ type: "camera", active: false });
+    }
+
+    function stopSpeech() {
+      if ("speechSynthesis" in window) {
+        try {
+          window.speechSynthesis.cancel();
+        } catch (_) {}
+      }
+    }
+
+    function speakText(text, speed) {
+      if (!("speechSynthesis" in window) || !text) return;
+      try {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(String(text));
+        utter.lang = "en-US";
+        utter.rate = Math.max(0.6, Math.min(2.0, Number(speed || 185) / 185));
+        window.speechSynthesis.speak(utter);
+      } catch (_) {}
+    }
+
+    async function toggleMic() {
+      if (mediaState.recording) {
+        mediaState.recording = false;
+        window.quadrisOnEvent({ type: "status", status: "Thinking" });
+        if (mediaState.recognition) {
+          try {
+            mediaState.recognition.stop();
+          } catch (_) {
+            window.quadrisOnEvent({ type: "recording", active: false });
+            window.quadrisOnEvent({ type: "status", status: "Ready" });
+          }
+        } else {
+          window.quadrisOnEvent({ type: "recording", active: false });
+          window.quadrisOnEvent({ type: "status", status: "Ready" });
+        }
+        return { ok: true, recording: false };
+      }
+
+      const SpeechRecognitionCtor = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SpeechRecognitionCtor) {
+        const msg =
+          "Speech-to-text is not supported in this browser. Open Quadris desktop (python main.py) for offline faster-whisper voice recognition, or use Chrome/Edge.";
+        window.quadrisOnEvent({ type: "recording", active: false });
+        window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: msg, is_error: true });
+        window.quadrisOnEvent({ type: "status", status: "Error" });
+        return { ok: false, recording: false, error: msg };
+      }
+
+      if (!window.isSecureContext) {
+        const msg =
+          "Browser blocked microphone access because this page is not on localhost or HTTPS. Open http://localhost:8090 or desktop python main.py.";
+        window.quadrisOnEvent({ type: "recording", active: false });
+        window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: msg, is_error: true });
+        window.quadrisOnEvent({ type: "status", status: "Error" });
+        return { ok: false, recording: false, error: msg };
+      }
+
+      const rec = new SpeechRecognitionCtor();
+      rec.lang = "en-US";
+      rec.interimResults = true;
+      rec.continuous = true;
+
+      mediaState.recognition = rec;
+      mediaState.recording = true;
+      mediaState.speechErrorHandled = false;
+      mediaState.speechFinal = "";
+      mediaState.speechInterim = "";
+
+      rec.onresult = (event) => {
+        let finalText = "";
+        let interimText = "";
+        for (let i = 0; i < event.results.length; i++) {
+          const res = event.results[i];
+          const part = (res[0] && res[0].transcript ? res[0].transcript : "").trim();
+          if (!part) continue;
+          if (res.isFinal) {
+            finalText += (finalText ? " " : "") + part;
+          } else {
+            interimText += (interimText ? " " : "") + part;
+          }
+        }
+        mediaState.speechFinal = finalText.trim();
+        mediaState.speechInterim = interimText.trim();
+        const live = [mediaState.speechFinal, mediaState.speechInterim].filter(Boolean).join(" ").trim();
+        if (live) {
+          window.quadrisOnEvent({ type: "recording_text", text: live });
+        }
+      };
+
+      rec.onerror = (event) => {
+        mediaState.speechErrorHandled = true;
+        mediaState.recording = false;
+        mediaState.recognition = null;
+        const code = String(event && event.error ? event.error : "unknown");
+        const errorMap = {
+          "not-allowed": "Microphone permission denied. Allow microphone access in your browser settings.",
+          "service-not-allowed": "Microphone permission was blocked by browser policy.",
+          "no-speech": "No speech detected. Tap Mic and speak closer to the microphone.",
+          "audio-capture": "No working microphone found on this device.",
+          network: "Browser speech recognition requires network access in Chrome; run python main.py for offline Whisper STT.",
+          aborted: "Voice input cancelled.",
+        };
+        const msg = errorMap[code] || "Voice recognition error: " + code;
+        window.quadrisOnEvent({ type: "recording", active: false });
+        if (code !== "aborted") {
+          window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: msg, is_error: true });
+          window.quadrisOnEvent({ type: "status", status: "Error" });
+        } else {
+          window.quadrisOnEvent({ type: "status", status: "Ready" });
+        }
+      };
+
+      rec.onend = () => {
+        const transcript = [mediaState.speechFinal, mediaState.speechInterim].filter(Boolean).join(" ").trim();
+        mediaState.recording = false;
+        mediaState.recognition = null;
+        window.quadrisOnEvent({ type: "recording", active: false });
+        if (mediaState.speechErrorHandled) return;
+        if (transcript) {
+          window.quadrisOnEvent({ type: "stt_text", text: transcript });
+          window.quadrisOnEvent({ type: "status", status: "Ready" });
+        } else {
+          window.quadrisOnEvent({
+            type: "chat_message",
+            sender: "Quadris",
+            text: "No speech was detected. Tap Mic and speak clearly before tapping Mic again.",
+            is_error: true,
+          });
+          window.quadrisOnEvent({ type: "status", status: "Ready" });
+        }
+      };
+
+      try {
+        rec.start();
+      } catch (err) {
+        mediaState.recording = false;
+        mediaState.recognition = null;
+        window.quadrisOnEvent({ type: "recording", active: false });
+        window.quadrisOnEvent({
+          type: "chat_message",
+          sender: "Quadris",
+          text: "Could not start microphone recognition: " + err,
+          is_error: true,
+        });
+        window.quadrisOnEvent({ type: "status", status: "Error" });
+        return { ok: false, recording: false };
+      }
+
+      window.quadrisOnEvent({ type: "recording", active: true });
+      window.quadrisOnEvent({ type: "status", status: "Listening" });
+      return { ok: true, recording: true };
+    }
+
+    async function toggleCamera(logFn) {
+      if (mediaState.cameraActive) {
+        stopBrowserCamera();
+        if (logFn) logFn("webcam_off", "ok", "Turned camera off.");
+        return { ok: true, camera_active: false };
+      }
+      const ok = await askLocalConfirm(
+        "Allow Quadris to open your webcam to preview your face and describe visible expressions only?\n\nNothing is recorded or saved."
+      );
+      if (!ok) {
+        if (logFn) logFn("describe_webcam_expression", "cancelled", "Camera permission denied.");
+        window.quadrisOnEvent({ type: "camera", active: false });
+        window.quadrisOnEvent({
+          type: "chat_message",
+          sender: "Quadris",
+          text: "Camera stayed off.",
+          is_error: false,
+        });
+        return { ok: false, camera_active: false };
+      }
+      if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        const msg =
+          "Camera preview is unavailable here (requires localhost/HTTPS in browser, or desktop python main.py).";
+        if (logFn) logFn("describe_webcam_expression", "error", msg);
+        window.quadrisOnEvent({ type: "camera", active: false });
+        window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: msg, is_error: true });
+        return { ok: false, camera_active: false, error: msg };
+      }
+      try {
+        let stream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
+            audio: false,
+          });
+        } catch (_) {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: true,
+            audio: false,
+          });
+        }
+        mediaState.mediaStream = stream;
+        mediaState.cameraActive = true;
+        if (logFn) logFn("describe_webcam_expression", "ok", "Live camera preview started (nothing recorded).");
+        window.quadrisOnEvent({ type: "camera", active: true, mode: "stream" });
+        window.quadrisOnEvent({ type: "camera_stream", stream });
+        window.quadrisOnEvent({
+          type: "camera_cue",
+          text: "Center face in frame — nothing recorded",
+        });
+        window.quadrisOnEvent({
+          type: "chat_message",
+          sender: "Quadris",
+          text: "Camera preview opened in the small HUD screen (nothing recorded).",
+          is_error: false,
+        });
+        return { ok: true, camera_active: true };
+      } catch (err) {
+        stopBrowserCamera();
+        const msg = "Could not open browser camera: " + (err && err.message ? err.message : err);
+        if (logFn) logFn("describe_webcam_expression", "error", msg);
+        window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: msg, is_error: true });
+        return { ok: false, camera_active: false, error: msg };
+      }
+    }
+
+    function stopAllMedia() {
+      mediaState.speechErrorHandled = true;
+      mediaState.recording = false;
+      if (mediaState.recognition) {
+        try {
+          mediaState.recognition.abort();
+        } catch (_) {}
+        mediaState.recognition = null;
+      }
+      stopBrowserCamera();
+      stopSpeech();
+      clearLocalConfirms();
+      window.quadrisOnEvent({ type: "recording", active: false });
+    }
+
+    return {
+      get cameraActive() {
+        return mediaState.cameraActive;
+      },
+      toggleMic,
+      toggleCamera,
+      stopCamera: stopBrowserCamera,
+      stopAllMedia,
+      speakText,
+      analyzePreview() {
+        if (!mediaState.cameraActive) return { ok: false, error: "Camera is off." };
+        const msg =
+          "Camera preview is live. MediaPipe expression detection runs in desktop python main.py.";
+        window.quadrisOnEvent({ type: "camera_cue", text: msg });
+        return { ok: true, description: msg };
+      },
+    };
+  }
+
+  const browserMedia = createBrowserMediaController();
+
+  function isCameraOpenCommand(text) {
+    return /^(?:hey\s+quadris[\s,:-]*|please\s+|can\s+you\s+|could\s+you\s+)*(?:open\s+camera|turn\s+on(?:\s+the)?\s+camera|show\s+camera|show\s+my\s+face|start\s+camera|camera\s+on|open\s+webcam)[.!?]*$/i.test(
+      String(text || "").trim()
+    );
+  }
+
+  function isCameraCloseCommand(text) {
+    return /^(?:hey\s+quadris[\s,:-]*|please\s+|can\s+you\s+|could\s+you\s+)*(?:close\s+camera|turn\s+off(?:\s+the)?\s+camera|stop\s+camera|camera\s+off|hide\s+camera)[.!?]*$/i.test(
+      String(text || "").trim()
+    );
+  }
 
   // Salted SHA-256 hash for browser preview lock screen (never stores plaintext password).
   const ACCESS_SALT = "quadris-v1-access-salt";
@@ -192,30 +499,7 @@
 
     const state = loadStored();
     state.unlocked = localStorage.getItem(PREVIEW_UNLOCK_KEY) === "true";
-    state.recording = false;
-    state.cameraActive = false;
-    state.mediaStream = null;
-    state.recognition = null;
-    state.speechErrorHandled = false;
-    state.speechFinal = "";
-    state.speechInterim = "";
-    state.confirmCounter = 0;
-    state.pendingConfirms = new Map();
     state.timers = [];
-
-    function stopBrowserCamera() {
-      if (state.mediaStream) {
-        try {
-          for (const track of state.mediaStream.getTracks()) {
-            track.stop();
-          }
-        } catch (_) {}
-        state.mediaStream = null;
-      }
-      state.cameraActive = false;
-      window.quadrisOnEvent({ type: "camera_stream", stream: null });
-      window.quadrisOnEvent({ type: "camera", active: false });
-    }
 
     function persist() {
       try {
@@ -249,15 +533,6 @@
       });
       persist();
       window.quadrisOnEvent({ type: "action_log", entries: state.actionLog });
-    }
-
-    function askConfirm(summary) {
-      return new Promise((resolve) => {
-        state.confirmCounter += 1;
-        const id = state.confirmCounter;
-        state.pendingConfirms.set(id, resolve);
-        window.quadrisOnEvent({ type: "confirm_request", confirm_id: id, summary });
-      });
     }
 
     return {
@@ -294,11 +569,6 @@
         return { ok: true, unlocked: false };
       },
       async resolve_confirmation(confirmId, approved) {
-        const resolver = state.pendingConfirms.get(confirmId);
-        if (resolver) {
-          state.pendingConfirms.delete(confirmId);
-          resolver(Boolean(approved));
-        }
         return { ok: true };
       },
       async send_message(text) {
@@ -397,26 +667,18 @@
             window.open(url, "_blank", "noopener,noreferrer");
             pushLog("open_website", "ok", "Opened website " + url);
             reply = "Opened website " + url + ".";
-          } else if (
-            /^(?:open\s+camera|turn\s+on(?:\s+the)?\s+camera|show\s+camera|show\s+my\s+face|start\s+camera|camera\s+on|open\s+webcam)[.!?]*$/i.test(
-              cleaned
-            )
-          ) {
+          } else if (isCameraOpenCommand(cleaned)) {
             window.quadrisOnEvent({ type: "busy", busy: false });
             window.quadrisOnEvent({ type: "status", status: "Ready" });
-            if (state.cameraActive) {
+            if (browserMedia.cameraActive) {
               reply = "Camera preview is already active in the top-right window.";
             } else {
               await this.toggle_camera();
               return;
             }
-          } else if (
-            /^(?:close\s+camera|turn\s+off(?:\s+the)?\s+camera|stop\s+camera|camera\s+off|hide\s+camera)[.!?]*$/i.test(
-              cleaned
-            )
-          ) {
-            if (state.cameraActive) {
-              stopBrowserCamera();
+          } else if (isCameraCloseCommand(cleaned)) {
+            if (browserMedia.cameraActive) {
+              browserMedia.stopCamera();
               pushLog("webcam_off", "ok", "Turned camera off.");
               reply = "Turned camera off.";
             } else {
@@ -448,7 +710,7 @@
             reply = "File search checked inside allowed folders (disk scan runs in desktop mode).";
           } else if (folderMatch || lower.includes("create_folder")) {
             const folderPath = folderMatch ? folderMatch[1].trim() : "Documents/QuadrisDemo";
-            const ok = await askConfirm("Allow Quadris to create folder?\n\nPath: " + folderPath);
+            const ok = await askLocalConfirm("Allow Quadris to create folder?\n\nPath: " + folderPath);
             if (!ok) {
               pushLog("create_folder", "cancelled", "Cancelled by user.");
               reply = "Cancelled folder creation.";
@@ -471,227 +733,20 @@
       },
       async toggle_microphone() {
         if (!state.unlocked) return { ok: false, error: "Locked." };
-
-        if (state.recording) {
-          state.recording = false;
-          window.quadrisOnEvent({ type: "status", status: "Thinking" });
-          if (state.recognition) {
-            try {
-              state.recognition.stop();
-            } catch (_) {
-              window.quadrisOnEvent({ type: "recording", active: false });
-              window.quadrisOnEvent({ type: "status", status: "Ready" });
-            }
-          } else {
-            window.quadrisOnEvent({ type: "recording", active: false });
-            window.quadrisOnEvent({ type: "status", status: "Ready" });
-          }
-          return { ok: true, recording: false };
-        }
-
-        const SpeechRecognitionCtor = window.SpeechRecognition || window.webkitSpeechRecognition;
-        if (!SpeechRecognitionCtor) {
-          const msg =
-            "Speech-to-text is not supported in this browser. Open Quadris desktop (python main.py) for offline faster-whisper voice recognition, or use Chrome/Edge.";
-          window.quadrisOnEvent({ type: "recording", active: false });
-          window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: msg, is_error: true });
-          window.quadrisOnEvent({ type: "status", status: "Error" });
-          return { ok: false, recording: false, error: msg };
-        }
-
-        if (!window.isSecureContext) {
-          const msg =
-            "Browser blocked microphone access because this page is not on localhost or HTTPS. Open http://localhost:8090 or desktop python main.py.";
-          window.quadrisOnEvent({ type: "recording", active: false });
-          window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: msg, is_error: true });
-          window.quadrisOnEvent({ type: "status", status: "Error" });
-          return { ok: false, recording: false, error: msg };
-        }
-
-        const rec = new SpeechRecognitionCtor();
-        rec.lang = "en-US";
-        rec.interimResults = true;
-        rec.continuous = true;
-
-        state.recognition = rec;
-        state.recording = true;
-        state.speechErrorHandled = false;
-        state.speechFinal = "";
-        state.speechInterim = "";
-
-        rec.onresult = (event) => {
-          let finalText = "";
-          let interimText = "";
-          for (let i = 0; i < event.results.length; i++) {
-            const res = event.results[i];
-            const part = (res[0] && res[0].transcript ? res[0].transcript : "").trim();
-            if (!part) continue;
-            if (res.isFinal) {
-              finalText += (finalText ? " " : "") + part;
-            } else {
-              interimText += (interimText ? " " : "") + part;
-            }
-          }
-          state.speechFinal = finalText.trim();
-          state.speechInterim = interimText.trim();
-          const live = [state.speechFinal, state.speechInterim].filter(Boolean).join(" ").trim();
-          if (live) {
-            window.quadrisOnEvent({ type: "recording_text", text: live });
-          }
-        };
-
-        rec.onerror = (event) => {
-          state.speechErrorHandled = true;
-          state.recording = false;
-          state.recognition = null;
-          const code = String(event && event.error ? event.error : "unknown");
-          const errorMap = {
-            "not-allowed": "Microphone permission denied. Allow microphone access in your browser settings.",
-            "service-not-allowed": "Microphone permission was blocked by browser policy.",
-            "no-speech": "No speech detected. Tap Mic and speak closer to the microphone.",
-            "audio-capture": "No working microphone found on this device.",
-            network: "Browser speech recognition requires network access in Chrome; run python main.py for offline Whisper STT.",
-            aborted: "Voice input cancelled.",
-          };
-          const msg = errorMap[code] || "Voice recognition error: " + code;
-          window.quadrisOnEvent({ type: "recording", active: false });
-          if (code !== "aborted") {
-            window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: msg, is_error: true });
-            window.quadrisOnEvent({ type: "status", status: "Error" });
-          } else {
-            window.quadrisOnEvent({ type: "status", status: "Ready" });
-          }
-        };
-
-        rec.onend = () => {
-          const transcript = [state.speechFinal, state.speechInterim].filter(Boolean).join(" ").trim();
-          state.recording = false;
-          state.recognition = null;
-          window.quadrisOnEvent({ type: "recording", active: false });
-          if (state.speechErrorHandled) return;
-          if (transcript) {
-            window.quadrisOnEvent({ type: "stt_text", text: transcript });
-            window.quadrisOnEvent({ type: "status", status: "Ready" });
-          } else {
-            window.quadrisOnEvent({
-              type: "chat_message",
-              sender: "Quadris",
-              text: "No speech was detected. Tap Mic and speak clearly before tapping Mic again.",
-              is_error: true,
-            });
-            window.quadrisOnEvent({ type: "status", status: "Ready" });
-          }
-        };
-
-        try {
-          rec.start();
-        } catch (err) {
-          state.recording = false;
-          state.recognition = null;
-          window.quadrisOnEvent({ type: "recording", active: false });
-          window.quadrisOnEvent({
-            type: "chat_message",
-            sender: "Quadris",
-            text: "Could not start microphone recognition: " + err,
-            is_error: true,
-          });
-          window.quadrisOnEvent({ type: "status", status: "Error" });
-          return { ok: false, recording: false };
-        }
-
-        window.quadrisOnEvent({ type: "recording", active: true });
-        window.quadrisOnEvent({ type: "status", status: "Listening" });
-        return { ok: true, recording: true };
+        return browserMedia.toggleMic();
       },
       async toggle_camera() {
         if (!state.unlocked) return { ok: false, error: "Locked." };
-        if (state.cameraActive) {
-          stopBrowserCamera();
-          pushLog("webcam_off", "ok", "Turned camera off.");
-          return { ok: true, camera_active: false };
-        }
-        const ok = await askConfirm(
-          "Allow Quadris to open your webcam to preview your face and describe visible expressions only?\n\nNothing is recorded or saved."
-        );
-        if (!ok) {
-          pushLog("describe_webcam_expression", "cancelled", "Camera permission denied.");
-          window.quadrisOnEvent({ type: "camera", active: false });
-          window.quadrisOnEvent({
-            type: "chat_message",
-            sender: "Quadris",
-            text: "Camera stayed off.",
-            is_error: false,
-          });
-          return { ok: false, camera_active: false };
-        }
-        if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-          const msg =
-            "Camera preview is unavailable here (requires localhost/HTTPS in browser, or desktop python main.py).";
-          pushLog("describe_webcam_expression", "error", msg);
-          window.quadrisOnEvent({ type: "camera", active: false });
-          window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: msg, is_error: true });
-          return { ok: false, camera_active: false, error: msg };
-        }
-        try {
-          let stream;
-          try {
-            stream = await navigator.mediaDevices.getUserMedia({
-              video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
-              audio: false,
-            });
-          } catch (_) {
-            stream = await navigator.mediaDevices.getUserMedia({
-              video: true,
-              audio: false,
-            });
-          }
-          state.mediaStream = stream;
-          state.cameraActive = true;
-          pushLog("describe_webcam_expression", "ok", "Live camera preview started (nothing recorded).");
-          window.quadrisOnEvent({ type: "camera", active: true, mode: "stream" });
-          window.quadrisOnEvent({ type: "camera_stream", stream });
-          window.quadrisOnEvent({
-            type: "camera_cue",
-            text: "Center face in frame — nothing recorded",
-          });
-          window.quadrisOnEvent({
-            type: "chat_message",
-            sender: "Quadris",
-            text: "Camera preview opened in the small HUD screen (nothing recorded).",
-            is_error: false,
-          });
-          return { ok: true, camera_active: true };
-        } catch (err) {
-          stopBrowserCamera();
-          const msg = "Could not open browser camera: " + (err && err.message ? err.message : err);
-          pushLog("describe_webcam_expression", "error", msg);
-          window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: msg, is_error: true });
-          return { ok: false, camera_active: false, error: msg };
-        }
+        return browserMedia.toggleCamera(pushLog);
       },
       async analyze_camera_expression() {
         if (!state.unlocked) return { ok: false, error: "Locked." };
-        if (!state.cameraActive) return { ok: false, error: "Camera is off." };
-        const msg =
-          "Camera preview is live. MediaPipe expression detection runs in desktop python main.py.";
-        window.quadrisOnEvent({ type: "camera_cue", text: msg });
-        return { ok: true, description: msg };
+        return browserMedia.analyzePreview();
       },
       async stop_all() {
         for (const t of state.timers) clearTimeout(t);
         state.timers = [];
-        for (const resolve of state.pendingConfirms.values()) resolve(false);
-        state.pendingConfirms.clear();
-        state.speechErrorHandled = true;
-        state.recording = false;
-        if (state.recognition) {
-          try {
-            state.recognition.abort();
-          } catch (_) {}
-          state.recognition = null;
-        }
-        stopBrowserCamera();
-        window.quadrisOnEvent({ type: "recording", active: false });
+        browserMedia.stopAllMedia();
         window.quadrisOnEvent({ type: "confirm_close" });
         window.quadrisOnEvent({ type: "busy", busy: false });
         window.quadrisOnEvent({ type: "status", status: "Ready" });
@@ -714,7 +769,7 @@
       },
       async request_delete_history() {
         if (!state.unlocked) return { ok: false };
-        const ok = await askConfirm("Delete all saved conversation history?");
+        const ok = await askLocalConfirm("Delete all saved conversation history?");
         if (!ok) return { ok: false };
         const count = state.history.length;
         state.history = [];
@@ -763,14 +818,127 @@
     };
   }
 
+  function createPythonWebBridge() {
+    let eventSource = null;
+
+    function ensureEvents() {
+      if (eventSource) return;
+      eventSource = new EventSource("/api/events");
+      eventSource.onmessage = (evt) => {
+        if (!evt.data) return;
+        try {
+          window.quadrisOnEvent(JSON.parse(evt.data));
+        } catch (_) {}
+      };
+    }
+
+    async function callRpc(method, args = []) {
+      const resp = await fetch("/api/call", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ method, args }),
+      });
+      const payload = await resp.json();
+      if (!resp.ok || !payload.ok) {
+        return { ok: false, error: payload.error || "Python web bridge call failed." };
+      }
+      return payload.result;
+    }
+
+    return {
+      connectEvents: ensureEvents,
+      async get_initial_state() {
+        ensureEvents();
+        return callRpc("get_initial_state");
+      },
+      async unlock_app(password) {
+        return callRpc("unlock_app", [password]);
+      },
+      async lock_app() {
+        browserMedia.stopAllMedia();
+        return callRpc("lock_app");
+      },
+      async resolve_confirmation(confirmId, approved) {
+        return callRpc("resolve_confirmation", [confirmId, approved]);
+      },
+      async send_message(text) {
+        if (isCameraOpenCommand(text)) {
+          window.quadrisOnEvent({ type: "busy", busy: false });
+          window.quadrisOnEvent({ type: "status", status: "Ready" });
+          if (browserMedia.cameraActive) {
+            window.quadrisOnEvent({
+              type: "chat_message",
+              sender: "Quadris",
+              text: "Camera preview is already active in the small HUD screen.",
+              is_error: false,
+            });
+            return { ok: true };
+          }
+          await this.toggle_camera();
+          return { ok: true };
+        }
+        if (isCameraCloseCommand(text)) {
+          browserMedia.stopCamera();
+          window.quadrisOnEvent({ type: "busy", busy: false });
+          window.quadrisOnEvent({ type: "status", status: "Ready" });
+          window.quadrisOnEvent({
+            type: "chat_message",
+            sender: "Quadris",
+            text: "Turned camera off.",
+            is_error: false,
+          });
+          return { ok: true };
+        }
+        return callRpc("send_message", [text]);
+      },
+      async toggle_microphone() {
+        if (window.SpeechRecognition || window.webkitSpeechRecognition) {
+          return browserMedia.toggleMic();
+        }
+        return callRpc("toggle_microphone");
+      },
+      async toggle_camera() {
+        return browserMedia.toggleCamera(null);
+      },
+      async analyze_camera_expression() {
+        return browserMedia.analyzePreview();
+      },
+      async stop_all() {
+        browserMedia.stopAllMedia();
+        return callRpc("stop_all");
+      },
+      async set_save_history(enabled) {
+        return callRpc("set_save_history", [enabled]);
+      },
+      async get_saved_history() {
+        return callRpc("get_saved_history");
+      },
+      async request_delete_history() {
+        return callRpc("request_delete_history");
+      },
+      async get_settings() {
+        return callRpc("get_settings");
+      },
+      async test_connection(payload) {
+        return callRpc("test_connection", [payload]);
+      },
+      async save_settings_form(payload) {
+        return callRpc("save_settings_form", [payload]);
+      },
+    };
+  }
+
   const previewBridge = createPreviewBridge();
+  let pythonWebBridge = null;
 
   function hasPyWebView() {
     return Boolean(window.pywebview && window.pywebview.api);
   }
 
   function api() {
-    return hasPyWebView() ? window.pywebview.api : previewBridge;
+    if (hasPyWebView()) return window.pywebview.api;
+    if (pythonWebBridge) return pythonWebBridge;
+    return previewBridge;
   }
 
   function setAuthUnlocked(unlocked) {
@@ -905,6 +1073,14 @@
     activeConfirmId = null;
     confirmModal.classList.add("hidden");
     if (confirmId !== null) {
+      if (confirmId < 0) {
+        const resolver = localPendingConfirms.get(confirmId);
+        if (resolver) {
+          localPendingConfirms.delete(confirmId);
+          resolver(Boolean(approved));
+        }
+        return;
+      }
       await api().resolve_confirmation(confirmId, Boolean(approved));
     }
   }
@@ -998,6 +1174,14 @@
       case "camera_cue":
         if (cameraCueLabel && event.text) {
           cameraCueLabel.textContent = String(event.text);
+        }
+        break;
+      case "browser_speak":
+        browserMedia.speakText(event.text, event.speed);
+        break;
+      case "open_url":
+        if (event.url && /^https?:\/\/\S+$/i.test(String(event.url))) {
+          window.open(String(event.url), "_blank", "noopener,noreferrer");
         }
         break;
       case "stt_text": {
@@ -1189,8 +1373,29 @@
   settingsCloseBtn.addEventListener("click", () => settingsModal.classList.add("hidden"));
   settingsCancelBtn.addEventListener("click", () => settingsModal.classList.add("hidden"));
 
+  async function detectPythonWebBackend() {
+    if (hasPyWebView()) return false;
+    try {
+      const resp = await fetch("/api/ping", { cache: "no-store" });
+      if (!resp.ok) return false;
+      const data = await resp.json();
+      if (data && data.ok && data.mode === "python_web") {
+        pythonWebBridge = createPythonWebBridge();
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
   async function initFrontend() {
-    linkPill.textContent = hasPyWebView() ? "LINK: PYTHON CORE" : "LINK: BROWSER PREVIEW";
+    if (!hasPyWebView() && !pythonWebBridge) {
+      await detectPythonWebBackend();
+    }
+    linkPill.textContent = hasPyWebView()
+      ? "LINK: PYTHON CORE"
+      : pythonWebBridge
+        ? "LINK: PYTHON WEB"
+        : "LINK: BROWSER PREVIEW";
     const initial = await api().get_initial_state();
     setAuthUnlocked(Boolean(initial.unlocked));
     if (initial.model_label) modelPill.textContent = String(initial.model_label).toUpperCase();

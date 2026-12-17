@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import argparse
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -10,6 +12,7 @@ from core.ai_connector import create_connector
 from core.brain import Brain
 from database.database import initialize_database
 from interface.dashboard import QuadrisBridge, launch_dashboard
+from interface.web_server import launch_web_server
 from safety.action_log import ActionLog
 from voice.recorder import PushToTalkRecorder
 from voice.speech_to_text import SpeechToTextEngine
@@ -82,9 +85,34 @@ def initialize_app(
     )
 
 
-def main() -> int:
-    """Launch the Quadris application and return an exit code."""
+def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    """Parse startup CLI arguments for desktop or web browser mode."""
+    parser = argparse.ArgumentParser(description="Start the Quadris assistant.")
+    parser.add_argument(
+        "--web",
+        action="store_true",
+        help="Run a local web server so you can test the full Python backend in a browser.",
+    )
+    parser.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="Bind host for --web mode (default: 127.0.0.1).",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=8090,
+        help="TCP port for --web mode (default: 8090).",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Launch the Quadris application in desktop pywebview mode or --web browser mode."""
+    args = parse_args(argv)
     context = initialize_app()
+    if args.web:
+        return launch_web_server(context.bridge, host=args.host, port=args.port)
     return launch_dashboard(context.bridge)
 
 
