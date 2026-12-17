@@ -237,6 +237,13 @@ class _QuadrisWebHandler(BaseHTTPRequestHandler):
         self._send_json(HTTPStatus.OK, {"ok": True, "result": result})
 
 
+class _ReusableThreadingHTTPServer(ThreadingHTTPServer):
+    """Threading HTTP server with instant port reuse and daemon SSE worker threads."""
+
+    allow_reuse_address = True
+    daemon_threads = True
+
+
 def create_web_server(
     bridge: QuadrisBridge,
     host: str = "127.0.0.1",
@@ -254,7 +261,7 @@ def create_web_server(
         broadcaster=broadcaster,
         web_dir=Path(web_dir),
     )
-    server = ThreadingHTTPServer((host, port), handler_cls)
+    server = _ReusableThreadingHTTPServer((host, port), handler_cls)
     return server, broadcaster
 
 

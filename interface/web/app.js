@@ -654,7 +654,7 @@
           const cleaned = stripPolite(text);
           const lower = cleaned.toLowerCase();
           let reply =
-            "Offline command not recognized. Try: 'open youtube', 'open github.com', 'open notepad', 'open calculator', 'search python 3.12', 'search files notes', or 'create folder Documents/QuadrisDemo'.";
+            "Preview mode active (Python /api/ping unreachable — run 'python3 main.py --web --port 8091' and refresh). Preview commands: 'open youtube', 'open github.com', 'open notepad', 'open calculator', 'search python 3.12', 'search files notes', or 'create folder Documents/QuadrisDemo'.";
 
           const visitMatch = cleaned.match(/^(?:go\s+to|visit|browse(?:\s+to)?)\s+(.+?)[.!?]*$/i);
           const openMatch = cleaned.match(/^(?:open|launch|start)(?:\s+up)?\s+(.+?)[.!?]*$/i);
@@ -1042,6 +1042,7 @@
     const text = chatInput.value.trim();
     if (!text) return;
 
+    await ensurePythonWebConnected();
     chatInput.value = "";
     appendMessage("You", text);
     setBusy(true);
@@ -1214,6 +1215,7 @@
 
   authForm.addEventListener("submit", async (e) => {
     e.preventDefault();
+    await ensurePythonWebConnected();
     const entered = authPasswordInput.value;
     const res = await api().unlock_app(entered);
     if (!res || !res.ok) {
@@ -1289,6 +1291,7 @@
   });
 
   viewHistoryBtn.addEventListener("click", async () => {
+    await ensurePythonWebConnected();
     const entries = await api().get_saved_history();
     historyList.textContent = "";
     if (!entries || entries.length === 0) {
@@ -1331,6 +1334,7 @@
   });
 
   settingsBtn.addEventListener("click", async () => {
+    await ensurePythonWebConnected();
     const data = await api().get_settings();
     if (data && data.ok === false) {
       appendMessage("Quadris", data.error || "Cannot open settings right now.", true);
@@ -1376,7 +1380,7 @@
   async function detectPythonWebBackend() {
     if (hasPyWebView()) return false;
     try {
-      const resp = await fetch("/api/ping", { cache: "no-store" });
+      const resp = await fetch("/api/ping?ts=" + Date.now(), { cache: "no-store" });
       if (!resp.ok) return false;
       const data = await resp.json();
       if (data && data.ok && data.mode === "python_web") {
@@ -1387,10 +1391,9 @@
     return false;
   }
 
-  async function initFrontend() {
-    if (!hasPyWebView() && !pythonWebBridge) {
-      await detectPythonWebBackend();
-    }
+  let backendSyncInFlight = null;
+
+  async function applyInitialStateFromBridge() {
     linkPill.textContent = hasPyWebView()
       ? "LINK: PYTHON CORE"
       : pythonWebBridge
@@ -1408,6 +1411,29 @@
     window.quadrisOnEvent({ type: "camera", active: Boolean(initial.camera_active) });
     renderActionLog(initial.action_log || []);
     setStatus(initial.status || "Ready");
+  }
+
+  async function ensurePythonWebConnected() {
+    if (hasPyWebView() || pythonWebBridge) return true;
+    if (!backendSyncInFlight) {
+      backendSyncInFlight = (async () => {
+        const found = await detectPythonWebBackend();
+        if (found) {
+          await applyInitialStateFromBridge();
+        }
+        return found;
+      })().finally(() => {
+        backendSyncInFlight = null;
+      });
+    }
+    return backendSyncInFlight;
+  }
+
+  async function initFrontend() {
+    if (!hasPyWebView() && !pythonWebBridge) {
+      await detectPythonWebBackend();
+    }
+    await applyInitialStateFromBridge();
   }
 
   window.addEventListener("pywebviewready", initFrontend);
