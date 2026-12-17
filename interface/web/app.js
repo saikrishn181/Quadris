@@ -747,7 +747,11 @@
           const fileMatch = cleaned.match(/^(?:search\s+files(?:\s+for)?|find\s+files?(?:\s+named)?)\s+(.+?)[.!?]*$/i);
           const folderMatch = cleaned.match(/^(?:create|make)(?:\s+a)?\s+(?:folder|directory)(?:\s+at|\s+named)?\s+(.+?)[.!?]*$/i);
 
-          if (/^(?:hi|hello|hey|good\s+(?:morning|afternoon|evening)|yo)[!.,\s]*$/i.test(cleaned)) {
+          if (
+            /^(?:hi|hello|hey|good\s+(?:morning|afternoon|evening)|yo)(?:\s+(?:quadris|bro|there|assistant))?[!.,\s]*$/i.test(
+              cleaned
+            )
+          ) {
             reply = "Hello! I am Quadris. How can I help you today?";
           } else if (/^(?:how\s+are\s+you|how\s+r\s+u|whats\s+up|what's\s+up)[?!.,\s]*$/i.test(cleaned)) {
             reply = "I am online and ready. Tell me what website, app, or question you have.";
