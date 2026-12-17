@@ -142,10 +142,24 @@
       if (!("speechSynthesis" in window) || !text) return;
       try {
         window.speechSynthesis.cancel();
+        if (window.speechSynthesis.paused) {
+          window.speechSynthesis.resume();
+        }
         const utter = new SpeechSynthesisUtterance(String(text));
         utter.lang = "en-US";
+        utter.volume = 1;
         utter.rate = Math.max(0.6, Math.min(2.0, Number(speed || 185) / 185));
         window.speechSynthesis.speak(utter);
+      } catch (_) {}
+    }
+
+    function primeSpeech() {
+      if (!("speechSynthesis" in window)) return;
+      try {
+        const probe = new SpeechSynthesisUtterance(" ");
+        probe.volume = 0;
+        probe.rate = 2;
+        window.speechSynthesis.speak(probe);
       } catch (_) {}
     }
 
@@ -393,6 +407,7 @@
       stopCamera: stopBrowserCamera,
       stopAllMedia,
       speakText,
+      primeSpeech,
       analyzePreview() {
         if (!mediaState.cameraActive) return { ok: false, error: "Camera is off." };
         const msg =
@@ -420,7 +435,7 @@
   // Salted SHA-256 hash for browser preview lock screen (never stores plaintext password).
   const ACCESS_SALT = "quadris-v1-access-salt";
   const ACCESS_SHA256_HEX = "d4a2b1f9e3b3907d0e947893aad36e4132b2c279e03868fd7989ea08423453fa";
-  const PREVIEW_STORAGE_KEY = "quadris_preview_state_v1";
+  const PREVIEW_STORAGE_KEY = "quadris_preview_state_v2";
   const PREVIEW_UNLOCK_KEY = "quadris_unlocked_v1";
 
   function updateClock() {
@@ -505,7 +520,7 @@
       settings: {
         ai_provider: "mock",
         ollama_model: "",
-        cloud_model: "gemini-flash-lite-latest",
+        cloud_model: "nvidia/nemotron-3.5-lightning-30b-a3b",
         allowed_folders: ["~/Desktop", "~/Documents", "~/Downloads"],
         allowed_apps_text: "Notepad=notepad.exe\nCalculator=calc.exe\nChrome=chrome.exe",
         voice_speed: 185,
@@ -553,7 +568,7 @@
         return "MODEL: ollama (" + (state.settings.ollama_model || "not set") + ")";
       }
       if (state.settings.ai_provider === "cloud") {
-        return "MODEL: cloud (" + (state.settings.cloud_model || "gemini-flash-lite-latest") + ")";
+        return "MODEL: cloud (" + (state.settings.cloud_model || "nvidia/nemotron-3.5-lightning-30b-a3b") + ")";
       }
       return "MODEL: " + state.settings.ai_provider;
     }
@@ -1138,6 +1153,7 @@
     const text = chatInput.value.trim();
     if (!text) return;
 
+    browserMedia.primeSpeech();
     await ensurePythonWebConnected();
     chatInput.value = "";
     appendMessage("You", text);
@@ -1314,6 +1330,7 @@
 
   authForm.addEventListener("submit", async (e) => {
     e.preventDefault();
+    browserMedia.primeSpeech();
     await ensurePythonWebConnected();
     const entered = authPasswordInput.value;
     const res = await api().unlock_app(entered);
@@ -1353,6 +1370,7 @@
   });
 
   micBtn.addEventListener("click", async () => {
+    browserMedia.primeSpeech();
     await api().toggle_microphone();
   });
 
@@ -1428,7 +1446,7 @@
   function populateSettingsForm(data) {
     setProvider.value = data.ai_provider || "mock";
     setOllamaModel.value = data.ollama_model || "";
-    if (setCloudModel) setCloudModel.value = data.cloud_model || "gemini-flash-lite-latest";
+    if (setCloudModel) setCloudModel.value = data.cloud_model || "nvidia/nemotron-3.5-lightning-30b-a3b";
     if (setCloudApiKey) setCloudApiKey.value = "";
     if (cloudKeyBadge) {
       cloudKeyBadge.classList.toggle("hidden", !Boolean(data.cloud_key_configured));
@@ -1462,7 +1480,9 @@
     const payload = {
       ai_provider: setProvider.value,
       ollama_model: setOllamaModel.value,
-      cloud_model: setCloudModel ? setCloudModel.value.trim() || "gemini-flash-lite-latest" : "gemini-flash-lite-latest",
+      cloud_model: setCloudModel
+        ? setCloudModel.value.trim() || "nvidia/nemotron-3.5-lightning-30b-a3b"
+        : "nvidia/nemotron-3.5-lightning-30b-a3b",
       allowed_folders: setAllowedFolders.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean),
       allowed_apps_text: setAllowedApps.value,
       voice_speed: Number(setVoiceSpeed.value),
