@@ -939,15 +939,17 @@
           const fileMatch = cleaned.match(/^(?:search\s+files(?:\s+for)?|find\s+files?(?:\s+named)?)\s+(.+?)[.!?]*$/i);
           const folderMatch = cleaned.match(/^(?:create|make)(?:\s+a)?\s+(?:folder|directory)(?:\s+at|\s+named)?\s+(.+?)[.!?]*$/i);
 
-          if (/^(?:hi|hello|hey|good\s+(?:morning|afternoon|evening)|yo)(?:\s+(?:quadris|bro|there|assistant))?[!.,\s]*$/i.test(cleaned)) {
+          const greetingStripped = cleaned.replace(/^(?:hi+|hello+|helo+|hey+|yo|namaste)(?:\s+(?:quadris|bro))?[\s,!?.]+/i, "").trim();
+
+          if (/^(?:hi+|hello+|helo+|hey+|yo|namaste|good\s+(?:morning|afternoon|evening|night))(?:[\s,!?.]+(?:quadris|bro|there|assistant|mate|buddy|friend|sir))?[\s,!?.]*$/i.test(cleaned)) {
             reply = "Hello! How can I help you today?";
-          } else if (/^(?:how\s+are\s+you|how\s+r\s+u|whats\s+up|what's\s+up)[?!.,\s]*$/i.test(cleaned)) {
+          } else if (/^(?:how\s+are\s+you|how\s+r\s+u|whats\s+up|what's\s+up)(?:[\s,!?.]+(?:quadris|bro))?[?!.,\s]*$/i.test(greetingStripped || cleaned)) {
             reply = "Doing well and ready to help. What do you need?";
-          } else if (/^(?:who\s+are\s+you|what\s+is\s+your\s+name)[?!.,\s]*$/i.test(cleaned)) {
+          } else if (/^(?:who\s+are\s+you|what\s+is\s+your\s+name)[?!.,\s]*$/i.test(greetingStripped || cleaned)) {
             reply = "I am Quadris, your assistant.";
-          } else if (/^(?:what\s+can\s+you\s+do|help|commands)[?!.,\s]*$/i.test(cleaned)) {
+          } else if (/^(?:what\s+can\s+you\s+do|help|commands)[?!.,\s]*$/i.test(greetingStripped || cleaned)) {
             reply = "I can answer questions, open apps and websites, draft emails, create notes, search the web, and manage device tasks.";
-          } else if (/^(?:thanks|thank\s+you|thx)[!.,\s]*$/i.test(cleaned)) {
+          } else if (/^(?:thanks|thank\s+you|thx)[!.,?\s]*$/i.test(cleaned)) {
             reply = "You are welcome.";
           } else if (isScanAppsCommand(cleaned)) {
             const scanResult = await runMobileDeviceCheck(pushLog);
@@ -1038,7 +1040,20 @@
             }
           } else {
             const reason = lastPingError ? " (" + lastPingError + ")" : "";
-            reply = "Python backend not connected" + reason + ". Start python3 main.py --web --port 8091 and reload.";
+            if (hasAndroidBridge()) {
+              reply =
+                "Cloud AI server is not connected yet. Open Settings -> Mobile Apps & Detected Devices, paste your Vercel URL into Android Cloud Server URL, and tap Save. Meanwhile direct commands like 'open WhatsApp', 'open Spotify and play Kalyani', 'scan installed apps', 'draft mail...', and 'create a note: ...' work offline.";
+            } else if (window.location && window.location.protocol === "https:") {
+              reply =
+                "Cloud AI backend could not be reached" +
+                reason +
+                ". Verify your Vercel deployment has /api/ping working (Root Directory empty) and reload.";
+            } else {
+              reply =
+                "Python backend not connected" +
+                reason +
+                ". Start python3 main.py --web --port 8091 and reload.";
+            }
             isError = true;
           }
 
@@ -2260,9 +2275,14 @@
 
   async function detectPythonWebBackend() {
     if (hasPyWebView()) return false;
-    const candidates = [""];
-    if (window.location && window.location.hostname && window.location.port !== "8091") {
-      candidates.push(window.location.protocol + "//" + window.location.hostname + ":8091");
+    const proto = window.location ? window.location.protocol : "";
+    if (proto === "file:" && hasAndroidBridge()) {
+      lastPingError = "";
+      return false;
+    }
+    const candidates = proto === "file:" ? [] : [""];
+    if (proto !== "file:" && window.location && window.location.hostname && window.location.port !== "8091") {
+      candidates.push(proto + "//" + window.location.hostname + ":8091");
     }
     for (const fallbackBase of ["http://localhost:8091", "http://127.0.0.1:8091"]) {
       if (!candidates.includes(fallbackBase)) candidates.push(fallbackBase);
@@ -2304,7 +2324,9 @@
         ? "Connected"
         : vercelWebBridge
           ? "Vercel Cloud"
-          : "Offline Preview";
+          : hasAndroidBridge()
+            ? "Android Offline"
+            : "Offline Preview";
     try {
       const initial = await api().get_initial_state();
       if (!initial || initial.ok === false) return;
