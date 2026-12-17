@@ -82,6 +82,8 @@ class TestDashboard(unittest.TestCase):
         self.assertIn("createPreviewBridge", js_text)
         self.assertIn("SpeechRecognition", js_text)
         self.assertIn("sha256Hex", js_text)
+        self.assertNotIn("connect-src 'none'", html_text)
+        self.assertIn("connect-src 'self' http://localhost:* http://127.0.0.1:*", html_text)
         self.assertNotIn("vrhs.sai.ai.2026-2027", js_text)
         self.assertNotIn("https://", html_text)
 

@@ -115,15 +115,23 @@
     function speakText(text, speed) {
       if (!("speechSynthesis" in window) || !text) return;
       try {
-        window.speechSynthesis.cancel();
-        if (window.speechSynthesis.paused) {
-          window.speechSynthesis.resume();
+        const synth = window.speechSynthesis;
+        const startUtterance = () => {
+          try {
+            if (synth.paused) synth.resume();
+            const utter = new SpeechSynthesisUtterance(String(text));
+            utter.lang = "en-US";
+            utter.volume = 1;
+            utter.rate = Math.max(0.6, Math.min(2.0, Number(speed || 185) / 185));
+            synth.speak(utter);
+          } catch (_) {}
+        };
+        if (synth.speaking || synth.pending) {
+          synth.cancel();
+          setTimeout(startUtterance, 50);
+        } else {
+          startUtterance();
         }
-        const utter = new SpeechSynthesisUtterance(String(text));
-        utter.lang = "en-US";
-        utter.volume = 1;
-        utter.rate = Math.max(0.6, Math.min(2.0, Number(speed || 185) / 185));
-        window.speechSynthesis.speak(utter);
       } catch (_) {}
     }
 
@@ -792,16 +800,42 @@
 
   function createPythonWebBridge(apiBase = "") {
     let eventSource = null;
+    let eventsReadyPromise = null;
 
     function ensureEvents() {
-      if (eventSource) return;
+      if (eventSource && eventSource.readyState !== EventSource.CLOSED) {
+        return eventsReadyPromise || Promise.resolve();
+      }
       eventSource = new EventSource(apiBase + "/api/events");
-      eventSource.onmessage = (evt) => {
-        if (!evt.data) return;
-        try {
-          window.quadrisOnEvent(JSON.parse(evt.data));
-        } catch (_) {}
-      };
+      eventsReadyPromise = new Promise((resolve) => {
+        let settled = false;
+        const finish = () => {
+          if (!settled) {
+            settled = true;
+            resolve();
+          }
+        };
+        const timer = setTimeout(finish, 500);
+        eventSource.onopen = () => {
+          clearTimeout(timer);
+          finish();
+        };
+        eventSource.onmessage = (evt) => {
+          if (!evt.data) return;
+          try {
+            window.quadrisOnEvent(JSON.parse(evt.data));
+          } catch (_) {}
+        };
+        eventSource.onerror = () => {
+          clearTimeout(timer);
+          finish();
+          if (eventSource && eventSource.readyState === EventSource.CLOSED) {
+            eventSource = null;
+            eventsReadyPromise = null;
+          }
+        };
+      });
+      return eventsReadyPromise;
     }
 
     async function callRpc(method, args = []) {
@@ -820,10 +854,11 @@
     return {
       connectEvents: ensureEvents,
       async get_initial_state() {
-        ensureEvents();
+        await ensureEvents();
         return callRpc("get_initial_state");
       },
       async unlock_app(password) {
+        await ensureEvents();
         return callRpc("unlock_app", [password]);
       },
       async lock_app() {
@@ -834,6 +869,7 @@
         return callRpc("resolve_confirmation", [confirmId, approved]);
       },
       async send_message(text) {
+        await ensureEvents();
         return callRpc("send_message", [text]);
       },
       async toggle_microphone() {
