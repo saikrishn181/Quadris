@@ -13,8 +13,11 @@ from core.tools import get_approved_tools, get_default_handlers, match_rule_comm
 from database.database import (
     delete_conversation_history,
     fetch_all_conversation,
+    fetch_cloud_usage,
     fetch_recent_conversation,
     initialize_database,
+    record_cloud_usage,
+    reset_cloud_usage as db_reset_cloud_usage,
     save_conversation_message,
 )
 from safety.action_log import record_action
@@ -84,6 +87,12 @@ class Brain:
         self._max_tool_steps = max_tool_steps
         self._db_path = db_path
         self._history: list[dict[str, Any]] = []
+        self._memory_cloud_usage: dict[str, int | None] = {
+            "requests_used": 0,
+            "total_units": 0,
+            "rate_limit": None,
+            "rate_remaining": None,
+        }
 
         if self._db_path is not None:
             initialize_database(self._db_path)
@@ -149,6 +158,56 @@ class Brain:
     def clear_history(self) -> None:
         """Clear in-memory conversation history."""
         self._history.clear()
+
+    @property
+    def cloud_usage_stats(self) -> dict[str, int | None]:
+        """Return tracked Cloud API usage from SQLite or in-memory counters."""
+        if self._db_path is not None:
+            return fetch_cloud_usage(self._db_path)
+        return dict(self._memory_cloud_usage)
+
+    def reset_cloud_usage(self) -> dict[str, int | None]:
+        """Reset tracked Cloud API usage counters."""
+        self._memory_cloud_usage = {
+            "requests_used": 0,
+            "total_units": 0,
+            "rate_limit": None,
+            "rate_remaining": None,
+        }
+        if self._db_path is not None:
+            return db_reset_cloud_usage(self._db_path)
+        return dict(self._memory_cloud_usage)
+
+    def _record_connector_usage(self) -> None:
+        """Record usage captured by the active connector if available."""
+        pop_fn = getattr(self._connector, "pop_last_usage", None)
+        if not callable(pop_fn):
+            return
+        usage = pop_fn()
+        if not isinstance(usage, dict):
+            return
+        req_delta = int(usage.get("requests_delta") or 1)
+        units_delta = int(usage.get("units_delta") or 0)
+        rate_limit = usage.get("rate_limit")
+        rate_remaining = usage.get("rate_remaining")
+        self._memory_cloud_usage["requests_used"] = int(
+            self._memory_cloud_usage.get("requests_used") or 0
+        ) + req_delta
+        self._memory_cloud_usage["total_units"] = int(
+            self._memory_cloud_usage.get("total_units") or 0
+        ) + units_delta
+        if rate_limit is not None:
+            self._memory_cloud_usage["rate_limit"] = int(rate_limit)
+        if rate_remaining is not None:
+            self._memory_cloud_usage["rate_remaining"] = int(rate_remaining)
+        if self._db_path is not None:
+            record_cloud_usage(
+                self._db_path,
+                request_delta=req_delta,
+                units_delta=units_delta,
+                rate_limit=rate_limit,
+                rate_remaining=rate_remaining,
+            )
 
     def _approved_tool_names(self) -> set[str]:
         """Collect registered tool names from the configured tool definitions."""
@@ -273,6 +332,7 @@ class Brain:
             model_messages = self._build_model_messages(pending_history)
             try:
                 response = self._connector.chat(model_messages, self._tools)
+                self._record_connector_usage()
             except Exception as exc:
                 return BrainReply(
                     ok=False,

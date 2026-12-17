@@ -16,6 +16,7 @@ from core.ai_connector import create_connector
 from core.brain import Brain, BrainReply
 from interface.settings import (
     build_settings_from_payload,
+    calculate_limit_summary,
     format_allowed_apps_text,
     persist_updated_settings,
     test_model_connection,
@@ -473,6 +474,31 @@ class QuadrisBridge:
             }
         )
 
+    def _build_usage_limits(self) -> dict[str, Any]:
+        """Compute current Cloud API and Chat History usage counts and remaining percentages."""
+        history_summary = calculate_limit_summary(
+            len(self._brain.history),
+            self._settings.history_limit,
+        )
+        raw_cloud = self._brain.cloud_usage_stats
+        rate_limit = raw_cloud.get("rate_limit")
+        rate_remaining = raw_cloud.get("rate_remaining")
+        if rate_limit and rate_remaining is not None and int(rate_limit) > 0:
+            cloud_limit = int(rate_limit)
+            cloud_used = max(0, cloud_limit - max(0, int(rate_remaining)))
+            source = "provider_headers"
+        else:
+            cloud_limit = self._settings.cloud_request_limit
+            cloud_used = int(raw_cloud.get("requests_used") or 0)
+            source = "local_budget"
+        cloud_summary = calculate_limit_summary(cloud_used, cloud_limit)
+        cloud_summary["total_units"] = int(raw_cloud.get("total_units") or 0)
+        cloud_summary["source"] = source
+        return {
+            "cloud": cloud_summary,
+            "history": history_summary,
+        }
+
     def get_settings(self) -> dict[str, Any]:
         """Return settings shaped for the Settings form (never returning API secrets)."""
         locked = self._require_unlocked()
@@ -482,7 +508,16 @@ class QuadrisBridge:
         data = self._settings.to_dict()
         data["allowed_apps_text"] = format_allowed_apps_text(self._settings.allowed_apps)
         data["cloud_key_configured"] = bool(get_cloud_api_key())
+        data["usage_limits"] = self._build_usage_limits()
         return data
+
+    def reset_cloud_usage(self) -> dict[str, Any]:
+        """Reset tracked Cloud API request counters and return refreshed limit stats."""
+        locked = self._require_unlocked()
+        if locked is not None:
+            return locked
+        self._brain.reset_cloud_usage()
+        return {"ok": True, "usage_limits": self._build_usage_limits()}
 
     def _apply_session_cloud_overrides(self, payload: dict[str, Any]) -> None:
         """Apply optional session-only API key in runtime os.environ without writing to disk."""

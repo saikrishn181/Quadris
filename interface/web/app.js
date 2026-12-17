@@ -60,6 +60,14 @@
   const setAllowedFolders = document.getElementById("set-allowed-folders");
   const setAllowedApps = document.getElementById("set-allowed-apps");
   const setSaveHistory = document.getElementById("set-save-history");
+  const setCloudLimit = document.getElementById("set-cloud-limit");
+  const setHistoryLimit = document.getElementById("set-history-limit");
+  const cloudUsageText = document.getElementById("cloud-usage-text");
+  const cloudUsageBar = document.getElementById("cloud-usage-bar");
+  const cloudUsageNote = document.getElementById("cloud-usage-note");
+  const historyUsageText = document.getElementById("history-usage-text");
+  const historyUsageBar = document.getElementById("history-usage-bar");
+  const resetCloudUsageBtn = document.getElementById("reset-cloud-usage-btn");
 
   let isBusy = false;
   let activeConfirmId = null;
@@ -355,6 +363,8 @@
         cloud_model: "nvidia/nemotron-3.5-lightning-30b-a3b",
         allowed_folders: ["~/Desktop", "~/Documents", "~/Downloads"],
         allowed_apps_text: "Notepad=notepad.exe\nCalculator=calc.exe\nChrome=chrome.exe",
+        history_limit: 20,
+        cloud_request_limit: 1000,
         save_history_enabled: true,
       },
       history: [],
@@ -691,7 +701,35 @@
         return { ok: true };
       },
       async get_settings() {
-        return { ...state.settings };
+        const used = state.history.length;
+        const hLimit = Math.max(1, Number(state.settings.history_limit || 20));
+        const hUsedPct = Math.min(100, Number(((used / hLimit) * 100).toFixed(1)));
+        const hRemPct = Number(Math.max(0, 100 - hUsedPct).toFixed(1));
+        const cLimit = Math.max(1, Number(state.settings.cloud_request_limit || 1000));
+        return {
+          ...state.settings,
+          usage_limits: {
+            cloud: {
+              used: 0,
+              limit: cLimit,
+              remaining: cLimit,
+              used_pct: 0,
+              remaining_pct: 100,
+              total_units: 0,
+              source: "local_budget",
+            },
+            history: {
+              used,
+              limit: hLimit,
+              remaining: Math.max(0, hLimit - used),
+              used_pct: hUsedPct,
+              remaining_pct: hRemPct,
+            },
+          },
+        };
+      },
+      async reset_cloud_usage() {
+        return { ok: true, usage_limits: (await this.get_settings()).usage_limits };
       },
       async test_connection(payload) {
         if (payload.ai_provider === "ollama" && !String(payload.ollama_model || "").trim()) {
@@ -829,6 +867,9 @@
       },
       async get_settings() {
         return callRpc("get_settings");
+      },
+      async reset_cloud_usage() {
+        return callRpc("reset_cloud_usage");
       },
       async test_connection(payload) {
         return callRpc("test_connection", [payload]);
@@ -1198,6 +1239,62 @@
     if (statusType === "error") settingsStatus.classList.add("is-error");
   }
 
+  let currentUsageLimits = {
+    cloud: { used: 0, limit: 1000, remaining: 1000, used_pct: 0, remaining_pct: 100, total_units: 0, source: "local_budget" },
+    history: { used: 0, limit: 20, remaining: 20, used_pct: 0, remaining_pct: 100 },
+  };
+
+  function computeLimitSummary(used, limit) {
+    const safeLimit = Math.max(1, Number(limit) || 1);
+    const safeUsed = Math.max(0, Number(used) || 0);
+    const usedPct = Math.min(100, Number(((safeUsed / safeLimit) * 100).toFixed(1)));
+    const remaining = Math.max(0, safeLimit - safeUsed);
+    const remainingPct = Number(Math.max(0, 100 - usedPct).toFixed(1));
+    return { used: safeUsed, limit: safeLimit, remaining, used_pct: usedPct, remaining_pct: remainingPct };
+  }
+
+  function applyUsageBarStyle(barEl, usedPct) {
+    if (!barEl) return;
+    barEl.style.width = usedPct + "%";
+    barEl.classList.remove("is-warning", "is-full");
+    if (usedPct >= 95) {
+      barEl.classList.add("is-full");
+    } else if (usedPct >= 75) {
+      barEl.classList.add("is-warning");
+    }
+  }
+
+  function renderUsageLimits() {
+    const cloudDraftLimit =
+      currentUsageLimits.cloud.source === "provider_headers"
+        ? currentUsageLimits.cloud.limit
+        : Number(setCloudLimit && setCloudLimit.value) || currentUsageLimits.cloud.limit || 1000;
+    const cloudStats = computeLimitSummary(currentUsageLimits.cloud.used, cloudDraftLimit);
+    if (cloudUsageText) {
+      cloudUsageText.textContent =
+        `${cloudStats.used} / ${cloudStats.limit} requests · ` +
+        `${cloudStats.used_pct.toFixed(1)}% over · ${cloudStats.remaining_pct.toFixed(1)}% remaining (${cloudStats.remaining} left)`;
+    }
+    applyUsageBarStyle(cloudUsageBar, cloudStats.used_pct);
+    if (cloudUsageNote) {
+      const units = Number(currentUsageLimits.cloud.total_units || 0);
+      const unitInfo = units > 0 ? ` · ${units} usage units recorded` : "";
+      cloudUsageNote.textContent =
+        currentUsageLimits.cloud.source === "provider_headers"
+          ? `Reported by API provider rate-limit headers${unitInfo}.`
+          : `Tracked locally against your request limit${unitInfo}.`;
+    }
+
+    const historyDraftLimit = Number(setHistoryLimit && setHistoryLimit.value) || currentUsageLimits.history.limit || 20;
+    const historyStats = computeLimitSummary(currentUsageLimits.history.used, historyDraftLimit);
+    if (historyUsageText) {
+      historyUsageText.textContent =
+        `${historyStats.used} / ${historyStats.limit} messages · ` +
+        `${historyStats.used_pct.toFixed(1)}% over · ${historyStats.remaining_pct.toFixed(1)}% remaining (${historyStats.remaining} left)`;
+    }
+    applyUsageBarStyle(historyUsageBar, historyStats.used_pct);
+  }
+
   function populateSettingsForm(data) {
     setProvider.value = data.ai_provider || "mock";
     setOllamaModel.value = data.ollama_model || "";
@@ -1206,11 +1303,39 @@
     if (cloudKeyBadge) {
       cloudKeyBadge.classList.toggle("hidden", !Boolean(data.cloud_key_configured));
     }
+    if (setCloudLimit) setCloudLimit.value = String(data.cloud_request_limit || 1000);
+    if (setHistoryLimit) setHistoryLimit.value = String(data.history_limit || 20);
+    if (data.usage_limits) {
+      currentUsageLimits = data.usage_limits;
+    }
+    renderUsageLimits();
     setAllowedFolders.value = (data.allowed_folders || []).join("\n");
     setAllowedApps.value = data.allowed_apps_text || "";
     setSaveHistory.checked = Boolean(data.save_history_enabled);
     setSettingsFeedback("", null);
     updateProviderFieldsVisibility();
+  }
+
+  if (setCloudLimit) setCloudLimit.addEventListener("input", renderUsageLimits);
+  if (setHistoryLimit) setHistoryLimit.addEventListener("input", renderUsageLimits);
+
+  if (resetCloudUsageBtn) {
+    resetCloudUsageBtn.addEventListener("click", async () => {
+      resetCloudUsageBtn.disabled = true;
+      await ensurePythonWebConnected();
+      try {
+        const res = await api().reset_cloud_usage();
+        if (res && res.usage_limits) {
+          currentUsageLimits = res.usage_limits;
+          renderUsageLimits();
+          setSettingsFeedback("Cloud API usage counter reset to 0%.", "ok");
+        }
+      } catch (err) {
+        setSettingsFeedback("Could not reset counter: " + (err && err.message ? err.message : err), "error");
+      } finally {
+        resetCloudUsageBtn.disabled = false;
+      }
+    });
   }
 
   settingsBtn.addEventListener("click", async () => {
@@ -1236,6 +1361,8 @@
       cloud_model: setCloudModel
         ? setCloudModel.value.trim() || "nvidia/nemotron-3.5-lightning-30b-a3b"
         : "nvidia/nemotron-3.5-lightning-30b-a3b",
+      history_limit: Number(setHistoryLimit ? setHistoryLimit.value : 20),
+      cloud_request_limit: Number(setCloudLimit ? setCloudLimit.value : 1000),
       allowed_folders: setAllowedFolders.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean),
       allowed_apps_text: setAllowedApps.value,
       save_history_enabled: Boolean(setSaveHistory.checked),

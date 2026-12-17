@@ -24,8 +24,9 @@ from core.ai_connector import (
 class _FakeHTTPResponse:
     """Minimal context-managed response stub for urllib tests."""
 
-    def __init__(self, payload: dict[str, object]) -> None:
+    def __init__(self, payload: dict[str, object], headers: dict[str, str] | None = None) -> None:
         self._raw = json.dumps(payload).encode("utf-8")
+        self.headers = headers or {}
 
     def read(self) -> bytes:
         return self._raw
@@ -310,3 +311,25 @@ class TestAIConnector(unittest.TestCase):
         )
         with self.assertRaises(ConnectorError):
             bad_json_conn.chat(messages=[{"role": "user", "content": "hi"}], tools=[])
+
+    def test_cloud_connector_captures_usage_and_rate_headers(self) -> None:
+        """Verify CloudConnector records response units and optional rate-limit headers."""
+        conn = CloudConnector(
+            model="nvidia/nemotron-3.5-lightning-30b-a3b",
+            api_key="nvapi-fake-test",
+            urlopen_fn=lambda req, timeout=60: _FakeHTTPResponse(
+                {
+                    "choices": [{"message": {"role": "assistant", "content": "Hello!"}}],
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+                },
+                headers={"x-ratelimit-limit-requests": "200", "x-ratelimit-remaining-requests": "150"},
+            ),
+        )
+        reply = conn.chat(messages=[{"role": "user", "content": "hi"}], tools=[])
+        self.assertEqual(reply.text, "Hello!")
+        usage = conn.pop_last_usage()
+        self.assertIsNotNone(usage)
+        self.assertEqual(usage["units_delta"], 15)
+        self.assertEqual(usage["rate_limit"], 200)
+        self.assertEqual(usage["rate_remaining"], 150)
+        self.assertIsNone(conn.pop_last_usage())

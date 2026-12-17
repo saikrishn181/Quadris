@@ -15,6 +15,7 @@ DEFAULT_CLOUD_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b"
 DEFAULT_CLOUD_API_KEY_ENV = "QUADRIS_CLOUD_API_KEY"
 DEFAULT_TIMEOUT_SECONDS = 60
 DEFAULT_HISTORY_LIMIT = 20
+DEFAULT_CLOUD_REQUEST_LIMIT = 1000
 DEFAULT_SYSTEM_PROMPT = (
     "You are Quadris, a helpful Windows desktop assistant. "
     "Be brief. Reply in the user's language. "
@@ -60,6 +61,7 @@ class Settings:
     cloud_model: str = DEFAULT_CLOUD_MODEL
     timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS
     history_limit: int = DEFAULT_HISTORY_LIMIT
+    cloud_request_limit: int = DEFAULT_CLOUD_REQUEST_LIMIT
     system_prompt: str = DEFAULT_SYSTEM_PROMPT
     allowed_folders: list[str] = field(default_factory=default_allowed_folders)
     allowed_apps: dict[str, str] = field(default_factory=default_allowed_apps)
@@ -99,6 +101,13 @@ class Settings:
             or self.history_limit <= 0
         ):
             raise SettingsError("history_limit must be a positive integer.")
+
+        if (
+            not isinstance(self.cloud_request_limit, int)
+            or isinstance(self.cloud_request_limit, bool)
+            or self.cloud_request_limit <= 0
+        ):
+            raise SettingsError("cloud_request_limit must be a positive integer.")
 
         if not isinstance(self.system_prompt, str) or not self.system_prompt.strip():
             raise SettingsError("system_prompt must be a non-empty string.")
@@ -142,6 +151,7 @@ class Settings:
             cloud_model=data.get("cloud_model", defaults.cloud_model),
             timeout_seconds=data.get("timeout_seconds", defaults.timeout_seconds),
             history_limit=data.get("history_limit", defaults.history_limit),
+            cloud_request_limit=data.get("cloud_request_limit", defaults.cloud_request_limit),
             system_prompt=data.get("system_prompt", defaults.system_prompt),
             allowed_folders=data.get("allowed_folders", defaults.allowed_folders),
             allowed_apps=data.get("allowed_apps", defaults.allowed_apps),
@@ -240,6 +250,11 @@ def _apply_env_overrides(data: dict[str, Any]) -> dict[str, Any]:
     if "QUADRIS_HISTORY_LIMIT" in os.environ:
         updated["history_limit"] = _parse_int_env(
             "QUADRIS_HISTORY_LIMIT", os.environ["QUADRIS_HISTORY_LIMIT"]
+        )
+
+    if "QUADRIS_CLOUD_REQUEST_LIMIT" in os.environ:
+        updated["cloud_request_limit"] = _parse_int_env(
+            "QUADRIS_CLOUD_REQUEST_LIMIT", os.environ["QUADRIS_CLOUD_REQUEST_LIMIT"]
         )
 
     if "QUADRIS_DB_PATH" in os.environ:

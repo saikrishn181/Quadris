@@ -35,6 +35,35 @@ def parse_allowed_apps_text(raw_text: str) -> dict[str, str]:
     return apps
 
 
+def _parse_positive_int(raw_value: Any, field_label: str) -> int:
+    """Parse a positive integer from UI payloads with a readable SettingsError."""
+    if isinstance(raw_value, bool):
+        raise SettingsError(f"{field_label} must be a positive integer.")
+    try:
+        parsed = int(raw_value)
+    except (TypeError, ValueError) as exc:
+        raise SettingsError(f"{field_label} must be a positive integer.") from exc
+    if parsed <= 0:
+        raise SettingsError(f"{field_label} must be greater than 0.")
+    return parsed
+
+
+def calculate_limit_summary(used: int, limit: int) -> dict[str, Any]:
+    """Return used count, limit, remaining count, and percentages (used vs remaining)."""
+    safe_limit = max(1, int(limit))
+    safe_used = max(0, int(used))
+    used_pct = round(min(100.0, (safe_used / safe_limit) * 100.0), 1)
+    remaining = max(0, safe_limit - safe_used)
+    remaining_pct = round(max(0.0, 100.0 - used_pct), 1)
+    return {
+        "used": safe_used,
+        "limit": safe_limit,
+        "remaining": remaining,
+        "used_pct": used_pct,
+        "remaining_pct": remaining_pct,
+    }
+
+
 def build_settings_from_payload(base: Settings, payload: dict[str, Any]) -> Settings:
     """Merge UI form dictionary into a validated Settings instance."""
     if not isinstance(payload, dict):
@@ -55,6 +84,14 @@ def build_settings_from_payload(base: Settings, payload: dict[str, Any]) -> Sett
             "ai_provider": str(payload.get("ai_provider", base.ai_provider)).strip().lower(),
             "ollama_model": str(payload.get("ollama_model", base.ollama_model)).strip(),
             "cloud_model": str(payload.get("cloud_model", base.cloud_model)).strip() or base.cloud_model,
+            "history_limit": _parse_positive_int(
+                payload.get("history_limit", base.history_limit),
+                "History limit",
+            ),
+            "cloud_request_limit": _parse_positive_int(
+                payload.get("cloud_request_limit", base.cloud_request_limit),
+                "Cloud request limit",
+            ),
             "allowed_folders": folders,
             "allowed_apps": allowed_apps,
             "save_history_enabled": bool(

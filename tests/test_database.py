@@ -11,9 +11,12 @@ from database.database import (
     delete_conversation_history,
     fetch_action_records,
     fetch_all_conversation,
+    fetch_cloud_usage,
     fetch_recent_conversation,
     initialize_database,
     load_settings_from_db,
+    record_cloud_usage,
+    reset_cloud_usage,
     save_action_record,
     save_conversation_message,
     save_settings_to_db,
@@ -93,5 +96,27 @@ class TestDatabase(unittest.TestCase):
                     db_path,
                     {"tool": "voice", "arguments": {"audio_bytes": b"\x00\x01"}, "approved": True, "status": "ok"},
                 )
+
+    def test_cloud_usage_record_and_reset(self) -> None:
+        """Verify SQLite Cloud API usage counters increment, capture rate headers, and reset."""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            db_path = Path(tmp_dir) / "test_quadris.db"
+            initial = fetch_cloud_usage(db_path)
+            self.assertEqual(initial["requests_used"], 0)
+            updated = record_cloud_usage(
+                db_path,
+                request_delta=2,
+                units_delta=45,
+                rate_limit=500,
+                rate_remaining=498,
+            )
+            self.assertEqual(updated["requests_used"], 2)
+            self.assertEqual(updated["total_units"], 45)
+            self.assertEqual(updated["rate_limit"], 500)
+            self.assertEqual(updated["rate_remaining"], 498)
+            reset = reset_cloud_usage(db_path)
+            self.assertEqual(reset["requests_used"], 0)
+            self.assertEqual(reset["total_units"], 0)
+            self.assertIsNone(reset["rate_limit"])
             with self.assertRaises(DatabaseSecurityError):
                 save_conversation_message(db_path, "user", b"\x00\x01")  # type: ignore[arg-type]

@@ -82,6 +82,17 @@ class TestWebServer(unittest.TestCase):
                 self.assertTrue(rpc_res["ok"])
                 self.assertTrue(rpc_res["result"]["unlocked"])
 
+                reset_req = urllib.request.Request(
+                    f"{base_url}/api/call",
+                    data=json.dumps({"method": "reset_cloud_usage", "args": []}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(reset_req, timeout=3) as resp:
+                    reset_res = json.loads(resp.read().decode("utf-8"))
+                self.assertTrue(reset_res["ok"])
+                self.assertEqual(reset_res["result"]["usage_limits"]["cloud"]["remaining_pct"], 100.0)
+
                 bad_req = urllib.request.Request(
                     f"{base_url}/api/call",
                     data=json.dumps({"method": "__class__", "args": []}).encode("utf-8"),

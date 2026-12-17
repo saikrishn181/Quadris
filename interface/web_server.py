@@ -30,6 +30,7 @@ ALLOWED_BRIDGE_METHODS = frozenset(
         "get_saved_history",
         "request_delete_history",
         "get_settings",
+        "reset_cloud_usage",
         "test_connection",
         "save_settings_form",
     }

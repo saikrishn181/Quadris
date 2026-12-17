@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from config.settings import (
     DEFAULT_AI_PROVIDER,
+    DEFAULT_CLOUD_REQUEST_LIMIT,
     DEFAULT_DEVICE_AUTHORIZED,
     DEFAULT_HISTORY_LIMIT,
     DEFAULT_OLLAMA_MODEL,
@@ -40,6 +41,8 @@ class TestConfigSettings(unittest.TestCase):
         self.assertEqual(settings.timeout_seconds, 60)
         self.assertEqual(settings.history_limit, DEFAULT_HISTORY_LIMIT)
         self.assertEqual(settings.history_limit, 20)
+        self.assertEqual(settings.cloud_request_limit, DEFAULT_CLOUD_REQUEST_LIMIT)
+        self.assertEqual(settings.cloud_request_limit, 1000)
         self.assertEqual(settings.system_prompt, DEFAULT_SYSTEM_PROMPT)
         self.assertIn("Quadris", settings.system_prompt)
         self.assertGreaterEqual(len(settings.allowed_folders), 1)
@@ -130,3 +133,5 @@ class TestConfigSettings(unittest.TestCase):
             Settings(history_limit=-5)
         with self.assertRaises(SettingsError):
             Settings(stt_model_size="")
+        with self.assertRaises(SettingsError):
+            Settings(cloud_request_limit=0)

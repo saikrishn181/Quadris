@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-eval'; img-src 'self' data:; connect-src 'self' http://localhost:* http://127.0.0.1:* http://[::1]:*;" />
   <title>Quadris</title>
-  <link rel="stylesheet" href="styles.css?v=11" />
+  <link rel="stylesheet" href="styles.css?v=12" />
 </head>
 <body>
   <div id="auth-gate" class="auth-gate" role="dialog" aria-modal="true" aria-labelledby="auth-title">
@@ -187,14 +187,47 @@
 
         <div class="settings-section">
           <div class="settings-section-head">
-            <span class="settings-section-title">Chat History</span>
+            <span class="settings-section-title">Usage &amp; Limits</span>
+            <button id="reset-cloud-usage-btn" class="outline-btn mini-btn" type="button">Reset API Counter</button>
+          </div>
+
+          <div class="limit-block">
+            <div class="limit-header">
+              <span>Cloud API Limit</span>
+              <span id="cloud-usage-text" class="limit-stats">0 / 1000 requests · 0.0% used · 100.0% remaining</span>
+            </div>
+            <div class="limit-track">
+              <div id="cloud-usage-bar" class="limit-fill"></div>
+            </div>
+            <div id="cloud-usage-note" class="limit-note">Tracked locally against your request limit.</div>
+          </div>
+
+          <div class="limit-block">
+            <div class="limit-header">
+              <span>Chat History Limit</span>
+              <span id="history-usage-text" class="limit-stats">0 / 20 messages · 0.0% used · 100.0% remaining</span>
+            </div>
+            <div class="limit-track">
+              <div id="history-usage-bar" class="limit-fill"></div>
+            </div>
+          </div>
+
+          <div class="form-grid">
+            <label class="form-field">
+              <span>Cloud Request Limit</span>
+              <input id="set-cloud-limit" type="number" min="1" step="1" value="1000" />
+            </label>
+            <label class="form-field">
+              <span>History Limit (messages)</span>
+              <input id="set-history-limit" type="number" min="1" step="1" value="20" />
+            </label>
           </div>
 
           <div class="form-toggles">
             <label class="switch-control">
               <input id="set-save-history" type="checkbox" checked />
               <span class="switch-track"><span class="switch-thumb"></span></span>
-              <span class="switch-label">Save Chat</span>
+              <span class="switch-label">Save Chat History</span>
             </label>
           </div>
         </div>
@@ -222,6 +255,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=22"></script>
+  <script src="app.js?v=23"></script>
 </body>
 </html>

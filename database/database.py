@@ -88,6 +88,18 @@ def initialize_database(db_path: Path) -> None:
                 )
                 """
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS api_usage_stats (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    requests_used INTEGER NOT NULL,
+                    total_units INTEGER NOT NULL,
+                    rate_limit INTEGER,
+                    rate_remaining INTEGER,
+                    updated_at TEXT NOT NULL
+                )
+                """
+            )
 
 
 def save_conversation_message(
@@ -255,3 +267,104 @@ def fetch_action_records(db_path: Path, limit: int = 50) -> list[dict[str, Any]]
             }
         )
     return records
+
+
+def fetch_cloud_usage(db_path: Path) -> dict[str, int | None]:
+    """Return persisted Cloud API request count, unit count, and optional provider rate headers."""
+    initialize_database(db_path)
+    with closing(get_connection(db_path)) as conn:
+        row = conn.execute(
+            """
+            SELECT requests_used, total_units, rate_limit, rate_remaining
+            FROM api_usage_stats
+            WHERE id = 1
+            """
+        ).fetchone()
+    if row is None:
+        return {
+            "requests_used": 0,
+            "total_units": 0,
+            "rate_limit": None,
+            "rate_remaining": None,
+        }
+    return {
+        "requests_used": int(row["requests_used"]),
+        "total_units": int(row["total_units"]),
+        "rate_limit": int(row["rate_limit"]) if row["rate_limit"] is not None else None,
+        "rate_remaining": int(row["rate_remaining"]) if row["rate_remaining"] is not None else None,
+    }
+
+
+def record_cloud_usage(
+    db_path: Path,
+    request_delta: int = 1,
+    units_delta: int = 0,
+    rate_limit: int | None = None,
+    rate_remaining: int | None = None,
+) -> dict[str, int | None]:
+    """Increment persisted Cloud API request and unit totals cleanly."""
+    initialize_database(db_path)
+    now = _now_utc()
+    req_inc = max(0, int(request_delta))
+    units_inc = max(0, int(units_delta))
+    with closing(get_connection(db_path)) as conn:
+        with conn:
+            current = conn.execute(
+                """
+                SELECT requests_used, total_units, rate_limit, rate_remaining
+                FROM api_usage_stats
+                WHERE id = 1
+                """
+            ).fetchone()
+            prev_req = int(current["requests_used"]) if current else 0
+            prev_units = int(current["total_units"]) if current else 0
+            next_limit = (
+                int(rate_limit)
+                if rate_limit is not None
+                else (int(current["rate_limit"]) if current and current["rate_limit"] is not None else None)
+            )
+            next_remaining = (
+                int(rate_remaining)
+                if rate_remaining is not None
+                else (
+                    int(current["rate_remaining"])
+                    if current and current["rate_remaining"] is not None
+                    else None
+                )
+            )
+            conn.execute(
+                """
+                INSERT INTO api_usage_stats (id, requests_used, total_units, rate_limit, rate_remaining, updated_at)
+                VALUES (1, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    requests_used = excluded.requests_used,
+                    total_units = excluded.total_units,
+                    rate_limit = excluded.rate_limit,
+                    rate_remaining = excluded.rate_remaining,
+                    updated_at = excluded.updated_at
+                """,
+                (prev_req + req_inc, prev_units + units_inc, next_limit, next_remaining, now),
+            )
+    return fetch_cloud_usage(db_path)
+
+
+def reset_cloud_usage(db_path: Path) -> dict[str, int | None]:
+    """Reset persisted Cloud API usage counters back to zero."""
+    initialize_database(db_path)
+    now = _now_utc()
+    with closing(get_connection(db_path)) as conn:
+        with conn:
+            conn.execute(
+                """
+                INSERT INTO api_usage_stats (id, requests_used, total_units, rate_limit, rate_remaining, updated_at)
+                VALUES (1, 0, 0, NULL, NULL, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    requests_used = 0,
+                    total_units = 0,
+                    rate_limit = NULL,
+                    rate_remaining = NULL,
+                    updated_at = excluded.updated_at
+                """,
+                (now,),
+            )
+    return fetch_cloud_usage(db_path)

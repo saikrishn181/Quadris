@@ -11,6 +11,7 @@ from unittest.mock import patch
 from config.settings import Settings, SettingsError, load_settings
 from interface.settings import (
     build_settings_from_payload,
+    calculate_limit_summary,
     format_allowed_apps_text,
     parse_allowed_apps_text,
     persist_updated_settings,
@@ -61,3 +62,27 @@ class TestInterfaceSettings(unittest.TestCase):
                 ok_cloud, msg_cloud = test_model_connection(cloud_settings)
             self.assertFalse(ok_cloud)
             self.assertIn("QUADRIS_CLOUD_API_KEY", msg_cloud)
+
+    def test_calculate_limit_summary_and_payload_limits(self) -> None:
+        """Verify used/remaining percentage math and validation of limit fields."""
+        summary = calculate_limit_summary(used=5, limit=20)
+        self.assertEqual(summary["used_pct"], 25.0)
+        self.assertEqual(summary["remaining_pct"], 75.0)
+        self.assertEqual(summary["remaining"], 15)
+
+        capped = calculate_limit_summary(used=30, limit=20)
+        self.assertEqual(capped["used_pct"], 100.0)
+        self.assertEqual(capped["remaining_pct"], 0.0)
+        self.assertEqual(capped["remaining"], 0)
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            base = Settings(allowed_folders=[tmp_dir])
+            updated = build_settings_from_payload(
+                base,
+                {"history_limit": "40", "cloud_request_limit": "500"},
+            )
+            self.assertEqual(updated.history_limit, 40)
+            self.assertEqual(updated.cloud_request_limit, 500)
+
+            with self.assertRaises(SettingsError):
+                build_settings_from_payload(base, {"cloud_request_limit": "0"})

@@ -382,6 +382,13 @@ class CloudConnector(AIConnector):
         self._explicit_endpoint = endpoint_base.strip().rstrip("/") if isinstance(endpoint_base, str) and endpoint_base.strip() else ""
         self.timeout_seconds = timeout_seconds
         self._urlopen = urlopen_fn or urllib.request.urlopen
+        self.last_usage: dict[str, int | None] | None = None
+
+    def pop_last_usage(self) -> dict[str, int | None] | None:
+        """Return and clear metadata captured from the latest Cloud API call."""
+        usage = self.last_usage
+        self.last_usage = None
+        return usage
 
     def _resolve_api_key(self) -> str:
         """Resolve API key from explicit test parameter or environment variable."""
@@ -411,6 +418,25 @@ class CloudConnector(AIConnector):
 
         return DEFAULT_CLOUD_ENDPOINT_BASE, False
 
+    @staticmethod
+    def _parse_rate_headers(resp: Any) -> tuple[int | None, int | None]:
+        """Extract optional standard rate-limit headers from an HTTP response."""
+        raw_headers = getattr(resp, "headers", None)
+        if not raw_headers or not hasattr(raw_headers, "items"):
+            return None, None
+        lowered = {str(k).lower(): str(v).strip() for k, v in raw_headers.items()}
+        limit_val: int | None = None
+        remain_val: int | None = None
+        for key in ("x-ratelimit-limit-requests", "x-ratelimit-limit", "ratelimit-limit"):
+            if key in lowered and lowered[key].isdigit():
+                limit_val = int(lowered[key])
+                break
+        for key in ("x-ratelimit-remaining-requests", "x-ratelimit-remaining", "ratelimit-remaining"):
+            if key in lowered and lowered[key].isdigit():
+                remain_val = int(lowered[key])
+                break
+        return limit_val, remain_val
+
     def _post_json(
         self,
         url: str,
@@ -427,6 +453,7 @@ class CloudConnector(AIConnector):
         try:
             with self._urlopen(request, timeout=self.timeout_seconds) as resp:
                 raw_bytes = resp.read()
+                rate_limit, rate_remaining = self._parse_rate_headers(resp)
         except urllib.error.HTTPError as exc:
             detail = ""
             try:
@@ -465,7 +492,37 @@ class CloudConnector(AIConnector):
             raise ConnectorError(f"Cloud API returned invalid JSON: {exc}") from exc
         if not isinstance(parsed, dict):
             raise ConnectorError("Cloud API response must be a JSON object.")
+        self._capture_response_usage(parsed, rate_limit, rate_remaining)
         return parsed
+
+    @staticmethod
+    def _extract_total_units(parsed: dict[str, Any]) -> int:
+        """Read reported total response usage units from OpenAI or Gemini payloads."""
+        oai_usage = parsed.get("usage")
+        if isinstance(oai_usage, dict):
+            total = oai_usage.get("total_tokens")
+            if isinstance(total, int) and total >= 0:
+                return total
+        gem_usage = parsed.get("usageMetadata")
+        if isinstance(gem_usage, dict):
+            total = gem_usage.get("totalTokenCount")
+            if isinstance(total, int) and total >= 0:
+                return total
+        return 0
+
+    def _capture_response_usage(
+        self,
+        parsed: dict[str, Any],
+        rate_limit: int | None,
+        rate_remaining: int | None,
+    ) -> None:
+        """Store usage metrics from the latest Cloud response for settings reporting."""
+        self.last_usage = {
+            "requests_delta": 1,
+            "units_delta": self._extract_total_units(parsed),
+            "rate_limit": rate_limit,
+            "rate_remaining": rate_remaining,
+        }
 
     def _chat_openai_compatible(
         self,
