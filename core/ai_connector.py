@@ -11,6 +11,7 @@ import urllib.error
 import urllib.request
 
 from config.settings import Settings, get_cloud_api_key
+import os
 
 
 class ConnectorError(RuntimeError):
@@ -187,7 +188,7 @@ class OllamaConnector(AIConnector):
         )
 
 
-DEFAULT_VERTEX_EXPRESS_BASE = "https://aiplatform.googleapis.com/v1/publishers/google/models"
+DEFAULT_CLOUD_ENDPOINT_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 
 _JSON_TO_VERTEX_TYPES: dict[str, str] = {
     "string": "STRING",
@@ -280,20 +281,25 @@ def _to_vertex_contents(messages: list[dict[str, Any]]) -> tuple[dict[str, Any] 
 
 
 class CloudConnector(AIConnector):
-    """Optional cloud model backend (Vertex AI Express Mode) reading API key from env only."""
+    """Optional cloud model backend (Gemini generateContent API) reading API key from env only."""
 
     def __init__(
         self,
-        model: str = "gemini-2.5-flash",
+        model: str = "gemini-flash-lite-latest",
         api_key: str | None = None,
-        endpoint_base: str = DEFAULT_VERTEX_EXPRESS_BASE,
+        endpoint_base: str | None = None,
         timeout_seconds: int = 60,
         urlopen_fn: Callable[..., Any] | None = None,
     ) -> None:
         """Configure CloudConnector without hardcoding or persisting secrets."""
         self.model = model.strip()
         self._explicit_api_key = api_key.strip() if isinstance(api_key, str) else ""
-        self.endpoint_base = endpoint_base.strip().rstrip("/")
+        resolved_base = (
+            endpoint_base
+            or os.environ.get("QUADRIS_CLOUD_ENDPOINT")
+            or DEFAULT_CLOUD_ENDPOINT_BASE
+        )
+        self.endpoint_base = resolved_base.strip().rstrip("/")
         self.timeout_seconds = timeout_seconds
         self._urlopen = urlopen_fn or urllib.request.urlopen
 
@@ -360,10 +366,14 @@ class CloudConnector(AIConnector):
                 ) from exc
             if exc.code == 404:
                 raise ConnectorError(
-                    f"Cloud model '{self.model}' was not found on Vertex AI Express."
+                    f"Cloud model '{self.model}' was not found on the configured Gemini API."
                 ) from exc
             if exc.code == 429:
                 raise ConnectorError("Cloud API rate limit or quota exceeded. Try again shortly.") from exc
+            if exc.code in {502, 503, 504}:
+                raise ConnectorError(
+                    f"Cloud API is temporarily unavailable (HTTP {exc.code}). Please try again."
+                ) from exc
             suffix = f": {detail}" if detail else ""
             raise ConnectorError(f"Cloud API returned HTTP {exc.code}{suffix}.") from exc
         except TimeoutError as exc:

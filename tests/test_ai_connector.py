@@ -93,7 +93,9 @@ class TestAIConnector(unittest.TestCase):
         with self.assertRaises(ConnectorError):
             ollama_conn.chat(messages=[{"role": "user", "content": "hi"}], tools=[])
 
-        cloud_conn = create_connector(Settings(ai_provider="cloud", cloud_model="gemini-2.5-flash"))
+        cloud_conn = create_connector(
+            Settings(ai_provider="cloud", cloud_model="gemini-flash-lite-latest")
+        )
         self.assertIsInstance(cloud_conn, CloudConnector)
 
         with self.assertRaises(ConnectorError):
@@ -101,14 +103,14 @@ class TestAIConnector(unittest.TestCase):
 
     def test_cloud_connector_requires_env_api_key(self) -> None:
         """Verify CloudConnector fails clearly when QUADRIS_CLOUD_API_KEY is unset."""
-        conn = CloudConnector(model="gemini-2.5-flash")
+        conn = CloudConnector(model="gemini-flash-lite-latest")
         with patch.dict(os.environ, {}, clear=True):
             with self.assertRaises(ConnectorError) as ctx:
                 conn.chat(messages=[{"role": "user", "content": "hello"}], tools=[])
         self.assertIn("QUADRIS_CLOUD_API_KEY", str(ctx.exception))
 
     def test_cloud_connector_text_tool_call_and_http_error(self) -> None:
-        """Verify Vertex AI Express payload structure, text reply, tool call, and auth error."""
+        """Verify Gemini generateContent payload structure, text reply, tool call, and HTTP errors."""
         captured: list[tuple[str, dict[str, str], dict[str, object]]] = []
 
         def fake_urlopen_text(req: object, timeout: int = 60) -> _FakeHTTPResponse:
@@ -120,7 +122,7 @@ class TestAIConnector(unittest.TestCase):
             )
 
         conn = CloudConnector(
-            model="gemini-2.5-flash",
+            model="gemini-flash-lite-latest",
             urlopen_fn=fake_urlopen_text,
         )
         with patch.dict(os.environ, {"QUADRIS_CLOUD_API_KEY": "fake-key-for-test"}, clear=True):
@@ -142,7 +144,7 @@ class TestAIConnector(unittest.TestCase):
         sent_url, sent_headers, sent_body = captured[0]
         self.assertEqual(
             sent_url,
-            "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent",
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent",
         )
         self.assertEqual(sent_headers.get("x-goog-api-key"), "fake-key-for-test")
         self.assertIn("systemInstruction", sent_body)
@@ -172,7 +174,7 @@ class TestAIConnector(unittest.TestCase):
             )
 
         tool_conn = CloudConnector(
-            model="gemini-2.5-flash",
+            model="gemini-flash-lite-latest",
             api_key="fake-key-for-test",
             urlopen_fn=fake_urlopen_tool,
         )
@@ -193,7 +195,7 @@ class TestAIConnector(unittest.TestCase):
             )
 
         err_conn = CloudConnector(
-            model="gemini-2.5-flash",
+            model="gemini-flash-lite-latest",
             api_key="fake-key-for-test",
             urlopen_fn=fake_urlopen_401,
         )
@@ -201,3 +203,21 @@ class TestAIConnector(unittest.TestCase):
             err_conn.chat(messages=[{"role": "user", "content": "hi"}], tools=[])
         self.assertIn("authentication failed", str(err_ctx.exception).lower())
         self.assertNotIn("fake-key-for-test", str(err_ctx.exception))
+
+        def fake_urlopen_503(req: object, timeout: int = 60) -> object:
+            raise urllib.error.HTTPError(
+                req.full_url,
+                503,
+                "Service Unavailable",
+                hdrs=None,
+                fp=io.BytesIO(b"{}"),
+            )
+
+        busy_conn = CloudConnector(
+            model="gemini-flash-lite-latest",
+            api_key="fake-key-for-test",
+            urlopen_fn=fake_urlopen_503,
+        )
+        with self.assertRaises(ConnectorError) as busy_ctx:
+            busy_conn.chat(messages=[{"role": "user", "content": "hi"}], tools=[])
+        self.assertIn("503", str(busy_ctx.exception))

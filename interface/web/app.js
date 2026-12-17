@@ -471,7 +471,7 @@
       settings: {
         ai_provider: "mock",
         ollama_model: "",
-        cloud_model: "gemini-2.5-flash",
+        cloud_model: "gemini-flash-lite-latest",
         allowed_folders: ["~/Desktop", "~/Documents", "~/Downloads"],
         allowed_apps_text: "Notepad=notepad.exe\nCalculator=calc.exe\nChrome=chrome.exe",
         voice_speed: 185,
@@ -519,7 +519,7 @@
         return "MODEL: ollama (" + (state.settings.ollama_model || "not set") + ")";
       }
       if (state.settings.ai_provider === "cloud") {
-        return "MODEL: cloud (" + (state.settings.cloud_model || "gemini-2.5-flash") + ")";
+        return "MODEL: cloud (" + (state.settings.cloud_model || "gemini-flash-lite-latest") + ")";
       }
       return "MODEL: " + state.settings.ai_provider;
     }
@@ -1316,7 +1316,7 @@
   function populateSettingsForm(data) {
     setProvider.value = data.ai_provider || "mock";
     setOllamaModel.value = data.ollama_model || "";
-    if (setCloudModel) setCloudModel.value = data.cloud_model || "gemini-2.5-flash";
+    if (setCloudModel) setCloudModel.value = data.cloud_model || "gemini-flash-lite-latest";
     setAllowedFolders.value = (data.allowed_folders || []).join("\n");
     setAllowedApps.value = data.allowed_apps_text || "";
     setVoiceSpeed.value = String(data.voice_speed || 185);
@@ -1344,7 +1344,7 @@
     return {
       ai_provider: setProvider.value,
       ollama_model: setOllamaModel.value,
-      cloud_model: setCloudModel ? setCloudModel.value.trim() || "gemini-2.5-flash" : "gemini-2.5-flash",
+      cloud_model: setCloudModel ? setCloudModel.value.trim() || "gemini-flash-lite-latest" : "gemini-flash-lite-latest",
       allowed_folders: setAllowedFolders.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean),
       allowed_apps_text: setAllowedApps.value,
       voice_speed: Number(setVoiceSpeed.value),
