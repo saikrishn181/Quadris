@@ -245,6 +245,13 @@
               <span class="limit-note">Detected hardware &amp; permissions are noted below.</span>
             </div>
             <div id="device-summary-box" class="device-summary-box">No device check run yet.</div>
+            <div id="android-server-section" class="hidden">
+              <label class="form-field">
+                <span>Android Cloud Server URL (your Vercel app)</span>
+                <input id="set-android-server-url" type="text" placeholder="your-quadris-app.vercel.app" autocomplete="off">
+              </label>
+              <span class="limit-note">Enter your Vercel app URL so the Android APK uses Cloud AI. Leave empty for offline native Android control.</span>
+            </div>
             <label class="form-field">
               <span>Mobile App Links (Name=url or scheme, e.g. Phone=tel:)</span>
               <textarea id="set-mobile-apps" rows="3"></textarea>
@@ -282,7 +289,7 @@
         Allow Quadris to check your device microphone, audio outputs, browser permissions, and register mobile app shortcuts so voice input and app launching work properly.
       </p>
       <p class="limit-note">
-        Note: For OS privacy, mobile browsers cannot list private installed apps directly. Standard links (YouTube, WhatsApp, Phone, SMS, Maps) are enabled and custom app links can be added in Settings.
+        Inside the Android APK, this scans your installed mobile apps so Quadris can open them, draft emails in Gmail, and send notes to your Notes app. In mobile browsers, standard links (YouTube, WhatsApp, Phone, SMS, Maps) and custom app links are enabled.
       </p>
       <div class="modal-actions">
         <button id="device-skip-btn" class="outline-btn" type="button">Skip</button>
@@ -291,6 +298,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=25"></script>
+  <script src="app.js?v=26"></script>
 </body>
 </html>

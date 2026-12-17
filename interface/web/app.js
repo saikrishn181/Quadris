@@ -61,6 +61,8 @@
   const setAllowedFolders = document.getElementById("set-allowed-folders");
   const setAllowedApps = document.getElementById("set-allowed-apps");
   const setMobileApps = document.getElementById("set-mobile-apps");
+  const androidServerSection = document.getElementById("android-server-section");
+  const setAndroidServerUrl = document.getElementById("set-android-server-url");
   const deviceSummaryBox = document.getElementById("device-summary-box");
   const rescanDevicesBtn = document.getElementById("rescan-devices-btn");
   const deviceCheckModal = document.getElementById("device-check-modal");
@@ -314,9 +316,107 @@
     "paytmmp",
   ]);
 
+  function hasAndroidBridge() {
+    return Boolean(window.QuadrisAndroid && typeof window.QuadrisAndroid.scanInstalledApps === "function");
+  }
+
+  function parseAndroidJson(raw) {
+    try {
+      return raw ? JSON.parse(String(raw)) : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function tryDraftEmailInAndroid(rawUrl) {
+    if (!hasAndroidBridge() || typeof window.QuadrisAndroid.draftEmailIntent !== "function") {
+      return false;
+    }
+    const raw = String(rawUrl || "").trim();
+    let to = "";
+    let subject = "";
+    let body = "";
+    if (/^mailto:/i.test(raw)) {
+      const noScheme = raw.slice(7);
+      const qIdx = noScheme.indexOf("?");
+      to = decodeURIComponent(qIdx >= 0 ? noScheme.slice(0, qIdx) : noScheme);
+      if (qIdx >= 0) {
+        const params = new URLSearchParams(noScheme.slice(qIdx + 1));
+        subject = params.get("subject") || "";
+        body = params.get("body") || "";
+      }
+    } else if (/^https:\/\/mail\.google\.com\/mail\//i.test(raw)) {
+      try {
+        const u = new URL(raw);
+        to = u.searchParams.get("to") || "";
+        subject = u.searchParams.get("su") || "";
+        body = u.searchParams.get("body") || "";
+      } catch (_) {
+        return false;
+      }
+    } else {
+      return false;
+    }
+    const res = parseAndroidJson(window.QuadrisAndroid.draftEmailIntent(to, subject, body));
+    return Boolean(res && res.ok);
+  }
+
+  function shouldTryAndroidNativeAppFirst(target) {
+    const clean = String(target || "").trim().replace(/^["']|["']$/g, "");
+    if (!clean) return false;
+    if (/^https?:\/\//i.test(clean)) return false;
+    if (/^[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d{1,5})?(?:\/\S*)?$/i.test(clean)) return false;
+    return true;
+  }
+
+  function tryOpenAndroidApp(target) {
+    if (!hasAndroidBridge() || typeof window.QuadrisAndroid.openInstalledApp !== "function") {
+      return null;
+    }
+    if (!shouldTryAndroidNativeAppFirst(target)) {
+      return null;
+    }
+    const res = parseAndroidJson(window.QuadrisAndroid.openInstalledApp(String(target || "").trim()));
+    return res && res.ok ? res : null;
+  }
+
+  function parseOfflineDraftEmailCommand(cleaned) {
+    const m = String(cleaned || "").match(
+      /^(?:open\s+(?:gmail|mail|email)\s+(?:and\s+)?)?(?:draft|compose|write|send)\s+(?:an?\s+)?(?:e?mail|mail)(?:\s+(?:to|for)\s+([^\s,;]+@[^\s,;]+))?(?:\s+(?:about|subject|regarding)\s+(.+?))?(?:\s+(?:saying|body|message|content|text|with(?:\s+text)?)\s+(.+))?[.!?]*$/i
+    );
+    if (!m) return null;
+    const to = (m[1] || "").trim();
+    const subject = (m[2] || "").trim() || "Draft";
+    const body = (m[3] || "").trim();
+    if (!to && !body && !m[2]) {
+      return { to: "", subject: "Draft", body: "" };
+    }
+    return { to, subject, body };
+  }
+
+  function parseOfflineCreateNoteCommand(cleaned) {
+    const m = String(cleaned || "").match(
+      /^(?:open\s+(?:notepad|notes?(?:\s+app)?)\s+(?:and\s+)?)?(?:create|write|make|save|add)\s+(?:a\s+)?(?:note|list)(?:\s+(?:named|titled|called)\s+([^:\-]+?))?(?:\s*[:\-]\s*|\s+(?:about|for|saying|with)\s+)(.+)$/i
+    );
+    if (!m || !m[2] || !m[2].trim()) return null;
+    return {
+      title: (m[1] || "").trim() || "Quadris Note",
+      content: m[2].trim(),
+    };
+  }
+
+  function isScanAppsCommand(cleaned) {
+    return /^(?:scan|list|check|show)\s+(?:all\s+)?(?:my\s+)?(?:installed\s+)?(?:apps|applications|programs|devices)[.!?]*$/i.test(
+      String(cleaned || "").trim()
+    );
+  }
+
   function openMobileOrWebTarget(rawUrl) {
     const target = String(rawUrl || "").trim();
     if (!target || /\s/.test(target)) return false;
+    if (tryDraftEmailInAndroid(target)) {
+      return true;
+    }
     const colonIdx = target.indexOf(":");
     if (colonIdx <= 0) return false;
     const scheme = target.slice(0, colonIdx).toLowerCase();
@@ -353,7 +453,20 @@
     lines.push(`Speech Input: ${profile.speechSupported ? "Available" : "Unavailable"} · Notifications: ${profile.notifications || "unsupported"}`);
     if (profile.network) lines.push(`Network: ${profile.network}`);
     if (profile.battery) lines.push(`Battery: ${profile.battery}`);
-    lines.push("Mobile App Mode: browser links enabled (custom apps editable below).");
+    if (profile.installedApps && profile.installedApps.length > 0) {
+      const appNames = profile.installedApps.slice(0, 25).map((item) => item.name).filter(Boolean);
+      const extraCount = Math.max(0, (profile.installedAppCount || profile.installedApps.length) - appNames.length);
+      lines.push(
+        `Installed Android Apps (${profile.installedAppCount || profile.installedApps.length}): ` +
+        appNames.join(", ") +
+        (extraCount > 0 ? ` (+${extraCount} more)` : "")
+      );
+    }
+    lines.push(
+      profile.androidAppMode
+        ? "Mobile App Mode: Android APK native PackageManager + Intents enabled."
+        : "Mobile App Mode: browser links enabled (custom apps editable below)."
+    );
     return lines.join("\n");
   }
 
@@ -373,6 +486,9 @@
       micCount: 0,
       speakerCount: 0,
       deviceNames: [],
+      installedAppCount: 0,
+      installedApps: [],
+      androidAppMode: hasAndroidBridge(),
       notifications: "Notification" in window ? Notification.permission : "unsupported",
       network: navigator.onLine
         ? navigator.connection && navigator.connection.effectiveType
@@ -420,16 +536,33 @@
       } catch (_) {}
     }
 
+    if (hasAndroidBridge()) {
+      const scan = parseAndroidJson(window.QuadrisAndroid.scanInstalledApps());
+      if (scan && scan.ok && Array.isArray(scan.apps)) {
+        profile.installedApps = scan.apps.slice(0, 500);
+        profile.installedAppCount = Number(scan.count || scan.apps.length || 0);
+      }
+    }
+
     try {
       localStorage.setItem(DEVICE_PROFILE_KEY, JSON.stringify(profile));
       localStorage.setItem(DEVICE_CHECKED_KEY, "true");
     } catch (_) {}
     refreshDeviceSummaryBox();
 
-    const summaryLine =
+    let summaryLine =
       `Device check complete: ${profile.platform}, Touch=${profile.touch ? "Yes" : "No"}, ` +
-      `Mic=${profile.micPermission} (${profile.micCount} input, ${profile.speakerCount} output). ` +
-      `Note: browsers cannot list private installed phone apps, so built-in and custom mobile app links are enabled.`;
+      `Mic=${profile.micPermission} (${profile.micCount} input, ${profile.speakerCount} output). `;
+    if (profile.androidAppMode) {
+      const previewNames = profile.installedApps.slice(0, 20).map((item) => item.name).filter(Boolean);
+      const remainder = Math.max(0, profile.installedAppCount - previewNames.length);
+      summaryLine +=
+        `These are the total ${profile.installedAppCount} installed apps on your device: ` +
+        (previewNames.length > 0 ? previewNames.join(", ") : "None detected") +
+        (remainder > 0 ? ` (and ${remainder} more).` : ".");
+    } else {
+      summaryLine += "Note: browsers cannot list private installed phone apps, so built-in and custom mobile app links are enabled.";
+    }
 
     if (typeof logFn === "function") {
       logFn("device_check", "ok", summaryLine);
@@ -441,6 +574,12 @@
     const cleanTitle = String(title || "Quadris Note").trim() || "Quadris Note";
     const cleanBody = String(content || "").trim();
     if (!cleanBody) return;
+    if (hasAndroidBridge() && typeof window.QuadrisAndroid.createNoteIntent === "function") {
+      const res = parseAndroidJson(window.QuadrisAndroid.createNoteIntent(cleanTitle, cleanBody));
+      if (res && res.ok) {
+        return;
+      }
+    }
     if (navigator.share) {
       navigator.share({ title: cleanTitle, text: `${cleanTitle}\n\n${cleanBody}` }).catch(() => {});
       return;
@@ -786,6 +925,8 @@
           let isError = false;
 
           const siteSearchUrl = matchPreviewSiteSearch(cleaned);
+          const draftEmailReq = parseOfflineDraftEmailCommand(cleaned);
+          const createNoteReq = parseOfflineCreateNoteCommand(cleaned);
           const visitMatch = cleaned.match(/^(?:go\s+to|visit|browse(?:\s+to)?)\s+(.+?)[.!?]*$/i);
           const openMatch = cleaned.match(/^(?:open|launch|start)(?:\s+up)?\s+(.+?)[.!?]*$/i);
           const webMatch = cleaned.match(/^(?:web\s+search(?:\s+for)?|search\s+(?:the\s+web|online)(?:\s+for)?|google)\s+(.+?)[.!?]*$/i);
@@ -799,9 +940,45 @@
           } else if (/^(?:who\s+are\s+you|what\s+is\s+your\s+name)[?!.,\s]*$/i.test(cleaned)) {
             reply = "I am Quadris, your assistant.";
           } else if (/^(?:what\s+can\s+you\s+do|help|commands)[?!.,\s]*$/i.test(cleaned)) {
-            reply = "I can answer questions, open apps and websites, search the web, search allowed files, and create folders with confirmation.";
+            reply = "I can answer questions, open apps and websites, draft emails, create notes, search the web, and manage device tasks.";
           } else if (/^(?:thanks|thank\s+you|thx)[!.,\s]*$/i.test(cleaned)) {
             reply = "You are welcome.";
+          } else if (isScanAppsCommand(cleaned)) {
+            const scanResult = await runMobileDeviceCheck(pushLog);
+            reply = scanResult.summaryLine;
+          } else if (draftEmailReq) {
+            if (hasAndroidBridge() && typeof window.QuadrisAndroid.draftEmailIntent === "function") {
+              const androidDraft = parseAndroidJson(
+                window.QuadrisAndroid.draftEmailIntent(
+                  draftEmailReq.to,
+                  draftEmailReq.subject,
+                  draftEmailReq.body
+                )
+              );
+              if (androidDraft && androidDraft.ok) {
+                pushLog("draft_email", "ok", androidDraft.message || "Opened Android email draft.");
+                reply = androidDraft.message || "Opened pre-filled email draft on your device.";
+              } else {
+                pushLog("draft_email", "error", (androidDraft && androidDraft.error) || "Could not open email app.");
+                reply = (androidDraft && androidDraft.error) || "Could not open an email app on this device.";
+                isError = true;
+              }
+            } else {
+              const draftUrl =
+                "https://mail.google.com/mail/?view=cm&fs=1&to=" +
+                encodeURIComponent(draftEmailReq.to) +
+                "&su=" +
+                encodeURIComponent(draftEmailReq.subject) +
+                "&body=" +
+                encodeURIComponent(draftEmailReq.body);
+              openMobileOrWebTarget(draftUrl);
+              pushLog("draft_email", "ok", "Opened Gmail compose link.");
+              reply = "Opened pre-filled email draft in Gmail.";
+            }
+          } else if (createNoteReq) {
+            shareOrDownloadNote(createNoteReq.title, createNoteReq.content);
+            pushLog("create_note", "ok", "Created note '" + createNoteReq.title + "'");
+            reply = "Created note '" + createNoteReq.title + "':\n\n" + createNoteReq.content;
           } else if (siteSearchUrl) {
             window.open(siteSearchUrl, "_blank", "noopener,noreferrer");
             pushLog("open_website", "ok", "Opened " + siteSearchUrl);
@@ -813,10 +990,14 @@
             reply = "Opened " + url + ".";
           } else if (openMatch) {
             const target = openMatch[1].trim();
-            const mobileApp = matchCustomMobileApp(target);
-            const appName = mobileApp ? null : matchPreviewApp(target);
-            const siteUrl = mobileApp || appName ? null : matchPreviewWebsite(target);
-            if (mobileApp && openMobileOrWebTarget(mobileApp.url)) {
+            const androidApp = tryOpenAndroidApp(target);
+            const mobileApp = androidApp ? null : matchCustomMobileApp(target);
+            const appName = androidApp || mobileApp ? null : matchPreviewApp(target);
+            const siteUrl = androidApp || mobileApp || appName ? null : matchPreviewWebsite(target);
+            if (androidApp) {
+              pushLog("open_mobile_app", "ok", "Opened " + androidApp.app + " (" + androidApp.packageName + ")");
+              reply = "Opened " + androidApp.app + " on your device.";
+            } else if (mobileApp && openMobileOrWebTarget(mobileApp.url)) {
               pushLog("open_mobile_app", "ok", "Opened " + mobileApp.name + " (" + mobileApp.url + ")");
               reply = "Opening " + mobileApp.name + " (" + mobileApp.url + ").";
             } else if (appName) {
@@ -1249,6 +1430,38 @@
       },
       async send_message(text) {
         if (!state.unlocked) return { ok: false, error: "Locked. Enter your password first." };
+        const rawTrimmed = String(text || "").trim();
+        if (hasAndroidBridge()) {
+          if (isScanAppsCommand(rawTrimmed)) {
+            const scanResult = await runMobileDeviceCheck(pushLog);
+            if (state.settings.save_history_enabled) {
+              state.history.push({ timestamp: new Date().toISOString(), role: "user", content: text });
+              state.history.push({ timestamp: new Date().toISOString(), role: "assistant", content: scanResult.summaryLine });
+            }
+            persist();
+            window.quadrisOnEvent({ type: "busy", busy: false });
+            window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: scanResult.summaryLine, is_error: false });
+            window.quadrisOnEvent({ type: "status", status: "Ready" });
+            return { ok: true };
+          }
+          const directOpenMatch = rawTrimmed.match(/^(?:open|launch|start)(?:\s+up)?\s+(.+?)[.!?]*$/i);
+          if (directOpenMatch && !/\s+(?:and|then)\s+(?:search|find|draft|compose|write|create|make)\b/i.test(rawTrimmed)) {
+            const androidApp = tryOpenAndroidApp(directOpenMatch[1].trim());
+            if (androidApp) {
+              const openedReply = "Opened " + androidApp.app + " on your device.";
+              pushLog("open_mobile_app", "ok", "Opened " + androidApp.app + " (" + androidApp.packageName + ")");
+              if (state.settings.save_history_enabled) {
+                state.history.push({ timestamp: new Date().toISOString(), role: "user", content: text });
+                state.history.push({ timestamp: new Date().toISOString(), role: "assistant", content: openedReply });
+              }
+              persist();
+              window.quadrisOnEvent({ type: "busy", busy: false });
+              window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: openedReply, is_error: false });
+              window.quadrisOnEvent({ type: "status", status: "Ready" });
+              return { ok: true };
+            }
+          }
+        }
         const hLimit = Math.max(1, Number(state.settings.history_limit || 20));
         const recentHistory = state.history
           .slice(-hLimit)
@@ -1799,6 +2012,13 @@
     if (setMobileApps) {
       setMobileApps.value = data.allowed_mobile_apps_text || DEFAULT_MOBILE_APPS_TEXT;
     }
+    if (androidServerSection && setAndroidServerUrl) {
+      const onAndroid = hasAndroidBridge() && typeof window.QuadrisAndroid.getServerUrl === "function";
+      androidServerSection.classList.toggle("hidden", !onAndroid);
+      if (onAndroid) {
+        setAndroidServerUrl.value = window.QuadrisAndroid.getServerUrl() || "";
+      }
+    }
     refreshDeviceSummaryBox();
     setSaveHistory.checked = Boolean(data.save_history_enabled);
     setSettingsFeedback("", null);
@@ -1927,6 +2147,23 @@
       if (!res || !res.ok) {
         setSettingsFeedback((res && (res.message || res.error)) || "Invalid settings.", "error");
         return;
+      }
+      if (hasAndroidBridge() && setAndroidServerUrl && typeof window.QuadrisAndroid.setServerUrl === "function") {
+        let nextServer = setAndroidServerUrl.value.trim();
+        if (nextServer && !/^https?:\/\//i.test(nextServer)) {
+          nextServer = "https://" + nextServer;
+        }
+        const currentServer =
+          typeof window.QuadrisAndroid.getServerUrl === "function"
+            ? String(window.QuadrisAndroid.getServerUrl() || "").trim()
+            : "";
+        if (nextServer !== currentServer) {
+          const androidRes = parseAndroidJson(window.QuadrisAndroid.setServerUrl(nextServer));
+          if (!androidRes || !androidRes.ok) {
+            setSettingsFeedback((androidRes && androidRes.error) || "Invalid Android Server URL.", "error");
+            return;
+          }
+        }
       }
       if (setCloudApiKey) setCloudApiKey.value = "";
       settingsModal.classList.add("hidden");
