@@ -88,13 +88,34 @@ class TestConfigSettings(unittest.TestCase):
             config_file.write_text(json.dumps({"ai_provider": "mock"}), encoding="utf-8")
             with patch.dict(
                 os.environ,
-                {"AI_PROVIDER": "ollama", "OLLAMA_MODEL": "llama3.2:3b"},
+                {
+                    "AI_PROVIDER": "cloud",
+                    "OLLAMA_MODEL": "llama3.2:3b",
+                    "QUADRIS_CLOUD_MODEL": "gemini-2.5-flash-lite",
+                },
                 clear=True,
             ):
                 loaded = load_settings(config_file)
 
-            self.assertEqual(loaded.ai_provider, "ollama")
+            self.assertEqual(loaded.ai_provider, "cloud")
             self.assertEqual(loaded.ollama_model, "llama3.2:3b")
+            self.assertEqual(loaded.cloud_model, "gemini-2.5-flash-lite")
+
+    def test_dotenv_loads_cloud_key_without_saving_secret_to_settings_json(self) -> None:
+        """Verify local .env supplies env defaults while API keys are never persisted in settings.json."""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp = Path(tmp_dir)
+            cfg_file = tmp / "settings.json"
+            dotenv_file = tmp / ".env"
+            dotenv_file.write_text("QUADRIS_CLOUD_API_KEY=dummy-secret-env\n", encoding="utf-8")
+
+            with patch.dict(os.environ, {}, clear=True):
+                loaded = load_settings(cfg_file, dotenv_path=dotenv_file)
+                self.assertEqual(os.environ.get("QUADRIS_CLOUD_API_KEY"), "dummy-secret-env")
+                save_settings(loaded, cfg_file)
+
+            saved_text = cfg_file.read_text(encoding="utf-8")
+            self.assertNotIn("dummy-secret-env", saved_text)
 
     def test_invalid_settings_raise_readable_error(self) -> None:
         """Verify invalid timeout, history limit, or voice speed raises SettingsError."""

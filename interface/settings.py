@@ -54,6 +54,7 @@ def build_settings_from_payload(base: Settings, payload: dict[str, Any]) -> Sett
         {
             "ai_provider": str(payload.get("ai_provider", base.ai_provider)).strip().lower(),
             "ollama_model": str(payload.get("ollama_model", base.ollama_model)).strip(),
+            "cloud_model": str(payload.get("cloud_model", base.cloud_model)).strip() or base.cloud_model,
             "allowed_folders": folders,
             "allowed_apps": allowed_apps,
             "voice_speed": int(payload.get("voice_speed", base.voice_speed)),
@@ -73,6 +74,11 @@ def test_model_connection(settings: Settings) -> tuple[bool, str]:
         reply = connector.chat([{"role": "user", "content": "ping"}], [])
         if settings.ai_provider == "mock":
             return True, "Mock model connection is working."
+        if settings.ai_provider == "cloud":
+            return (
+                True,
+                f"Cloud AI connected ({settings.cloud_model}). Note: prompts leave your laptop.",
+            )
         return True, f"Connected cleanly ({reply.text or 'ok'})."
     except (ConnectorError, SettingsError, Exception) as exc:
         return False, f"Connection check failed: {exc}"

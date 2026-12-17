@@ -46,6 +46,8 @@ def format_model_label(settings: Settings) -> str:
     if settings.ai_provider == "ollama":
         model_name = settings.ollama_model or "not selected"
         return f"Model: ollama ({model_name})"
+    if settings.ai_provider == "cloud":
+        return f"Model: cloud ({settings.cloud_model})"
     return f"Model: {settings.ai_provider}"
 
 
@@ -158,6 +160,7 @@ class QuadrisBridge:
         return {
             "unlocked": unlocked,
             "model_label": format_model_label(self._settings),
+            "cloud_active": self._settings.ai_provider == "cloud",
             "status": self._status.value,
             "save_history_enabled": self._settings.save_history_enabled,
             "camera_active": self._webcam.is_active if unlocked else False,
@@ -684,9 +687,22 @@ class QuadrisBridge:
             {
                 "type": "state",
                 "model_label": format_model_label(updated),
+                "cloud_active": updated.ai_provider == "cloud",
                 "save_history_enabled": updated.save_history_enabled,
             }
         )
+        if updated.ai_provider == "cloud":
+            self._emit(
+                {
+                    "type": "chat_message",
+                    "sender": "Quadris",
+                    "text": (
+                        f"Cloud AI enabled ({updated.cloud_model}). "
+                        "Note: non-local prompts and recent chat leave your laptop over HTTPS."
+                    ),
+                    "is_error": False,
+                }
+            )
         return {"ok": True}
 
 

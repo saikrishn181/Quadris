@@ -8,6 +8,7 @@
   const appShell = document.getElementById("app-shell");
 
   const modelPill = document.getElementById("model-pill");
+  const cloudWarningPill = document.getElementById("cloud-warning-pill");
   const linkPill = document.getElementById("link-pill");
   const statusPill = document.getElementById("status-pill");
   const statusText = document.getElementById("status-text");
@@ -64,6 +65,7 @@
 
   const setProvider = document.getElementById("set-provider");
   const setOllamaModel = document.getElementById("set-ollama-model");
+  const setCloudModel = document.getElementById("set-cloud-model");
   const setAllowedFolders = document.getElementById("set-allowed-folders");
   const setAllowedApps = document.getElementById("set-allowed-apps");
   const setVoiceSpeed = document.getElementById("set-voice-speed");
@@ -162,6 +164,7 @@
       settings: {
         ai_provider: "mock",
         ollama_model: "",
+        cloud_model: "gemini-2.5-flash",
         allowed_folders: ["~/Desktop", "~/Documents", "~/Downloads"],
         allowed_apps_text: "Notepad=notepad.exe\nCalculator=calc.exe\nChrome=chrome.exe",
         voice_speed: 185,
@@ -231,6 +234,9 @@
       if (state.settings.ai_provider === "ollama") {
         return "MODEL: ollama (" + (state.settings.ollama_model || "not set") + ")";
       }
+      if (state.settings.ai_provider === "cloud") {
+        return "MODEL: cloud (" + (state.settings.cloud_model || "gemini-2.5-flash") + ")";
+      }
       return "MODEL: " + state.settings.ai_provider;
     }
 
@@ -259,6 +265,7 @@
         return {
           unlocked: state.unlocked,
           model_label: modelLabel(),
+          cloud_active: state.settings.ai_provider === "cloud",
           status: "Ready",
           save_history_enabled: state.settings.save_history_enabled,
           camera_active: false,
@@ -697,6 +704,7 @@
         window.quadrisOnEvent({
           type: "state",
           model_label: modelLabel(),
+          cloud_active: state.settings.ai_provider === "cloud",
           save_history_enabled: state.settings.save_history_enabled,
         });
         return { ok: true };
@@ -726,6 +734,13 @@
         if (payload.ai_provider === "ollama" && !String(payload.ollama_model || "").trim()) {
           return { ok: false, message: "OLLAMA_MODEL is empty. Pick a model after checking laptop specs." };
         }
+        if (payload.ai_provider === "cloud") {
+          return {
+            ok: false,
+            message:
+              "Cloud API keys stay out of browser JS for security. Set QUADRIS_CLOUD_API_KEY and run desktop python main.py.",
+          };
+        }
         if (payload.ai_provider === "mock") {
           return { ok: true, message: "Mock model connection is working." };
         }
@@ -740,6 +755,7 @@
         window.quadrisOnEvent({
           type: "state",
           model_label: modelLabel(),
+          cloud_active: state.settings.ai_provider === "cloud",
           save_history_enabled: state.settings.save_history_enabled,
         });
         return { ok: true };
@@ -1000,6 +1016,9 @@
         break;
       case "state":
         if (event.model_label) modelPill.textContent = String(event.model_label).toUpperCase();
+        if (cloudWarningPill && typeof event.cloud_active === "boolean") {
+          cloudWarningPill.classList.toggle("hidden", !event.cloud_active);
+        }
         if (typeof event.save_history_enabled === "boolean") {
           saveHistoryToggle.checked = event.save_history_enabled;
         }
@@ -1113,6 +1132,7 @@
   function populateSettingsForm(data) {
     setProvider.value = data.ai_provider || "mock";
     setOllamaModel.value = data.ollama_model || "";
+    if (setCloudModel) setCloudModel.value = data.cloud_model || "gemini-2.5-flash";
     setAllowedFolders.value = (data.allowed_folders || []).join("\n");
     setAllowedApps.value = data.allowed_apps_text || "";
     setVoiceSpeed.value = String(data.voice_speed || 185);
@@ -1140,6 +1160,7 @@
     return {
       ai_provider: setProvider.value,
       ollama_model: setOllamaModel.value,
+      cloud_model: setCloudModel ? setCloudModel.value.trim() || "gemini-2.5-flash" : "gemini-2.5-flash",
       allowed_folders: setAllowedFolders.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean),
       allowed_apps_text: setAllowedApps.value,
       voice_speed: Number(setVoiceSpeed.value),
@@ -1173,6 +1194,9 @@
     const initial = await api().get_initial_state();
     setAuthUnlocked(Boolean(initial.unlocked));
     if (initial.model_label) modelPill.textContent = String(initial.model_label).toUpperCase();
+    if (cloudWarningPill) {
+      cloudWarningPill.classList.toggle("hidden", !Boolean(initial.cloud_active));
+    }
     if (typeof initial.save_history_enabled === "boolean") {
       saveHistoryToggle.checked = initial.save_history_enabled;
     }

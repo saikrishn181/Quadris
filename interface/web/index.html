@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-eval'; img-src 'self' data:; connect-src 'none';" />
   <title>QUADRIS // OS Assistant</title>
-  <link rel="stylesheet" href="styles.css?v=6" />
+  <link rel="stylesheet" href="styles.css?v=7" />
 </head>
 <body>
   <div class="hud-grid" aria-hidden="true"></div>
@@ -57,6 +57,7 @@
           </div>
           <div class="pill-row">
             <span id="model-pill" class="meta-pill">MODEL: mock</span>
+            <span id="cloud-warning-pill" class="cloud-pill hidden" title="Cloud mode sends prompts off your laptop">DATA LEAVES LAPTOP</span>
             <span id="link-pill" class="meta-pill">LINK: CONNECTING</span>
             <span id="status-pill" class="status-pill status-ready">
               <span class="status-dot"></span>
@@ -218,6 +219,7 @@
             <span>Model Provider</span>
             <select id="set-provider">
               <option value="mock">mock</option>
+              <option value="cloud">cloud (Vertex Express - sends data off laptop)</option>
               <option value="ollama">ollama</option>
             </select>
           </label>
@@ -227,6 +229,11 @@
             <input id="set-ollama-model" type="text" placeholder="e.g. qwen2.5:7b (set after laptop specs)" />
           </label>
         </div>
+
+        <label class="form-field">
+          <span>Cloud Model (uses QUADRIS_CLOUD_API_KEY env var only)</span>
+          <input id="set-cloud-model" type="text" placeholder="gemini-2.5-flash" />
+        </label>
 
         <label class="form-field">
           <span>Allowed Folders (one path per line)</span>
@@ -271,6 +278,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=7"></script>
+  <script src="app.js?v=8"></script>
 </body>
 </html>

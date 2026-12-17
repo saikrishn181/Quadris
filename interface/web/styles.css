@@ -346,7 +346,8 @@ body {
 }
 
 .meta-pill,
-.status-pill {
+.status-pill,
+.cloud-pill {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -358,6 +359,13 @@ body {
   background: rgba(255, 255, 255, 0.06);
   border: 1px solid rgba(56, 189, 248, 0.2);
   color: var(--text-secondary);
+}
+
+.cloud-pill {
+  background: rgba(180, 83, 9, 0.35);
+  border-color: rgba(251, 191, 36, 0.65);
+  color: #fde68a;
+  font-weight: 700;
 }
 
 .status-dot {

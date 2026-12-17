@@ -8,7 +8,7 @@ from typing import Any
 import unittest
 
 from config.settings import Settings
-from core.ai_connector import ConnectorError, MockConnector
+from core.ai_connector import CloudConnector, ConnectorError, MockConnector
 from core.brain import Brain
 from database.database import fetch_all_conversation
 
@@ -275,3 +275,61 @@ class TestBrain(unittest.TestCase):
             self.assertTrue(dir_reply.ok)
             self.assertEqual(connector.call_history, [])
             self.assertEqual(executed[-1], ("create_folder", {"path": target_dir}))
+
+    def test_brain_executes_cloud_tool_call_through_safety_check(self) -> None:
+        """Verify CloudConnector tool proposals still pass Quadris safety validation and confirmation."""
+        import json as _json
+
+        responses = [
+            {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "functionCall": {
+                                        "name": "open_website",
+                                        "args": {"url": "https://www.python.org"},
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                ]
+            },
+            {
+                "candidates": [
+                    {"content": {"parts": [{"text": "Opened Python website for you."}]}}
+                ]
+            },
+        ]
+
+        class _Resp:
+            def __init__(self, data: dict[str, Any]) -> None:
+                self._raw = _json.dumps(data).encode("utf-8")
+
+            def read(self) -> bytes:
+                return self._raw
+
+            def __enter__(self) -> _Resp:
+                return self
+
+            def __exit__(self, *args: object) -> bool:
+                return False
+
+        connector = CloudConnector(
+            model="gemini-2.5-flash",
+            api_key="dummy-key",
+            urlopen_fn=lambda req, timeout=60: _Resp(responses.pop(0)),
+        )
+        executed: list[tuple[str, dict[str, Any]]] = []
+        brain = Brain(
+            connector=connector,
+            settings=Settings(ai_provider="cloud"),
+            tool_executor=lambda name, args: executed.append((name, args)) or {"ok": True, "message": "ok"},
+        )
+
+        reply = brain.ask("Check Python documentation online")
+        self.assertTrue(reply.ok)
+        self.assertEqual(reply.text, "Opened Python website for you.")
+        self.assertEqual(executed, [("open_website", {"url": "https://www.python.org"})])

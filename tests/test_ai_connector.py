@@ -2,17 +2,39 @@
 
 from __future__ import annotations
 
+import io
+import json
+import os
 import unittest
+from unittest.mock import patch
+import urllib.error
 
 from config.settings import Settings
 from core.ai_connector import (
     AIResponse,
+    CloudConnector,
     ConnectorError,
     MockConnector,
     OllamaConnector,
     ToolRequest,
     create_connector,
 )
+
+
+class _FakeHTTPResponse:
+    """Minimal context-managed response stub for urllib tests."""
+
+    def __init__(self, payload: dict[str, object]) -> None:
+        self._raw = json.dumps(payload).encode("utf-8")
+
+    def read(self) -> bytes:
+        return self._raw
+
+    def __enter__(self) -> _FakeHTTPResponse:
+        return self
+
+    def __exit__(self, exc_type: object, exc: object, tb: object) -> bool:
+        return False
 
 
 class TestAIConnector(unittest.TestCase):
@@ -71,5 +93,111 @@ class TestAIConnector(unittest.TestCase):
         with self.assertRaises(ConnectorError):
             ollama_conn.chat(messages=[{"role": "user", "content": "hi"}], tools=[])
 
+        cloud_conn = create_connector(Settings(ai_provider="cloud", cloud_model="gemini-2.5-flash"))
+        self.assertIsInstance(cloud_conn, CloudConnector)
+
         with self.assertRaises(ConnectorError):
             create_connector(Settings(ai_provider="unknown"))
+
+    def test_cloud_connector_requires_env_api_key(self) -> None:
+        """Verify CloudConnector fails clearly when QUADRIS_CLOUD_API_KEY is unset."""
+        conn = CloudConnector(model="gemini-2.5-flash")
+        with patch.dict(os.environ, {}, clear=True):
+            with self.assertRaises(ConnectorError) as ctx:
+                conn.chat(messages=[{"role": "user", "content": "hello"}], tools=[])
+        self.assertIn("QUADRIS_CLOUD_API_KEY", str(ctx.exception))
+
+    def test_cloud_connector_text_tool_call_and_http_error(self) -> None:
+        """Verify Vertex AI Express payload structure, text reply, tool call, and auth error."""
+        captured: list[tuple[str, dict[str, str], dict[str, object]]] = []
+
+        def fake_urlopen_text(req: object, timeout: int = 60) -> _FakeHTTPResponse:
+            body = json.loads(req.data.decode("utf-8"))
+            headers = {k.lower(): v for k, v in req.header_items()}
+            captured.append((req.full_url, headers, body))
+            return _FakeHTTPResponse(
+                {"candidates": [{"content": {"parts": [{"text": "Ready when you are."}]}}]}
+            )
+
+        conn = CloudConnector(
+            model="gemini-2.5-flash",
+            urlopen_fn=fake_urlopen_text,
+        )
+        with patch.dict(os.environ, {"QUADRIS_CLOUD_API_KEY": "fake-key-for-test"}, clear=True):
+            reply = conn.chat(
+                messages=[
+                    {"role": "system", "content": "You are Quadris."},
+                    {"role": "user", "content": "Hi"},
+                ],
+                tools=[
+                    {
+                        "name": "open_website",
+                        "description": "Open site",
+                        "parameters": {"url": {"type": "string", "required": True}},
+                    }
+                ],
+            )
+
+        self.assertEqual(reply.text, "Ready when you are.")
+        sent_url, sent_headers, sent_body = captured[0]
+        self.assertEqual(
+            sent_url,
+            "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent",
+        )
+        self.assertEqual(sent_headers.get("x-goog-api-key"), "fake-key-for-test")
+        self.assertIn("systemInstruction", sent_body)
+        self.assertEqual(
+            sent_body["tools"][0]["functionDeclarations"][0]["name"],
+            "open_website",
+        )
+
+        def fake_urlopen_tool(req: object, timeout: int = 60) -> _FakeHTTPResponse:
+            return _FakeHTTPResponse(
+                {
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {
+                                        "functionCall": {
+                                            "name": "open_website",
+                                            "args": {"url": "https://github.com"},
+                                        }
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                }
+            )
+
+        tool_conn = CloudConnector(
+            model="gemini-2.5-flash",
+            api_key="fake-key-for-test",
+            urlopen_fn=fake_urlopen_tool,
+        )
+        tool_reply = tool_conn.chat(messages=[{"role": "user", "content": "open github"}], tools=[])
+        self.assertTrue(tool_reply.is_tool_request)
+        self.assertEqual(
+            tool_reply.tool_request,
+            ToolRequest(name="open_website", arguments={"url": "https://github.com"}),
+        )
+
+        def fake_urlopen_401(req: object, timeout: int = 60) -> object:
+            raise urllib.error.HTTPError(
+                req.full_url,
+                401,
+                "Unauthorized",
+                hdrs=None,
+                fp=io.BytesIO(b'{"error":{"message":"API key invalid"}}'),
+            )
+
+        err_conn = CloudConnector(
+            model="gemini-2.5-flash",
+            api_key="fake-key-for-test",
+            urlopen_fn=fake_urlopen_401,
+        )
+        with self.assertRaises(ConnectorError) as err_ctx:
+            err_conn.chat(messages=[{"role": "user", "content": "hi"}], tools=[])
+        self.assertIn("authentication failed", str(err_ctx.exception).lower())
+        self.assertNotIn("fake-key-for-test", str(err_ctx.exception))

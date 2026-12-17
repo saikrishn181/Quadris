@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from config.settings import Settings, SettingsError, load_settings
 from interface.settings import (
@@ -54,3 +56,12 @@ class TestInterfaceSettings(unittest.TestCase):
             self.assertEqual(loaded.voice_speed, 220)
             self.assertTrue(loaded.voice_muted)
             self.assertFalse(loaded.save_history_enabled)
+
+            cloud_settings = build_settings_from_payload(
+                base,
+                {"ai_provider": "cloud", "cloud_model": "gemini-2.5-flash"},
+            )
+            with patch.dict(os.environ, {}, clear=True):
+                ok_cloud, msg_cloud = test_model_connection(cloud_settings)
+            self.assertFalse(ok_cloud)
+            self.assertIn("QUADRIS_CLOUD_API_KEY", msg_cloud)

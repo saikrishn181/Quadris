@@ -11,6 +11,8 @@ from typing import Any
 DEFAULT_AI_PROVIDER = "mock"
 DEFAULT_OLLAMA_MODEL = ""
 DEFAULT_OLLAMA_HOST = "http://localhost:11434"
+DEFAULT_CLOUD_MODEL = "gemini-2.5-flash"
+DEFAULT_CLOUD_API_KEY_ENV = "QUADRIS_CLOUD_API_KEY"
 DEFAULT_TIMEOUT_SECONDS = 60
 DEFAULT_HISTORY_LIMIT = 20
 DEFAULT_SYSTEM_PROMPT = (
@@ -58,6 +60,7 @@ class Settings:
     ai_provider: str = DEFAULT_AI_PROVIDER
     ollama_model: str = DEFAULT_OLLAMA_MODEL
     ollama_host: str = DEFAULT_OLLAMA_HOST
+    cloud_model: str = DEFAULT_CLOUD_MODEL
     timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS
     history_limit: int = DEFAULT_HISTORY_LIMIT
     system_prompt: str = DEFAULT_SYSTEM_PROMPT
@@ -85,6 +88,10 @@ class Settings:
         if not isinstance(self.ollama_host, str) or not self.ollama_host.strip():
             raise SettingsError("OLLAMA_HOST must be a non-empty string.")
         self.ollama_host = self.ollama_host.strip()
+
+        if not isinstance(self.cloud_model, str) or not self.cloud_model.strip():
+            raise SettingsError("cloud_model must be a non-empty string.")
+        self.cloud_model = self.cloud_model.strip()
 
         if (
             not isinstance(self.timeout_seconds, int)
@@ -159,6 +166,7 @@ class Settings:
             ai_provider=data.get("ai_provider", defaults.ai_provider),
             ollama_model=data.get("ollama_model", defaults.ollama_model),
             ollama_host=data.get("ollama_host", defaults.ollama_host),
+            cloud_model=data.get("cloud_model", defaults.cloud_model),
             timeout_seconds=data.get("timeout_seconds", defaults.timeout_seconds),
             history_limit=data.get("history_limit", defaults.history_limit),
             system_prompt=data.get("system_prompt", defaults.system_prompt),
@@ -182,6 +190,35 @@ class Settings:
 def get_default_settings() -> Settings:
     """Return the default v1 Settings object."""
     return Settings()
+
+
+def get_cloud_api_key() -> str:
+    """Read the Cloud API key strictly from environment variables (never saved to disk)."""
+    for env_name in (DEFAULT_CLOUD_API_KEY_ENV, "VERTEX_API_KEY"):
+        raw = os.environ.get(env_name, "").strip()
+        if raw:
+            return raw
+    return ""
+
+
+def load_dotenv_file(dotenv_path: Path | None = None) -> None:
+    """Load simple KEY=VALUE lines from an optional local .env file into os.environ defaults."""
+    candidate = dotenv_path if dotenv_path is not None else Path(".env")
+    if not candidate.is_file():
+        return
+    try:
+        lines = candidate.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return
+    for raw_line in lines:
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        clean_key = key.strip()
+        clean_value = value.strip().strip("\"'")
+        if clean_key and clean_value:
+            os.environ.setdefault(clean_key, clean_value)
 
 
 def _parse_int_env(var_name: str, raw_value: str) -> int:
@@ -224,6 +261,9 @@ def _apply_env_overrides(data: dict[str, Any]) -> dict[str, Any]:
 
     if "QUADRIS_OLLAMA_HOST" in os.environ:
         updated["ollama_host"] = os.environ["QUADRIS_OLLAMA_HOST"]
+
+    if "QUADRIS_CLOUD_MODEL" in os.environ:
+        updated["cloud_model"] = os.environ["QUADRIS_CLOUD_MODEL"]
 
     if "QUADRIS_TIMEOUT_SECONDS" in os.environ:
         updated["timeout_seconds"] = _parse_int_env(
@@ -269,8 +309,13 @@ def _apply_env_overrides(data: dict[str, Any]) -> dict[str, Any]:
     return updated
 
 
-def load_settings(config_path: Path | None = None) -> Settings:
-    """Load settings from JSON file (if present) and environment overrides."""
+def load_settings(config_path: Path | None = None, dotenv_path: Path | None = None) -> Settings:
+    """Load settings from JSON file (if present), optional .env defaults, and environment overrides."""
+    resolved_dotenv = dotenv_path
+    if resolved_dotenv is None:
+        resolved_dotenv = (config_path.parent / ".env") if config_path is not None else Path(".env")
+    load_dotenv_file(resolved_dotenv)
+
     data = get_default_settings().to_dict()
 
     if config_path is not None and config_path.exists():
