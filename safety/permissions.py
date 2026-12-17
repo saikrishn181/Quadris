@@ -23,9 +23,10 @@ APPROVED_TOOL_SCHEMAS: dict[str, dict[str, tuple[type[Any], bool]]] = {
     "web_search": {
         "query": (str, True),
     },
+    "describe_webcam_expression": {},
 }
 
-TOOLS_REQUIRING_CONFIRMATION = frozenset({"create_folder"})
+TOOLS_REQUIRING_CONFIRMATION = frozenset({"create_folder", "describe_webcam_expression"})
 SHORTCUT_EXTENSIONS = frozenset({".lnk", ".url"})
 
 _ACCESS_SALT = b"quadris-v1-access-salt"
@@ -239,5 +240,8 @@ def validate_tool_request(
 
     if tool_name == "web_search":
         return True, "Web search query is valid."
+
+    if tool_name == "describe_webcam_expression":
+        return True, "Webcam expression check requires user permission."
 
     return False, f"Unhandled tool '{tool_name}'."

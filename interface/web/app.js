@@ -25,9 +25,12 @@
   const lockBtn = document.getElementById("lock-btn");
 
   const recordingBanner = document.getElementById("recording-banner");
+  const cameraBanner = document.getElementById("camera-banner");
+  const cameraOffBtn = document.getElementById("camera-off-btn");
   const chatStream = document.getElementById("chat-stream");
   const emptyState = document.getElementById("empty-state");
   const chatInput = document.getElementById("chat-input");
+  const camBtn = document.getElementById("cam-btn");
   const micBtn = document.getElementById("mic-btn");
   const sendBtn = document.getElementById("send-btn");
   const stopBtn = document.getElementById("stop-btn");
@@ -179,6 +182,7 @@
     const state = loadStored();
     state.unlocked = localStorage.getItem(PREVIEW_UNLOCK_KEY) === "true";
     state.recording = false;
+    state.cameraActive = false;
     state.confirmCounter = 0;
     state.pendingConfirms = new Map();
     state.timers = [];
@@ -230,6 +234,7 @@
           model_label: modelLabel(),
           status: "Ready",
           save_history_enabled: state.settings.save_history_enabled,
+          camera_active: false,
           action_log: state.unlocked ? state.actionLog : [],
         };
       },
@@ -319,13 +324,48 @@
         }
         return { ok: true, recording: state.recording };
       },
+      async toggle_camera() {
+        if (!state.unlocked) return { ok: false, error: "Locked." };
+        if (state.cameraActive) {
+          state.cameraActive = false;
+          pushLog("webcam_off", "ok", "Turned camera off.");
+          window.quadrisOnEvent({ type: "camera", active: false });
+          return { ok: true, camera_active: false };
+        }
+        const ok = await askConfirm(
+          "Allow Quadris to open your webcam to describe visible expressions only?\n\nNothing is recorded or saved."
+        );
+        if (!ok) {
+          pushLog("describe_webcam_expression", "cancelled", "Camera permission denied.");
+          window.quadrisOnEvent({ type: "camera", active: false });
+          window.quadrisOnEvent({
+            type: "chat_message",
+            sender: "Quadris",
+            text: "Camera stayed off.",
+            is_error: false,
+          });
+          return { ok: false, camera_active: false };
+        }
+        state.cameraActive = true;
+        pushLog("describe_webcam_expression", "ok", "Preview visible expression mode active.");
+        window.quadrisOnEvent({ type: "camera", active: true });
+        window.quadrisOnEvent({
+          type: "chat_message",
+          sender: "Quadris",
+          text: "Camera active (preview mode — real OpenCV + MediaPipe runs in python main.py on Windows).",
+          is_error: false,
+        });
+        return { ok: true, camera_active: true };
+      },
       async stop_all() {
         for (const t of state.timers) clearTimeout(t);
         state.timers = [];
         for (const resolve of state.pendingConfirms.values()) resolve(false);
         state.pendingConfirms.clear();
         state.recording = false;
+        state.cameraActive = false;
         window.quadrisOnEvent({ type: "recording", active: false });
+        window.quadrisOnEvent({ type: "camera", active: false });
         window.quadrisOnEvent({ type: "confirm_close" });
         window.quadrisOnEvent({ type: "busy", busy: false });
         window.quadrisOnEvent({ type: "status", status: "Ready" });
@@ -557,6 +597,12 @@
         micBtn.classList.toggle("recording", Boolean(event.active));
         micBtn.setAttribute("aria-pressed", String(Boolean(event.active)));
         break;
+      case "camera":
+        cameraBanner.classList.toggle("hidden", !event.active);
+        camBtn.classList.toggle("active", Boolean(event.active));
+        camBtn.setAttribute("aria-pressed", String(Boolean(event.active)));
+        camBtn.textContent = event.active ? "Cam Off" : "Cam";
+        break;
       case "stt_text": {
         const existing = chatInput.value.trim();
         const incoming = String(event.text || "").trim();
@@ -623,6 +669,14 @@
 
   micBtn.addEventListener("click", async () => {
     await api().toggle_microphone();
+  });
+
+  camBtn.addEventListener("click", async () => {
+    await api().toggle_camera();
+  });
+
+  cameraOffBtn.addEventListener("click", async () => {
+    await api().toggle_camera();
   });
 
   stopBtn.addEventListener("click", async () => {
@@ -729,6 +783,7 @@
     if (typeof initial.save_history_enabled === "boolean") {
       saveHistoryToggle.checked = initial.save_history_enabled;
     }
+    window.quadrisOnEvent({ type: "camera", active: Boolean(initial.camera_active) });
     renderActionLog(initial.action_log || []);
     setStatus(initial.status || "Ready");
   }

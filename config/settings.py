@@ -25,6 +25,7 @@ DEFAULT_VOICE_MUTED = False
 DEFAULT_STT_MODEL_SIZE = "base.en"
 DEFAULT_SAVE_HISTORY_ENABLED = True
 DEFAULT_DEVICE_AUTHORIZED = False
+DEFAULT_FACE_LANDMARKER_MODEL_PATH = "data/models/face_landmarker.task"
 
 
 class SettingsError(ValueError):
@@ -69,6 +70,7 @@ class Settings:
     stt_model_size: str = DEFAULT_STT_MODEL_SIZE
     save_history_enabled: bool = DEFAULT_SAVE_HISTORY_ENABLED
     device_authorized: bool = DEFAULT_DEVICE_AUTHORIZED
+    face_landmarker_model_path: str = DEFAULT_FACE_LANDMARKER_MODEL_PATH
 
     def __post_init__(self) -> None:
         """Validate core settings fields."""
@@ -135,6 +137,13 @@ class Settings:
         if not isinstance(self.device_authorized, bool):
             raise SettingsError("device_authorized must be a boolean.")
 
+        if (
+            not isinstance(self.face_landmarker_model_path, str)
+            or not self.face_landmarker_model_path.strip()
+        ):
+            raise SettingsError("face_landmarker_model_path must be a non-empty string.")
+        self.face_landmarker_model_path = self.face_landmarker_model_path.strip()
+
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-serializable dictionary of all settings."""
         return asdict(self)
@@ -164,6 +173,9 @@ class Settings:
                 "save_history_enabled", defaults.save_history_enabled
             ),
             device_authorized=data.get("device_authorized", defaults.device_authorized),
+            face_landmarker_model_path=data.get(
+                "face_landmarker_model_path", defaults.face_landmarker_model_path
+            ),
         )
 
 

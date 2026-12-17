@@ -23,6 +23,7 @@ from safety.permissions import verify_access_password
 from voice.recorder import PushToTalkRecorder, RecorderError
 from voice.speech_to_text import SpeechToTextEngine, TranscriptionResult
 from voice.text_to_speech import SpeechSpeaker
+from vision.webcam import WebcamController, WebcamError
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 INDEX_HTML_PATH = WEB_DIR / "index.html"
@@ -50,6 +51,11 @@ def format_confirmation_text(tool_name: str, arguments: dict[str, Any]) -> str:
     """Format an exact, plain-English action summary for confirmation."""
     if tool_name == "create_folder":
         return f"Allow Quadris to create this folder?\n\nPath: {arguments.get('path', '')}"
+    if tool_name == "describe_webcam_expression":
+        return (
+            "Allow Quadris to open your webcam to describe visible expressions only?\n\n"
+            "Nothing is recorded or saved."
+        )
     args_preview = ", ".join(f"{k}={v!r}" for k, v in arguments.items())
     return f"Allow Quadris to run '{tool_name}'?\n\nArguments: {args_preview or '(none)'}"
 
@@ -65,6 +71,7 @@ class QuadrisBridge:
         recorder: PushToTalkRecorder | None = None,
         stt_engine: SpeechToTextEngine | None = None,
         speaker: SpeechSpeaker | None = None,
+        webcam: WebcamController | None = None,
         config_path: Path | None = None,
         db_path: Path | None = None,
         emit_event: Callable[[dict[str, Any]], None] | None = None,
@@ -79,6 +86,9 @@ class QuadrisBridge:
         self._speaker = speaker or SpeechSpeaker(
             speed=settings.voice_speed,
             muted=settings.voice_muted,
+        )
+        self._webcam = webcam or WebcamController(
+            model_path=Path(settings.face_landmarker_model_path)
         )
         self._config_path = config_path
         self._db_path = db_path
@@ -147,6 +157,7 @@ class QuadrisBridge:
             "model_label": format_model_label(self._settings),
             "status": self._status.value,
             "save_history_enabled": self._settings.save_history_enabled,
+            "camera_active": self._webcam.is_active if unlocked else False,
             "action_log": self._action_log.recent(limit=50) if unlocked else [],
         }
 
@@ -388,8 +399,76 @@ class QuadrisBridge:
         )
         self._set_status(AppStatus.ERROR)
 
+    def toggle_camera(self) -> dict[str, Any]:
+        """Turn webcam off immediately if on, or ask permission before turning it on."""
+        locked = self._require_unlocked()
+        if locked is not None:
+            return locked
+
+        if self._webcam.is_active:
+            self._webcam.stop()
+            self._action_log.record("webcam_off", {}, True, "ok", "Turned camera off.")
+            self._emit({"type": "camera", "active": False})
+            self._emit({"type": "action_log", "entries": self._action_log.recent(limit=50)})
+            return {"ok": True, "camera_active": False}
+
+        threading.Thread(target=self._start_camera_with_permission, daemon=True).start()
+        return {"ok": True, "pending_permission": True}
+
+    def _start_camera_with_permission(self) -> None:
+        """Ask user permission (default No), open webcam in RAM, and describe visible cues."""
+        approved = self._ask_confirmation_summary(
+            format_confirmation_text("describe_webcam_expression", {})
+        )
+        if not approved:
+            self._action_log.record(
+                "describe_webcam_expression", {}, False, "cancelled", "Camera permission denied."
+            )
+            self._emit({"type": "camera", "active": False})
+            self._emit({"type": "action_log", "entries": self._action_log.recent(limit=50)})
+            self._emit(
+                {
+                    "type": "chat_message",
+                    "sender": "Quadris",
+                    "text": "Camera stayed off.",
+                    "is_error": False,
+                }
+            )
+            return
+
+        try:
+            self._webcam.start()
+            obs = self._webcam.describe_current_expression()
+        except WebcamError as exc:
+            self._webcam.stop()
+            self._action_log.record("describe_webcam_expression", {}, True, "error", str(exc))
+            self._emit({"type": "camera", "active": False})
+            self._emit({"type": "action_log", "entries": self._action_log.recent(limit=50)})
+            self._emit(
+                {
+                    "type": "chat_message",
+                    "sender": "Quadris",
+                    "text": str(exc),
+                    "is_error": True,
+                }
+            )
+            self._set_status(AppStatus.ERROR)
+            return
+
+        self._action_log.record("describe_webcam_expression", {}, True, "ok", obs.description)
+        self._emit({"type": "camera", "active": True})
+        self._emit({"type": "action_log", "entries": self._action_log.recent(limit=50)})
+        self._emit(
+            {
+                "type": "chat_message",
+                "sender": "Quadris",
+                "text": obs.description,
+                "is_error": False,
+            }
+        )
+
     def stop_all(self) -> dict[str, Any]:
-        """Cancel speech output, active recording, pending confirmations, and in-flight turns."""
+        """Cancel speech, active recording, active webcam, pending confirmations, and turns."""
         with self._lock:
             if self._request_counter > 0:
                 self._cancelled_requests.add(self._request_counter)
@@ -401,12 +480,15 @@ class QuadrisBridge:
         self._speaker.stop()
         if self._recorder.is_recording:
             self._recorder.cancel()
+        if self._webcam.is_active:
+            self._webcam.stop()
 
         for wait_event, box in pending:
             box["approved"] = False
             wait_event.set()
 
         self._emit({"type": "recording", "active": False})
+        self._emit({"type": "camera", "active": False})
         self._emit({"type": "confirm_close"})
         self._emit({"type": "busy", "busy": False})
         self._set_status(AppStatus.READY)

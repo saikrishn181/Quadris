@@ -17,6 +17,7 @@ from safety.permissions import (
     resolve_allowed_app_name,
     validate_tool_request,
 )
+from vision.webcam import WebcamController, WebcamError
 
 MAX_SEARCH_RESULTS = 20
 
@@ -57,6 +58,12 @@ _APPROVED_TOOLS: list[dict[str, Any]] = [
         },
         "needs_confirmation": False,
     },
+    {
+        "name": "describe_webcam_expression",
+        "description": "Capture one RAM frame from the webcam (with user permission, nothing recorded) and describe visible facial expressions only.",
+        "parameters": {},
+        "needs_confirmation": True,
+    },
 ]
 
 
@@ -73,8 +80,23 @@ def get_tool_spec(tool_name: str) -> dict[str, Any] | None:
     return None
 
 
+def _run_webcam_expression(settings: Settings) -> dict[str, Any]:
+    """Capture one RAM frame via WebcamController and describe visible expression only."""
+    controller = WebcamController(model_path=settings.face_landmarker_model_path)
+    try:
+        obs = controller.capture_once_and_describe()
+    except WebcamError as exc:
+        return {"ok": False, "error": str(exc)}
+    return {
+        "ok": True,
+        "face_count": obs.face_count,
+        "cues": obs.cues,
+        "message": obs.description,
+    }
+
+
 def get_default_handlers() -> dict[str, ToolHandler]:
-    """Return default v1 tool handlers backed by the computer/ package."""
+    """Return default v1 + approved webcam tool handlers."""
     return {
         "open_application": lambda args, cfg: open_application(args["name"], settings=cfg),
         "search_files": lambda args, cfg: search_files(
@@ -82,6 +104,7 @@ def get_default_handlers() -> dict[str, ToolHandler]:
         ),
         "create_folder": lambda args, cfg: create_folder(args["path"], settings=cfg),
         "web_search": lambda args, cfg: web_search(args["query"]),
+        "describe_webcam_expression": lambda args, cfg: _run_webcam_expression(cfg),
     }
 
 
@@ -117,6 +140,13 @@ def match_rule_command(user_text: str, settings: Settings) -> ToolRequest | None
         query = file_match.group(1).strip()
         if query:
             return ToolRequest(name="search_files", arguments={"query": query})
+
+    if re.fullmatch(
+        r"(?:check\s+my\s+expression|describe\s+my\s+expression|what\s+is\s+my\s+expression|look\s+at\s+me)[.!?]*",
+        cleaned,
+        re.IGNORECASE,
+    ):
+        return ToolRequest(name="describe_webcam_expression", arguments={})
 
     return None
 

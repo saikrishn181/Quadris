@@ -21,11 +21,17 @@ class TestTools(unittest.TestCase):
     """Tests for approved v1 tools, rule matching, safety gating, and cancel handling."""
 
     def test_get_approved_tools_and_no_delete_or_terminal(self) -> None:
-        """Verify exactly the 4 approved v1 tools exist and no delete/terminal tool exists."""
+        """Verify only the approved tools exist and no delete/terminal tool exists."""
         names = {tool["name"] for tool in get_approved_tools()}
         self.assertEqual(
             names,
-            {"open_application", "search_files", "create_folder", "web_search"},
+            {
+                "open_application",
+                "search_files",
+                "create_folder",
+                "web_search",
+                "describe_webcam_expression",
+            },
         )
         self.assertIsNone(get_tool_spec("delete_file"))
         self.assertIsNone(get_tool_spec("run_terminal"))

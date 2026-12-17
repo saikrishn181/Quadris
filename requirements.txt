@@ -1,7 +1,9 @@
-# Quadris v1 Python dependencies
+# Quadris v1 + Webcam Dependencies
 # Approved libraries (purpose, license, approximate size reviewed):
-pywebview>=5.0         # BSD-3-Clause (~500 KB-1 MB): native Windows WebView2 window for HTML/CSS/JS UI
-numpy>=1.26.0          # BSD-3-Clause (~15-20 MB): in-memory float32 audio buffers
-sounddevice>=0.4.6     # MIT (~1 MB): push-to-talk microphone capture in RAM
-faster-whisper>=1.0.0  # MIT (~1.1 MB + ctranslate2 ~35-45 MB): local offline English STT
-pyttsx3>=2.90          # MPL-2.0 (~KB + Windows SAPI5): offline spoken replies
+pywebview>=5.0               # BSD-3-Clause (~500 KB-1 MB): native Windows WebView2 window for HTML/CSS/JS UI
+numpy>=1.26.0                # BSD-3-Clause (~15-20 MB): in-memory audio/image buffers
+sounddevice>=0.4.6           # MIT (~1 MB): push-to-talk microphone capture in RAM
+faster-whisper>=1.0.0        # MIT (~1.1 MB + ctranslate2 ~35-45 MB): local offline English STT
+pyttsx3>=2.90                # MPL-2.0 (~KB + Windows SAPI5): offline spoken replies
+opencv-python-headless>=4.9.0  # Apache-2.0 (~35-50 MB wheel): RAM-only webcam frame capture
+mediapipe>=0.10.14           # Apache-2.0 (~50-80 MB wheel + ~3.8 MB model): FaceLandmarker expression cues

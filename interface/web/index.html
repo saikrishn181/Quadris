@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-eval'; img-src 'self' data:; connect-src 'none';" />
   <title>QUADRIS // OS Assistant</title>
-  <link rel="stylesheet" href="styles.css?v=3" />
+  <link rel="stylesheet" href="styles.css?v=4" />
 </head>
 <body>
   <div class="hud-grid" aria-hidden="true"></div>
@@ -91,6 +91,12 @@
           </span>
         </div>
 
+        <div id="camera-banner" class="camera-banner hidden" role="status">
+          <span class="cam-dot"></span>
+          <span>CAMERA ON — Visible expressions only (nothing recorded)</span>
+          <button id="camera-off-btn" class="danger-btn cam-off-btn" type="button">Turn Camera Off</button>
+        </div>
+
         <div id="chat-stream" class="chat-stream" aria-live="polite">
           <div id="empty-state" class="empty-state">
             <div id="reactor-hero" class="reactor-hero reactor-ready" aria-hidden="true">
@@ -121,6 +127,9 @@
             placeholder="Issue command to Quadris and press Enter..."
             autocomplete="off"
           />
+          <button id="cam-btn" class="icon-btn cam-btn" type="button" title="Webcam Expression Check" aria-pressed="false">
+            Cam
+          </button>
           <button id="mic-btn" class="icon-btn mic-btn" type="button" title="Push-to-Talk Microphone" aria-pressed="false">
             Mic
           </button>
@@ -244,6 +253,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=3"></script>
+  <script src="app.js?v=4"></script>
 </body>
 </html>
