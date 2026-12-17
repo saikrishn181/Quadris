@@ -8,11 +8,15 @@ import os
 from pathlib import Path, PurePath
 from typing import Any
 
+from computer.web import normalize_website_url
 from config.settings import Settings
 
 APPROVED_TOOL_SCHEMAS: dict[str, dict[str, tuple[type[Any], bool]]] = {
     "open_application": {
         "name": (str, True),
+    },
+    "open_website": {
+        "url": (str, True),
     },
     "search_files": {
         "query": (str, True),
@@ -237,6 +241,13 @@ def validate_tool_request(
         if _contains_parent_traversal(query) or "\x00" in query:
             return False, "Blocked invalid search query containing '..' or null bytes."
         return True, "Search query is valid."
+
+    if tool_name == "open_website":
+        try:
+            normalized = normalize_website_url(arguments["url"])
+        except ValueError as exc:
+            return False, str(exc)
+        return True, f"Allowed website URL '{normalized}'."
 
     if tool_name == "web_search":
         return True, "Web search query is valid."

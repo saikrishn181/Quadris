@@ -240,3 +240,38 @@ class TestBrain(unittest.TestCase):
             self.assertEqual(removed, 4)
             self.assertEqual(reloaded.get_saved_history(), [])
             self.assertEqual(reloaded.history, [])
+
+    def test_rule_commands_execute_without_calling_ai_model(self) -> None:
+        """Verify websites, apps, and folder creation work via rules even when no model is available."""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            connector = MockConnector()
+            connector.queue_error(ConnectorError("Model must not be called for offline rules"))
+            executed: list[tuple[str, dict[str, Any]]] = []
+
+            def fake_executor(name: str, args: dict[str, Any]) -> dict[str, Any]:
+                executed.append((name, args))
+                return {"ok": True, "message": f"Executed {name} cleanly."}
+
+            settings = Settings(allowed_folders=[tmp_dir])
+            brain = Brain(
+                connector=connector,
+                settings=settings,
+                confirm_fn=lambda name, args: True,
+                tool_executor=fake_executor,
+            )
+
+            site_reply = brain.ask("please open youtube")
+            self.assertTrue(site_reply.ok)
+            self.assertEqual(connector.call_history, [])
+            self.assertEqual(executed[-1], ("open_website", {"url": "https://www.youtube.com"}))
+
+            app_reply = brain.ask("can you open calc")
+            self.assertTrue(app_reply.ok)
+            self.assertEqual(connector.call_history, [])
+            self.assertEqual(executed[-1], ("open_application", {"name": "Calculator"}))
+
+            target_dir = str(Path(tmp_dir) / "OfflineCreated")
+            dir_reply = brain.ask(f"create folder {target_dir}")
+            self.assertTrue(dir_reply.ok)
+            self.assertEqual(connector.call_history, [])
+            self.assertEqual(executed[-1], ("create_folder", {"path": target_dir}))

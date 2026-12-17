@@ -27,6 +27,7 @@ class TestTools(unittest.TestCase):
             names,
             {
                 "open_application",
+                "open_website",
                 "search_files",
                 "create_folder",
                 "web_search",
@@ -38,14 +39,45 @@ class TestTools(unittest.TestCase):
         self.assertEqual(set(get_default_handlers().keys()), names)
 
     def test_rule_command_matches_open_notepad_without_model(self) -> None:
-        """Verify direct commands like 'open notepad' map to approved tool requests."""
+        """Verify direct and polite app/website/search/folder commands map without an AI model."""
         settings = Settings()
         req = match_rule_command("open notepad", settings)
         self.assertIsNotNone(req)
         self.assertEqual(req.name, "open_application")
         self.assertEqual(req.arguments, {"name": "Notepad"})
 
+        polite_app = match_rule_command("Hey Quadris, please can you open calc?", settings)
+        self.assertIsNotNone(polite_app)
+        self.assertEqual(polite_app.name, "open_application")
+        self.assertEqual(polite_app.arguments, {"name": "Calculator"})
+
+        chrome_app = match_rule_command("launch google chrome please", settings)
+        self.assertIsNotNone(chrome_app)
+        self.assertEqual(chrome_app.name, "open_application")
+        self.assertEqual(chrome_app.arguments, {"name": "Chrome"})
+
+        yt_req = match_rule_command("please open youtube", settings)
+        self.assertIsNotNone(yt_req)
+        self.assertEqual(yt_req.name, "open_website")
+        self.assertEqual(yt_req.arguments, {"url": "https://www.youtube.com"})
+
+        gh_req = match_rule_command("visit github.com", settings)
+        self.assertIsNotNone(gh_req)
+        self.assertEqual(gh_req.name, "open_website")
+        self.assertEqual(gh_req.arguments, {"url": "https://github.com"})
+
+        google_search = match_rule_command("google python 3.12", settings)
+        self.assertIsNotNone(google_search)
+        self.assertEqual(google_search.name, "web_search")
+        self.assertEqual(google_search.arguments, {"query": "python 3.12"})
+
+        folder_req = match_rule_command("create folder Documents/Notes", settings)
+        self.assertIsNotNone(folder_req)
+        self.assertEqual(folder_req.name, "create_folder")
+        self.assertEqual(folder_req.arguments, {"path": "Documents/Notes"})
+
         self.assertIsNone(match_rule_command("open powershell", settings))
+        self.assertIsNone(match_rule_command("open powershell.exe", settings))
 
     def test_cancel_prevents_execution_and_logs_cancellation(self) -> None:
         """Verify cancelling confirmation stops execution and records the cancellation."""

@@ -1,13 +1,133 @@
-"""Approved web search actions opening in the user's default browser."""
+"""Approved web search and website navigation actions in the default browser."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
+import re
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlparse
 import webbrowser
 
 BrowserOpener = Callable[[str], bool]
+
+_COMMON_WEBSITES: dict[str, str] = {
+    "google": "https://www.google.com",
+    "youtube": "https://www.youtube.com",
+    "github": "https://github.com",
+    "gmail": "https://mail.google.com",
+    "wikipedia": "https://www.wikipedia.org",
+    "chatgpt": "https://chat.openai.com",
+    "whatsapp": "https://web.whatsapp.com",
+    "reddit": "https://www.reddit.com",
+    "linkedin": "https://www.linkedin.com",
+    "stackoverflow": "https://stackoverflow.com",
+    "stack overflow": "https://stackoverflow.com",
+    "x": "https://x.com",
+    "twitter": "https://x.com",
+    "maps": "https://maps.google.com",
+    "google maps": "https://maps.google.com",
+    "drive": "https://drive.google.com",
+    "google drive": "https://drive.google.com",
+    "docs": "https://docs.google.com",
+    "google docs": "https://docs.google.com",
+    "amazon": "https://www.amazon.in",
+    "netflix": "https://www.netflix.com",
+    "spotify": "https://open.spotify.com",
+    "instagram": "https://www.instagram.com",
+}
+
+_NON_WEBSITE_EXTENSIONS = frozenset(
+    {
+        "exe",
+        "bat",
+        "cmd",
+        "ps1",
+        "msi",
+        "vbs",
+        "lnk",
+        "url",
+        "scr",
+        "dll",
+        "sys",
+        "py",
+        "txt",
+        "sh",
+    }
+)
+
+
+def resolve_website_shortcut(name: str) -> str | None:
+    """Return a canonical https URL if name matches a built-in website shortcut."""
+    if not isinstance(name, str):
+        return None
+    cleaned = name.strip().strip("\"'").lower()
+    if not cleaned:
+        return None
+    return _COMMON_WEBSITES.get(cleaned)
+
+
+def normalize_website_url(target: str) -> str:
+    """Normalize and validate an http/https website URL, domain, or shortcut name."""
+    if not isinstance(target, str):
+        raise ValueError("Website URL or name must be a non-empty string.")
+
+    cleaned = target.strip().strip("\"'")
+    if not cleaned:
+        raise ValueError("Website URL or name must be a non-empty string.")
+
+    shortcut = resolve_website_shortcut(cleaned)
+    if shortcut is not None:
+        return shortcut
+
+    if any(ch.isspace() or ord(ch) < 32 for ch in cleaned):
+        raise ValueError("Website URL cannot contain spaces or control characters.")
+
+    if "://" in cleaned:
+        scheme = cleaned.split("://", 1)[0].lower()
+        if scheme not in {"http", "https"}:
+            raise ValueError(
+                f"Blocked unsupported URL scheme '{scheme}'. Only http and https are allowed."
+            )
+        candidate = cleaned
+    elif ":" in cleaned:
+        prefix, rest = cleaned.split(":", 1)
+        if not re.fullmatch(r"\d{1,5}(?:[/?#].*)?", rest) or (
+            "." not in prefix and prefix.lower() not in {"localhost", "127.0.0.1"}
+        ):
+            raise ValueError(
+                f"Blocked unsupported URL scheme '{prefix.lower()}'. Only http and https are allowed."
+            )
+        scheme_prefix = "http" if prefix.lower() in {"localhost", "127.0.0.1"} else "https"
+        candidate = f"{scheme_prefix}://{cleaned}"
+    else:
+        host_part = cleaned.split("/", 1)[0]
+        if host_part.lower() not in {"localhost", "127.0.0.1"} and "." not in host_part:
+            raise ValueError(f"'{cleaned}' is not a known website or valid domain.")
+        scheme_prefix = "http" if host_part.lower() in {"localhost", "127.0.0.1"} else "https"
+        candidate = f"{scheme_prefix}://{cleaned}"
+
+    parsed = urlparse(candidate)
+    hostname = (parsed.hostname or "").lower()
+    if (
+        parsed.scheme not in {"http", "https"}
+        or not parsed.netloc
+        or not hostname
+        or hostname.startswith(".")
+        or hostname.endswith(".")
+        or ".." in hostname
+    ):
+        raise ValueError(f"Invalid website URL '{target}'.")
+
+    labels = hostname.split(".")
+    if any(not label for label in labels):
+        raise ValueError(f"Invalid website hostname in '{target}'.")
+
+    if "://" not in cleaned and hostname not in {"localhost", "127.0.0.1"}:
+        tld = labels[-1]
+        if tld in _NON_WEBSITE_EXTENSIONS or not re.fullmatch(r"[a-z]{2,24}", tld):
+            raise ValueError(f"'{target}' does not look like a valid website domain.")
+
+    return candidate
 
 
 def build_search_url(query: str) -> str:
@@ -19,18 +139,18 @@ def build_search_url(query: str) -> str:
     return f"https://www.google.com/search?{params}"
 
 
-def web_search(query: str, opener: BrowserOpener | None = None) -> dict[str, Any]:
-    """Open a web search query in the user's default browser."""
-    try:
-        url = build_search_url(query)
-    except ValueError as exc:
-        return {"ok": False, "error": str(exc)}
-
+def _open_in_browser(
+    url: str,
+    opener: BrowserOpener | None,
+    error_prefix: str,
+    success_message: str,
+) -> dict[str, Any]:
+    """Open a validated URL using the default browser or injected opener."""
     open_fn = opener or webbrowser.open
     try:
         opened = bool(open_fn(url))
     except Exception as exc:
-        return {"ok": False, "error": f"Could not open browser for search: {exc}"}
+        return {"ok": False, "error": f"{error_prefix}: {exc}"}
 
     if not opened:
         return {
@@ -42,5 +162,35 @@ def web_search(query: str, opener: BrowserOpener | None = None) -> dict[str, Any
     return {
         "ok": True,
         "url": url,
-        "message": f"Opened web search for '{query.strip()}'.",
+        "message": success_message,
     }
+
+
+def open_website(url: str, opener: BrowserOpener | None = None) -> dict[str, Any]:
+    """Open an approved http/https website in the user's default browser."""
+    try:
+        normalized_url = normalize_website_url(url)
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+
+    return _open_in_browser(
+        url=normalized_url,
+        opener=opener,
+        error_prefix="Could not open browser for website",
+        success_message=f"Opened website {normalized_url}.",
+    )
+
+
+def web_search(query: str, opener: BrowserOpener | None = None) -> dict[str, Any]:
+    """Open a web search query in the user's default browser."""
+    try:
+        url = build_search_url(query)
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+
+    return _open_in_browser(
+        url=url,
+        opener=opener,
+        error_prefix="Could not open browser for search",
+        success_message=f"Opened web search for '{query.strip()}'.",
+    )

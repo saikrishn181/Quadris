@@ -8,7 +8,7 @@ from typing import Any
 
 from computer.apps import open_application
 from computer.files import create_folder, search_files
-from computer.web import web_search
+from computer.web import normalize_website_url, open_website, resolve_website_shortcut, web_search
 from config.settings import Settings
 from core.ai_connector import ToolRequest
 from safety.action_log import ActionLog, record_action
@@ -49,6 +49,14 @@ _APPROVED_TOOLS: list[dict[str, Any]] = [
             "path": {"type": "string", "required": True},
         },
         "needs_confirmation": True,
+    },
+    {
+        "name": "open_website",
+        "description": "Open an approved http/https website URL, domain, or site name in the default browser.",
+        "parameters": {
+            "url": {"type": "string", "required": True},
+        },
+        "needs_confirmation": False,
     },
     {
         "name": "web_search",
@@ -99,6 +107,7 @@ def get_default_handlers() -> dict[str, ToolHandler]:
     """Return default v1 + approved webcam tool handlers."""
     return {
         "open_application": lambda args, cfg: open_application(args["name"], settings=cfg),
+        "open_website": lambda args, cfg: open_website(args["url"]),
         "search_files": lambda args, cfg: search_files(
             args["query"], cfg.allowed_folders, max_results=MAX_SEARCH_RESULTS
         ),
@@ -108,21 +117,106 @@ def get_default_handlers() -> dict[str, ToolHandler]:
     }
 
 
+_POLITE_PREFIX_RE = re.compile(
+    r"^(?:hey\s+quadris|ok(?:ay)?\s+quadris|quadris|please|can\s+you|could\s+you|would\s+you|will\s+you|kindly|go\s+ahead\s+and)\b[\s,:-]*",
+    re.IGNORECASE,
+)
+
+_APP_ALIASES: dict[str, str] = {
+    "calc": "calculator",
+    "ms calculator": "calculator",
+    "windows calculator": "calculator",
+    "google chrome": "chrome",
+    "chrome browser": "chrome",
+    "browser": "chrome",
+    "vscode": "vs code",
+    "visual studio code": "vs code",
+    "ms edge": "microsoft edge",
+}
+
+
+def _strip_polite_wrappers(text: str) -> str:
+    """Strip conversational prefixes and trailing polite fillers from direct commands."""
+    cleaned = text.strip()
+    while cleaned:
+        updated = _POLITE_PREFIX_RE.sub("", cleaned, count=1).strip()
+        if updated == cleaned:
+            break
+        cleaned = updated
+    cleaned = re.sub(r"(?:\s+(?:please|for\s+me))+[.!?]*$", "", cleaned, flags=re.IGNORECASE).strip()
+    return cleaned
+
+
+def _match_allowed_app(raw_target: str, allowed_apps: dict[str, str]) -> str | None:
+    """Match an app name or safe alias against settings.allowed_apps."""
+    candidate = raw_target.strip().strip("\"'")
+    if candidate.lower().endswith(" app"):
+        candidate = candidate[:-4].strip()
+
+    direct = resolve_allowed_app_name(candidate, allowed_apps)
+    if direct is not None:
+        return direct
+
+    alias_target = _APP_ALIASES.get(candidate.lower())
+    if alias_target is not None:
+        return resolve_allowed_app_name(alias_target, allowed_apps)
+    return None
+
+
+def _match_website_target(raw_target: str) -> str | None:
+    """Return a normalized http/https URL if raw_target names a website or domain."""
+    candidate = raw_target.strip().strip("\"'")
+    if re.match(r"^the\s+", candidate, re.IGNORECASE):
+        candidate = candidate[4:].strip()
+    candidate = re.sub(r"\s+(?:website|site|page)$", "", candidate, flags=re.IGNORECASE).strip()
+    if not candidate:
+        return None
+
+    shortcut = resolve_website_shortcut(candidate)
+    if shortcut is not None:
+        return shortcut
+
+    if "://" in candidate or "." in candidate or candidate.lower().startswith("localhost"):
+        try:
+            return normalize_website_url(candidate)
+        except ValueError:
+            return None
+    return None
+
+
 def match_rule_command(user_text: str, settings: Settings) -> ToolRequest | None:
-    """Match simple direct commands (e.g., 'open notepad') without calling the AI model."""
-    cleaned = user_text.strip()
+    """Match direct app, website, search, folder, and webcam commands without calling an AI model."""
+    cleaned = _strip_polite_wrappers(user_text)
     if not cleaned:
         return None
 
-    open_match = re.fullmatch(r"(?:open|launch|start)\s+(.+?)[.!?]*", cleaned, re.IGNORECASE)
+    visit_match = re.fullmatch(
+        r"(?:go\s+to|visit|browse(?:\s+to)?)\s+(.+?)[.!?]*",
+        cleaned,
+        re.IGNORECASE,
+    )
+    if visit_match:
+        website_url = _match_website_target(visit_match.group(1))
+        if website_url is not None:
+            return ToolRequest(name="open_website", arguments={"url": website_url})
+
+    open_match = re.fullmatch(
+        r"(?:open|launch|start)(?:\s+up)?\s+(.+?)[.!?]*",
+        cleaned,
+        re.IGNORECASE,
+    )
     if open_match:
-        raw_app = open_match.group(1).strip()
-        matched_app = resolve_allowed_app_name(raw_app, settings.allowed_apps)
+        raw_target = open_match.group(1).strip()
+        matched_app = _match_allowed_app(raw_target, settings.allowed_apps)
         if matched_app is not None:
             return ToolRequest(name="open_application", arguments={"name": matched_app})
 
+        website_url = _match_website_target(raw_target)
+        if website_url is not None:
+            return ToolRequest(name="open_website", arguments={"url": website_url})
+
     web_match = re.fullmatch(
-        r"(?:web\s+search|search\s+(?:the\s+)?web\s+for|google)\s+(.+)",
+        r"(?:web\s+search(?:\s+for)?|search\s+(?:the\s+web|online)(?:\s+for)?|google)\s+(.+?)[.!?]*",
         cleaned,
         re.IGNORECASE,
     )
@@ -132,7 +226,7 @@ def match_rule_command(user_text: str, settings: Settings) -> ToolRequest | None
             return ToolRequest(name="web_search", arguments={"query": query})
 
     file_match = re.fullmatch(
-        r"(?:search\s+files(?:\s+for)?|find\s+files?(?:\s+named)?)\s+(.+)",
+        r"(?:search\s+files(?:\s+for)?|find\s+files?(?:\s+named)?)\s+(.+?)[.!?]*",
         cleaned,
         re.IGNORECASE,
     )
@@ -141,8 +235,18 @@ def match_rule_command(user_text: str, settings: Settings) -> ToolRequest | None
         if query:
             return ToolRequest(name="search_files", arguments={"query": query})
 
+    folder_match = re.fullmatch(
+        r"(?:create|make)(?:\s+a)?\s+(?:folder|directory)(?:\s+at|\s+named)?\s+(.+?)[.!?]*",
+        cleaned,
+        re.IGNORECASE,
+    )
+    if folder_match:
+        folder_path = folder_match.group(1).strip().strip("\"'")
+        if folder_path:
+            return ToolRequest(name="create_folder", arguments={"path": folder_path})
+
     if re.fullmatch(
-        r"(?:check\s+my\s+expression|describe\s+my\s+expression|what\s+is\s+my\s+expression|look\s+at\s+me)[.!?]*",
+        r"(?:check\s+my\s+expression|describe\s+my\s+expression|what\s+is\s+my\s+expression|look\s+at\s+me|check\s+webcam)[.!?]*",
         cleaned,
         re.IGNORECASE,
     ):

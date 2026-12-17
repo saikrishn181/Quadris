@@ -273,27 +273,129 @@
           state.history.push({ timestamp: new Date().toISOString(), role: "user", content: text });
           persist();
         }
-        const timer = setTimeout(async () => {
-          const lower = text.toLowerCase();
-          let reply = "Browser Preview (" + state.settings.ai_provider + "): " + text;
+        const previewSites = {
+          google: "https://www.google.com",
+          youtube: "https://www.youtube.com",
+          github: "https://github.com",
+          gmail: "https://mail.google.com",
+          wikipedia: "https://www.wikipedia.org",
+          chatgpt: "https://chat.openai.com",
+          whatsapp: "https://web.whatsapp.com",
+          reddit: "https://www.reddit.com",
+          linkedin: "https://www.linkedin.com",
+          stackoverflow: "https://stackoverflow.com",
+          "stack overflow": "https://stackoverflow.com",
+          x: "https://x.com",
+          twitter: "https://x.com",
+          maps: "https://maps.google.com",
+          "google maps": "https://maps.google.com",
+          drive: "https://drive.google.com",
+          "google drive": "https://drive.google.com",
+          docs: "https://docs.google.com",
+          "google docs": "https://docs.google.com",
+          amazon: "https://www.amazon.in",
+          netflix: "https://www.netflix.com",
+          spotify: "https://open.spotify.com",
+          instagram: "https://www.instagram.com",
+        };
+        const appAliases = {
+          calc: "calculator",
+          "ms calculator": "calculator",
+          "google chrome": "chrome",
+          browser: "chrome",
+          vscode: "vs code",
+          "visual studio code": "vs code",
+        };
 
-          if (lower === "open notepad") {
-            pushLog("open_application", "ok", "Preview checked Notepad (runs on Windows desktop).");
-            reply = "Notepad command verified (real Notepad launches when running python main.py on Windows).";
-          } else if (lower.startsWith("search files")) {
+        function stripPolite(raw) {
+          let s = String(raw || "").trim();
+          const re = /^(?:hey\s+quadris|ok(?:ay)?\s+quadris|quadris|please|can\s+you|could\s+you|would\s+you|will\s+you|kindly|go\s+ahead\s+and)\b[\s,:-]*/i;
+          while (s) {
+            const next = s.replace(re, "").trim();
+            if (next === s) break;
+            s = next;
+          }
+          return s.replace(/(?:\s+(?:please|for\s+me))+[.!?]*$/i, "").trim();
+        }
+
+        function matchPreviewApp(target) {
+          const rawLower = target.trim().replace(/^["']|["']$/g, "").replace(/\s+app$/i, "").toLowerCase();
+          const lookup = appAliases[rawLower] || rawLower;
+          const lines = String(state.settings.allowed_apps_text || "").split(/\r?\n/);
+          for (const line of lines) {
+            const idx = line.indexOf("=");
+            if (idx <= 0) continue;
+            const appName = line.slice(0, idx).trim();
+            if (appName.toLowerCase() === lookup) return appName;
+          }
+          return null;
+        }
+
+        function matchPreviewWebsite(target) {
+          let s = target.trim().replace(/^["']|["']$/g, "");
+          s = s.replace(/^the\s+/i, "").replace(/\s+(?:website|site|page)$/i, "").trim();
+          if (!s) return null;
+          const lower = s.toLowerCase();
+          if (previewSites[lower]) return previewSites[lower];
+          if (/^https?:\/\/\S+$/i.test(s)) return s;
+          if (/^[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d{1,5})?(?:\/\S*)?$/i.test(s)) {
+            const tld = s.split("/")[0].split(":")[0].split(".").pop().toLowerCase();
+            if (/^(exe|bat|cmd|ps1|msi|vbs|lnk|url|py|txt|sh)$/.test(tld)) return null;
+            return "https://" + s;
+          }
+          return null;
+        }
+
+        const timer = setTimeout(async () => {
+          const cleaned = stripPolite(text);
+          const lower = cleaned.toLowerCase();
+          let reply =
+            "Offline command not recognized. Try: 'open youtube', 'open github.com', 'open notepad', 'open calculator', 'search python 3.12', 'search files notes', or 'create folder Documents/QuadrisDemo'.";
+
+          const visitMatch = cleaned.match(/^(?:go\s+to|visit|browse(?:\s+to)?)\s+(.+?)[.!?]*$/i);
+          const openMatch = cleaned.match(/^(?:open|launch|start)(?:\s+up)?\s+(.+?)[.!?]*$/i);
+          const webMatch = cleaned.match(/^(?:web\s+search(?:\s+for)?|search\s+(?:the\s+web|online)(?:\s+for)?|google)\s+(.+?)[.!?]*$/i);
+          const fileMatch = cleaned.match(/^(?:search\s+files(?:\s+for)?|find\s+files?(?:\s+named)?)\s+(.+?)[.!?]*$/i);
+          const folderMatch = cleaned.match(/^(?:create|make)(?:\s+a)?\s+(?:folder|directory)(?:\s+at|\s+named)?\s+(.+?)[.!?]*$/i);
+
+          if (visitMatch && matchPreviewWebsite(visitMatch[1])) {
+            const url = matchPreviewWebsite(visitMatch[1]);
+            window.open(url, "_blank", "noopener,noreferrer");
+            pushLog("open_website", "ok", "Opened website " + url);
+            reply = "Opened website " + url + ".";
+          } else if (openMatch) {
+            const target = openMatch[1].trim();
+            const appName = matchPreviewApp(target);
+            const siteUrl = appName ? null : matchPreviewWebsite(target);
+            if (appName) {
+              pushLog("open_application", "ok", "Preview verified allowed app: " + appName + " (launches on Windows desktop).");
+              reply = appName + " command verified (local desktop apps launch when running python main.py on Windows).";
+            } else if (siteUrl) {
+              window.open(siteUrl, "_blank", "noopener,noreferrer");
+              pushLog("open_website", "ok", "Opened website " + siteUrl);
+              reply = "Opened website " + siteUrl + ".";
+            } else {
+              pushLog("open_application", "blocked", "Blocked unapproved target: " + target);
+              reply = "Blocked: '" + target + "' is not in allowed apps or a valid http/https website.";
+            }
+          } else if (webMatch) {
+            const q = webMatch[1].trim();
+            const url = "https://www.google.com/search?q=" + encodeURIComponent(q);
+            window.open(url, "_blank", "noopener,noreferrer");
+            pushLog("web_search", "ok", "Opened Google search for '" + q + "'.");
+            reply = "Opened web search for '" + q + "'.";
+          } else if (fileMatch) {
             pushLog("search_files", "ok", "Preview checked allowed folders (max 20 results).");
-            reply = "File search checked inside allowed folders.";
-          } else if (lower.startsWith("web search")) {
-            pushLog("web_search", "ok", "Preview built safe Google search URL.");
-            reply = "Web search URL built (opens default browser on Windows).";
-          } else if (lower.includes("create_folder")) {
-            const ok = await askConfirm("Allow Quadris to create folder?\n\nPath: Documents/QuadrisDemo");
+            reply = "File search checked inside allowed folders (disk scan runs in desktop mode).";
+          } else if (folderMatch || lower.includes("create_folder")) {
+            const folderPath = folderMatch ? folderMatch[1].trim() : "Documents/QuadrisDemo";
+            const ok = await askConfirm("Allow Quadris to create folder?\n\nPath: " + folderPath);
             if (!ok) {
               pushLog("create_folder", "cancelled", "Cancelled by user.");
               reply = "Cancelled folder creation.";
             } else {
-              pushLog("create_folder", "ok", "Confirmed folder action.");
-              reply = "Folder creation confirmed (writes to disk on Windows desktop).";
+              pushLog("create_folder", "ok", "Confirmed folder action for " + folderPath);
+              reply = "Folder creation confirmed for '" + folderPath + "' (writes to disk in desktop mode).";
             }
           }
 

@@ -34,8 +34,9 @@ class TestPermissions(unittest.TestCase):
             self.assertFalse(verify_access_password("vrhs.sai.ai.2026-2027"))
 
     def test_only_v1_tools_are_allowed(self) -> None:
-        """Verify only the 4 v1 tools are permitted; delete/terminal tools are blocked."""
+        """Verify only the approved tools are permitted; delete/terminal tools are blocked."""
         self.assertTrue(is_tool_allowed("open_application"))
+        self.assertTrue(is_tool_allowed("open_website"))
         self.assertTrue(is_tool_allowed("search_files"))
         self.assertTrue(is_tool_allowed("create_folder"))
         self.assertTrue(is_tool_allowed("web_search"))
@@ -105,10 +106,26 @@ class TestPermissions(unittest.TestCase):
             ok, _ = validate_tool_request("web_search", {"query": "python 3.12"}, settings)
             self.assertTrue(ok)
 
+            ok, _ = validate_tool_request("open_website", {"url": "youtube"}, settings)
+            self.assertTrue(ok)
+
+            ok, _ = validate_tool_request("open_website", {"url": "https://github.com"}, settings)
+            self.assertTrue(ok)
+
+            ok, reason = validate_tool_request(
+                "open_website", {"url": "javascript:alert(1)"}, settings
+            )
+            self.assertFalse(ok)
+            self.assertIn("http and https", reason)
+
+            ok, _ = validate_tool_request("open_website", {"url": 42}, settings)
+            self.assertFalse(ok)
+
     def test_confirmation_policy(self) -> None:
         """Verify create_folder and webcam expression require confirmation while others do not."""
         self.assertTrue(requires_confirmation("create_folder", {"path": "Documents/New"}))
         self.assertTrue(requires_confirmation("describe_webcam_expression", {}))
         self.assertFalse(requires_confirmation("open_application", {"name": "Notepad"}))
+        self.assertFalse(requires_confirmation("open_website", {"url": "https://github.com"}))
         self.assertFalse(requires_confirmation("search_files", {"query": "notes"}))
         self.assertFalse(requires_confirmation("web_search", {"query": "weather"}))
