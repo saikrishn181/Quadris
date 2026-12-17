@@ -804,8 +804,13 @@
               reply = "Folder creation confirmed for '" + folderPath + "' (writes to disk in desktop mode).";
             }
           } else {
+            const originNote = window.location && window.location.origin ? window.location.origin : "this page";
+            const reasonNote = lastPingError ? " (" + lastPingError + ")" : "";
             reply =
-              "Python AI backend is not connected to this tab yet. Open http://127.0.0.1:8091 (or refresh with python3 main.py --web running) for full NVIDIA Cloud AI replies.";
+              "Preview mode on " +
+              originNote +
+              reasonNote +
+              ". Open http://127.0.0.1:8091 OR stop the old http.server on 8090 and run 'python3 main.py --web --port 8090' for full NVIDIA Cloud AI.";
           }
 
           if (state.settings.save_history_enabled) {
@@ -1494,20 +1499,37 @@
   settingsCloseBtn.addEventListener("click", () => settingsModal.classList.add("hidden"));
   settingsCancelBtn.addEventListener("click", () => settingsModal.classList.add("hidden"));
 
+  let lastPingError = "";
+
   async function detectPythonWebBackend() {
     if (hasPyWebView()) return false;
-    const candidates = ["", "http://127.0.0.1:8091", "http://localhost:8091"];
+    const candidates = [""];
+    if (window.location && window.location.hostname && window.location.port !== "8091") {
+      candidates.push(window.location.protocol + "//" + window.location.hostname + ":8091");
+    }
+    for (const fallbackBase of ["http://localhost:8091", "http://127.0.0.1:8091"]) {
+      if (!candidates.includes(fallbackBase)) candidates.push(fallbackBase);
+    }
+
+    const errors = [];
     for (const base of candidates) {
       try {
         const resp = await fetch(base + "/api/ping?ts=" + Date.now(), { cache: "no-store" });
-        if (!resp.ok) continue;
+        if (!resp.ok) {
+          errors.push((base || "same-origin") + ": HTTP " + resp.status);
+          continue;
+        }
         const data = await resp.json();
         if (data && data.ok && data.mode === "python_web") {
+          lastPingError = "";
           pythonWebBridge = createPythonWebBridge(base);
           return true;
         }
-      } catch (_) {}
+      } catch (err) {
+        errors.push((base || "same-origin") + ": " + (err && err.message ? err.message : "unreachable"));
+      }
     }
+    lastPingError = errors.join("; ");
     return false;
   }
 

@@ -61,6 +61,10 @@ class TestWebServer(unittest.TestCase):
                         cors_resp.headers.get("Access-Control-Allow-Origin"),
                         "http://localhost:8090",
                     )
+                    self.assertEqual(
+                        cors_resp.headers.get("Access-Control-Allow-Private-Network"),
+                        "true",
+                    )
 
                 evil_req = urllib.request.Request(
                     f"{base_url}/api/ping",
