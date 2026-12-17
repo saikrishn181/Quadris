@@ -9,6 +9,7 @@ from computer.web import (
     build_site_search_url,
     normalize_website_url,
     open_website,
+    resolve_mobile_app_target,
     web_search,
 )
 
@@ -87,3 +88,15 @@ class TestWeb(unittest.TestCase):
             build_site_search_url("youtube", "   ")
         with self.assertRaises(ValueError):
             build_site_search_url("unknownsite", "ai")
+
+    def test_resolve_mobile_app_target(self) -> None:
+        """Verify built-in and custom mobile deep-link targets validate safely."""
+        self.assertEqual(resolve_mobile_app_target("Phone"), "tel:")
+        self.assertEqual(resolve_mobile_app_target("whatsapp app"), "https://wa.me/")
+        self.assertEqual(
+            resolve_mobile_app_target("PayApp", {"PayApp": "phonepe://pay"}),
+            "phonepe://pay",
+        )
+        self.assertIsNone(
+            resolve_mobile_app_target("Evil", {"Evil": "javascript:alert(1)"})
+        )

@@ -34,7 +34,56 @@ _COMMON_WEBSITES: dict[str, str] = {
     "netflix": "https://www.netflix.com",
     "spotify": "https://open.spotify.com",
     "instagram": "https://www.instagram.com",
+    "telegram": "https://t.me/",
 }
+
+_MOBILE_APP_SHORTCUTS: dict[str, str] = {
+    "phone": "tel:",
+    "dialer": "tel:",
+    "call": "tel:",
+    "messages": "sms:",
+    "sms": "sms:",
+    "mail": "mailto:",
+    "email": "mailto:",
+    "whatsapp": "https://wa.me/",
+    "youtube": "https://www.youtube.com",
+    "instagram": "https://www.instagram.com",
+    "spotify": "https://open.spotify.com",
+    "gmail": "https://mail.google.com",
+    "maps": "https://maps.google.com",
+    "google maps": "https://maps.google.com",
+    "telegram": "https://t.me/",
+    "reddit": "https://www.reddit.com",
+    "linkedin": "https://www.linkedin.com",
+    "github": "https://github.com",
+    "amazon": "https://www.amazon.in",
+    "netflix": "https://www.netflix.com",
+    "x": "https://x.com",
+    "twitter": "https://x.com",
+    "google": "https://www.google.com",
+    "drive": "https://drive.google.com",
+    "docs": "https://docs.google.com",
+    "chatgpt": "https://chat.openai.com",
+}
+
+ALLOWED_MOBILE_SCHEMES = frozenset(
+    {
+        "http",
+        "https",
+        "tel",
+        "sms",
+        "mailto",
+        "whatsapp",
+        "tg",
+        "spotify",
+        "instagram",
+        "youtube",
+        "twitter",
+        "uber",
+        "phonepe",
+        "paytmmp",
+    }
+)
 
 _NON_WEBSITE_EXTENSIONS = frozenset(
     {
@@ -64,6 +113,33 @@ def resolve_website_shortcut(name: str) -> str | None:
     if not cleaned:
         return None
     return _COMMON_WEBSITES.get(cleaned)
+
+
+def resolve_mobile_app_target(
+    name: str,
+    custom_apps: dict[str, str] | None = None,
+) -> str | None:
+    """Resolve a built-in or user-registered mobile app name to an approved URL or deep-link scheme."""
+    if not isinstance(name, str):
+        return None
+    cleaned = re.sub(r"\s+app$", "", name.strip().strip("\"'"), flags=re.IGNORECASE).strip()
+    if not cleaned:
+        return None
+    lowered = cleaned.lower()
+
+    if isinstance(custom_apps, dict):
+        for app_name, raw_target in custom_apps.items():
+            if str(app_name).strip().lower() == lowered:
+                target = str(raw_target).strip()
+                scheme = target.split(":", 1)[0].lower() if ":" in target else ""
+                if scheme in ALLOWED_MOBILE_SCHEMES and not any(ch.isspace() for ch in target):
+                    return target
+                try:
+                    return normalize_website_url(target)
+                except ValueError:
+                    return None
+
+    return _MOBILE_APP_SHORTCUTS.get(lowered)
 
 
 def normalize_website_url(target: str) -> str:

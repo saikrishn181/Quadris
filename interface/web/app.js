@@ -17,6 +17,7 @@
   const logsToggleBtn = document.getElementById("logs-toggle-btn");
   const logsCloseBtn = document.getElementById("logs-close-btn");
   const logPanel = document.getElementById("log-panel");
+  const devicesBtn = document.getElementById("devices-btn");
   const viewHistoryBtn = document.getElementById("view-history-btn");
   const deleteHistoryBtn = document.getElementById("delete-history-btn");
   const settingsBtn = document.getElementById("settings-btn");
@@ -59,6 +60,12 @@
   const ollamaFieldsGroup = document.getElementById("ollama-fields-group");
   const setAllowedFolders = document.getElementById("set-allowed-folders");
   const setAllowedApps = document.getElementById("set-allowed-apps");
+  const setMobileApps = document.getElementById("set-mobile-apps");
+  const deviceSummaryBox = document.getElementById("device-summary-box");
+  const rescanDevicesBtn = document.getElementById("rescan-devices-btn");
+  const deviceCheckModal = document.getElementById("device-check-modal");
+  const deviceAllowBtn = document.getElementById("device-allow-btn");
+  const deviceSkipBtn = document.getElementById("device-skip-btn");
   const setSaveHistory = document.getElementById("set-save-history");
   const setCloudLimit = document.getElementById("set-cloud-limit");
   const setHistoryLimit = document.getElementById("set-history-limit");
@@ -285,6 +292,159 @@
   const ACCESS_SHA256_HEX = "d4a2b1f9e3b3907d0e947893aad36e4132b2c279e03868fd7989ea08423453fa";
   const PREVIEW_STORAGE_KEY = "quadris_preview_state_v2";
   const PREVIEW_UNLOCK_KEY = "quadris_unlocked_v1";
+  const VERCEL_STORAGE_KEY = "quadris_vercel_state_v1";
+  const DEVICE_PROFILE_KEY = "quadris_device_profile_v1";
+  const DEVICE_CHECKED_KEY = "quadris_device_checked_v1";
+  const DEFAULT_MOBILE_APPS_TEXT =
+    "Phone=tel:\nMessages=sms:\nMail=mailto:\nWhatsApp=https://wa.me/\nYouTube=https://www.youtube.com\nInstagram=https://www.instagram.com\nSpotify=https://open.spotify.com\nMaps=https://maps.google.com\nGmail=https://mail.google.com\nTelegram=https://t.me/";
+  const ALLOWED_MOBILE_SCHEMES = new Set([
+    "http",
+    "https",
+    "tel",
+    "sms",
+    "mailto",
+    "whatsapp",
+    "tg",
+    "spotify",
+    "instagram",
+    "youtube",
+    "twitter",
+    "uber",
+    "phonepe",
+    "paytmmp",
+  ]);
+
+  function openMobileOrWebTarget(rawUrl) {
+    const target = String(rawUrl || "").trim();
+    if (!target || /\s/.test(target)) return false;
+    const colonIdx = target.indexOf(":");
+    if (colonIdx <= 0) return false;
+    const scheme = target.slice(0, colonIdx).toLowerCase();
+    if (!ALLOWED_MOBILE_SCHEMES.has(scheme)) return false;
+    if (scheme === "http" || scheme === "https") {
+      const opened = window.open(target, "_blank", "noopener,noreferrer");
+      if (!opened) {
+        window.location.assign(target);
+      }
+      return true;
+    }
+    window.location.assign(target);
+    return true;
+  }
+
+  function loadDeviceProfile() {
+    try {
+      const raw = localStorage.getItem(DEVICE_PROFILE_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function formatDeviceSummaryText(profile) {
+    if (!profile) return "No device check run yet. Click Check Devices to scan permissions & audio hardware.";
+    const lines = [];
+    lines.push(`Checked: ${String(profile.checkedAt || "").slice(0, 19).replace("T", " ")}`);
+    lines.push(`Platform: ${profile.platform || "Unknown"} · Touch: ${profile.touch ? "Yes" : "No"} · Screen: ${profile.screen || "-"}`);
+    lines.push(`Mic Permission: ${profile.micPermission || "unknown"} · Microphones: ${profile.micCount || 0} · Speakers: ${profile.speakerCount || 0}`);
+    if (profile.deviceNames && profile.deviceNames.length > 0) {
+      lines.push(`Audio Devices: ${profile.deviceNames.join(", ")}`);
+    }
+    lines.push(`Speech Input: ${profile.speechSupported ? "Available" : "Unavailable"} · Notifications: ${profile.notifications || "unsupported"}`);
+    if (profile.network) lines.push(`Network: ${profile.network}`);
+    if (profile.battery) lines.push(`Battery: ${profile.battery}`);
+    lines.push("Mobile App Mode: browser links enabled (custom apps editable below).");
+    return lines.join("\n");
+  }
+
+  function refreshDeviceSummaryBox() {
+    if (!deviceSummaryBox) return;
+    deviceSummaryBox.textContent = formatDeviceSummaryText(loadDeviceProfile());
+  }
+
+  async function runMobileDeviceCheck(logFn) {
+    const profile = {
+      checkedAt: new Date().toISOString(),
+      platform: (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "Web",
+      touch: (navigator.maxTouchPoints || 0) > 0,
+      screen: `${window.screen ? window.screen.width : 0}x${window.screen ? window.screen.height : 0}`,
+      speechSupported: Boolean(window.SpeechRecognition || window.webkitSpeechRecognition),
+      micPermission: "unavailable",
+      micCount: 0,
+      speakerCount: 0,
+      deviceNames: [],
+      notifications: "Notification" in window ? Notification.permission : "unsupported",
+      network: navigator.onLine
+        ? navigator.connection && navigator.connection.effectiveType
+          ? "online (" + navigator.connection.effectiveType + ")"
+          : "online"
+        : "offline",
+      battery: "",
+    };
+
+    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+      try {
+        const probeStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        profile.micPermission = "granted";
+        for (const track of probeStream.getTracks()) track.stop();
+      } catch (err) {
+        profile.micPermission = err && err.name === "NotAllowedError" ? "denied" : "unavailable";
+      }
+    }
+
+    if (navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) {
+      try {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        const names = [];
+        for (const dev of devices) {
+          if (dev.kind === "audioinput") profile.micCount += 1;
+          if (dev.kind === "audiooutput") profile.speakerCount += 1;
+          if ((dev.kind === "audioinput" || dev.kind === "audiooutput") && dev.label) {
+            names.push(dev.label);
+          }
+        }
+        profile.deviceNames = names.slice(0, 6);
+      } catch (_) {}
+    }
+
+    if ("Notification" in window && Notification.permission === "default" && typeof Notification.requestPermission === "function") {
+      try {
+        profile.notifications = await Notification.requestPermission();
+      } catch (_) {}
+    }
+
+    if (typeof navigator.getBattery === "function") {
+      try {
+        const bat = await navigator.getBattery();
+        profile.battery = `${Math.round((bat.level || 0) * 100)}%${bat.charging ? " (charging)" : ""}`;
+      } catch (_) {}
+    }
+
+    try {
+      localStorage.setItem(DEVICE_PROFILE_KEY, JSON.stringify(profile));
+      localStorage.setItem(DEVICE_CHECKED_KEY, "true");
+    } catch (_) {}
+    refreshDeviceSummaryBox();
+
+    const summaryLine =
+      `Device check complete: ${profile.platform}, Touch=${profile.touch ? "Yes" : "No"}, ` +
+      `Mic=${profile.micPermission} (${profile.micCount} input, ${profile.speakerCount} output). ` +
+      `Note: browsers cannot list private installed phone apps, so built-in and custom mobile app links are enabled.`;
+
+    if (typeof logFn === "function") {
+      logFn("device_check", "ok", summaryLine);
+    }
+    return { profile, summaryLine };
+  }
+
+  function showDevicePromptIfFirstVisit() {
+    if (hasPyWebView() || !deviceCheckModal) return;
+    try {
+      if (localStorage.getItem(DEVICE_CHECKED_KEY)) return;
+    } catch (_) {}
+    if (!authGate.classList.contains("hidden")) return;
+    deviceCheckModal.classList.remove("hidden");
+  }
 
   function sha256Hex(ascii) {
     function rightRotate(value, amount) {
@@ -363,6 +523,7 @@
         cloud_model: "nvidia/nemotron-3.5-lightning-30b-a3b",
         allowed_folders: ["~/Desktop", "~/Documents", "~/Downloads"],
         allowed_apps_text: "Notepad=notepad.exe\nCalculator=calc.exe\nChrome=chrome.exe",
+        allowed_mobile_apps_text: DEFAULT_MOBILE_APPS_TEXT,
         history_limit: 20,
         cloud_request_limit: 1000,
         save_history_enabled: true,
@@ -489,6 +650,14 @@
           netflix: "https://www.netflix.com",
           spotify: "https://open.spotify.com",
           instagram: "https://www.instagram.com",
+          telegram: "https://t.me/",
+          phone: "tel:",
+          dialer: "tel:",
+          call: "tel:",
+          messages: "sms:",
+          sms: "sms:",
+          mail: "mailto:",
+          email: "mailto:",
         };
         const appAliases = {
           calc: "calculator",
@@ -523,9 +692,24 @@
           return null;
         }
 
+        function matchCustomMobileApp(target) {
+          const lookup = target.trim().replace(/^["']|["']$/g, "").replace(/\s+app$/i, "").toLowerCase();
+          const lines = String(state.settings.allowed_mobile_apps_text || DEFAULT_MOBILE_APPS_TEXT).split(/\r?\n/);
+          for (const line of lines) {
+            const idx = line.indexOf("=");
+            if (idx <= 0) continue;
+            const appName = line.slice(0, idx).trim();
+            const rawTarget = line.slice(idx + 1).trim();
+            if (appName.toLowerCase() === lookup && rawTarget) {
+              return { name: appName, url: rawTarget };
+            }
+          }
+          return null;
+        }
+
         function matchPreviewWebsite(target) {
           let s = target.trim().replace(/^["']|["']$/g, "");
-          s = s.replace(/^the\s+/i, "").replace(/\s+(?:website|site|page)$/i, "").trim();
+          s = s.replace(/^the\s+/i, "").replace(/\s+(?:website|site|page|app)$/i, "").trim();
           if (!s) return null;
           const lower = s.toLowerCase();
           if (previewSites[lower]) return previewSites[lower];
@@ -607,18 +791,21 @@
             reply = "Opened " + url + ".";
           } else if (openMatch) {
             const target = openMatch[1].trim();
-            const appName = matchPreviewApp(target);
-            const siteUrl = appName ? null : matchPreviewWebsite(target);
-            if (appName) {
-              pushLog("open_application", "ok", "Verified app: " + appName + " (desktop mode launches app).");
+            const mobileApp = matchCustomMobileApp(target);
+            const appName = mobileApp ? null : matchPreviewApp(target);
+            const siteUrl = mobileApp || appName ? null : matchPreviewWebsite(target);
+            if (mobileApp && openMobileOrWebTarget(mobileApp.url)) {
+              pushLog("open_mobile_app", "ok", "Opened " + mobileApp.name + " (" + mobileApp.url + ")");
+              reply = "Opening " + mobileApp.name + " (" + mobileApp.url + ").";
+            } else if (appName) {
+              pushLog("open_application", "ok", "Verified desktop app: " + appName + " (desktop mode launches app).");
               reply = appName + " runs when launched from desktop python main.py.";
-            } else if (siteUrl) {
-              window.open(siteUrl, "_blank", "noopener,noreferrer");
+            } else if (siteUrl && openMobileOrWebTarget(siteUrl)) {
               pushLog("open_website", "ok", "Opened " + siteUrl);
               reply = "Opened " + siteUrl + ".";
             } else {
               pushLog("open_application", "blocked", "Blocked unapproved target: " + target);
-              reply = "'" + target + "' is not an approved app or valid website.";
+              reply = "'" + target + "' is not configured in Mobile App Links, desktop apps, or valid websites.";
               isError = true;
             }
           } else if (webMatch) {
@@ -880,8 +1067,274 @@
     };
   }
 
+  function createVercelWebBridge(apiBase, pingInfo) {
+    const defaults = {
+      settings: {
+        ai_provider: pingInfo && pingInfo.cloud_key_configured ? "cloud" : "mock",
+        ollama_model: "",
+        cloud_model: (pingInfo && pingInfo.default_cloud_model) || "nvidia/nemotron-3.5-lightning-30b-a3b",
+        allowed_folders: ["~/Desktop", "~/Documents", "~/Downloads"],
+        allowed_apps_text: "Notepad=notepad.exe\nCalculator=calc.exe\nChrome=chrome.exe",
+        allowed_mobile_apps_text: DEFAULT_MOBILE_APPS_TEXT,
+        history_limit: 20,
+        cloud_request_limit: 1000,
+        save_history_enabled: true,
+      },
+      history: [],
+      actionLog: [],
+      cloudUsage: { requests_used: 0, total_units: 0 },
+    };
+
+    function loadStored() {
+      try {
+        const raw = localStorage.getItem(VERCEL_STORAGE_KEY);
+        if (!raw) return structuredClone(defaults);
+        const parsed = JSON.parse(raw);
+        return {
+          settings: { ...defaults.settings, ...(parsed.settings || {}) },
+          history: Array.isArray(parsed.history) ? parsed.history : [],
+          actionLog: Array.isArray(parsed.actionLog) ? parsed.actionLog : [],
+          cloudUsage: { ...defaults.cloudUsage, ...(parsed.cloudUsage || {}) },
+        };
+      } catch (_) {
+        return structuredClone(defaults);
+      }
+    }
+
+    const state = loadStored();
+    state.unlocked = localStorage.getItem(PREVIEW_UNLOCK_KEY) === "true";
+
+    function persist() {
+      try {
+        localStorage.setItem(
+          VERCEL_STORAGE_KEY,
+          JSON.stringify({
+            settings: state.settings,
+            history: state.history,
+            actionLog: state.actionLog,
+            cloudUsage: state.cloudUsage,
+          })
+        );
+      } catch (_) {}
+    }
+
+    function modelLabel() {
+      if (state.settings.ai_provider === "cloud") {
+        return "Cloud (" + (state.settings.cloud_model || "nvidia/nemotron-3.5-lightning-30b-a3b") + ")";
+      }
+      return "Offline Rules";
+    }
+
+    function pushLog(tool, status, result) {
+      state.actionLog.push({
+        timestamp: new Date().toISOString(),
+        tool,
+        status,
+        result,
+      });
+      persist();
+      window.quadrisOnEvent({ type: "action_log", entries: state.actionLog });
+    }
+
+    async function callVercelRpc(method, args = []) {
+      try {
+        const resp = await fetch(apiBase + "/api/call", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ method, args }),
+        });
+        let payload = null;
+        try {
+          payload = await resp.json();
+        } catch (_) {
+          return { ok: false, error: "Invalid server response (HTTP " + resp.status + ")." };
+        }
+        if (!resp.ok || !payload || !payload.ok) {
+          return { ok: false, error: (payload && payload.error) || "Request failed (HTTP " + resp.status + ")." };
+        }
+        return payload.result;
+      } catch (err) {
+        return {
+          ok: false,
+          error: "Could not reach Vercel API: " + (err && err.message ? err.message : "connection error"),
+        };
+      }
+    }
+
+    function buildUsageLimits() {
+      const hLimit = Math.max(1, Number(state.settings.history_limit || 20));
+      const hUsed = Math.min(hLimit, state.history.length);
+      const hUsedPct = Math.min(100, Number(((hUsed / hLimit) * 100).toFixed(1)));
+      const hRemPct = Number(Math.max(0, 100 - hUsedPct).toFixed(1));
+      const cLimit = Math.max(1, Number(state.settings.cloud_request_limit || 1000));
+      const cUsed = Number(state.cloudUsage.requests_used || 0);
+      const cUsedPct = Math.min(100, Number(((cUsed / cLimit) * 100).toFixed(1)));
+      const cRemPct = Number(Math.max(0, 100 - cUsedPct).toFixed(1));
+      return {
+        cloud: {
+          used: cUsed,
+          limit: cLimit,
+          remaining: Math.max(0, cLimit - cUsed),
+          used_pct: cUsedPct,
+          remaining_pct: cRemPct,
+          total_units: Number(state.cloudUsage.total_units || 0),
+          source: "local_budget",
+        },
+        history: {
+          used: hUsed,
+          limit: hLimit,
+          remaining: Math.max(0, hLimit - hUsed),
+          used_pct: hUsedPct,
+          remaining_pct: hRemPct,
+        },
+      };
+    }
+
+    return {
+      async get_initial_state() {
+        return {
+          unlocked: state.unlocked,
+          model_label: modelLabel(),
+          cloud_active: state.settings.ai_provider === "cloud",
+          status: "Ready",
+          save_history_enabled: state.settings.save_history_enabled,
+          action_log: state.unlocked ? state.actionLog : [],
+        };
+      },
+      async unlock_app(password) {
+        const res = await callVercelRpc("unlock_app", [password]);
+        if (res && res.ok) {
+          state.unlocked = true;
+          try {
+            localStorage.setItem(PREVIEW_UNLOCK_KEY, "true");
+          } catch (_) {}
+          window.quadrisOnEvent({ type: "auth", unlocked: true });
+          window.quadrisOnEvent({ type: "action_log", entries: state.actionLog });
+        }
+        return res;
+      },
+      async lock_app() {
+        browserMedia.stopAllMedia();
+        state.unlocked = false;
+        try {
+          localStorage.removeItem(PREVIEW_UNLOCK_KEY);
+        } catch (_) {}
+        window.quadrisOnEvent({ type: "auth", unlocked: false });
+        return { ok: true, unlocked: false };
+      },
+      async resolve_confirmation() {
+        return { ok: true };
+      },
+      async send_message(text) {
+        if (!state.unlocked) return { ok: false, error: "Locked. Enter your password first." };
+        const hLimit = Math.max(1, Number(state.settings.history_limit || 20));
+        const recentHistory = state.history
+          .slice(-hLimit)
+          .map((item) => ({ role: item.role, content: item.content }));
+        const res = await callVercelRpc("send_message", [text, recentHistory, state.settings]);
+        window.quadrisOnEvent({ type: "busy", busy: false });
+
+        if (!res || !res.ok) {
+          const errText = (res && (res.error || res.message)) || "Request failed.";
+          window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: errText, is_error: true });
+          window.quadrisOnEvent({ type: "status", status: "Error" });
+          return { ok: true };
+        }
+
+        if (Array.isArray(res.tool_events)) {
+          for (const evt of res.tool_events) {
+            pushLog(evt.tool || "tool", evt.status || "ok", evt.detail || "");
+          }
+        }
+        if (res.usage && Number(res.usage.requests_used || 0) > 0) {
+          state.cloudUsage.requests_used = Number(state.cloudUsage.requests_used || 0) + Number(res.usage.requests_used || 1);
+          state.cloudUsage.total_units = Number(state.cloudUsage.total_units || 0) + Number(res.usage.total_units || 0);
+        }
+        if (Array.isArray(res.action_urls)) {
+          for (const actionUrl of res.action_urls) {
+            openMobileOrWebTarget(actionUrl);
+          }
+        }
+        const replyText = String(res.reply || "");
+        if (state.settings.save_history_enabled) {
+          state.history.push({ timestamp: new Date().toISOString(), role: "user", content: text });
+          state.history.push({ timestamp: new Date().toISOString(), role: "assistant", content: replyText });
+          persist();
+        } else {
+          persist();
+        }
+        window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: replyText, is_error: false });
+        window.quadrisOnEvent({ type: "status", status: "Ready" });
+        return { ok: true };
+      },
+      async toggle_microphone() {
+        if (!state.unlocked) return { ok: false, error: "Locked." };
+        return browserMedia.toggleMic();
+      },
+      async stop_all() {
+        browserMedia.stopAllMedia();
+        window.quadrisOnEvent({ type: "confirm_close" });
+        window.quadrisOnEvent({ type: "busy", busy: false });
+        window.quadrisOnEvent({ type: "status", status: "Ready" });
+        return { ok: true };
+      },
+      async set_save_history(enabled) {
+        state.settings.save_history_enabled = Boolean(enabled);
+        persist();
+        return { ok: true };
+      },
+      async get_saved_history() {
+        return state.unlocked ? state.history : [];
+      },
+      async request_delete_history() {
+        const ok = await askLocalConfirm("Delete all saved conversation history?");
+        if (!ok) return { ok: false };
+        const count = state.history.length;
+        state.history = [];
+        persist();
+        window.quadrisOnEvent({
+          type: "chat_message",
+          sender: "Quadris",
+          text: "Deleted " + count + " saved message(s).",
+          is_error: false,
+        });
+        return { ok: true };
+      },
+      async get_settings() {
+        return {
+          ...state.settings,
+          cloud_key_configured: Boolean(pingInfo && pingInfo.cloud_key_configured) || Boolean(state.settings.session_api_key),
+          usage_limits: buildUsageLimits(),
+        };
+      },
+      async reset_cloud_usage() {
+        state.cloudUsage = { requests_used: 0, total_units: 0 };
+        persist();
+        return { ok: true, usage_limits: buildUsageLimits() };
+      },
+      async test_connection(payload) {
+        return callVercelRpc("test_connection", [payload]);
+      },
+      async save_settings_form(payload) {
+        Object.assign(state.settings, payload);
+        persist();
+        window.quadrisOnEvent({
+          type: "state",
+          model_label: modelLabel(),
+          cloud_active: state.settings.ai_provider === "cloud",
+          save_history_enabled: state.settings.save_history_enabled,
+        });
+        return { ok: true };
+      },
+      logDeviceScan(tool, status, detail) {
+        pushLog(tool, status, detail);
+      },
+    };
+  }
+
   const previewBridge = createPreviewBridge();
   let pythonWebBridge = null;
+  let vercelWebBridge = null;
 
   function hasPyWebView() {
     return Boolean(window.pywebview && window.pywebview.api);
@@ -890,6 +1343,7 @@
   function api() {
     if (hasPyWebView()) return window.pywebview.api;
     if (pythonWebBridge) return pythonWebBridge;
+    if (vercelWebBridge) return vercelWebBridge;
     return previewBridge;
   }
 
@@ -900,6 +1354,7 @@
       authError.textContent = "";
       authPasswordInput.value = "";
       chatInput.focus();
+      showDevicePromptIfFirstVisit();
     } else {
       authGate.classList.remove("hidden");
       appShell.classList.add("app-locked");
@@ -1074,8 +1529,8 @@
         }
         break;
       case "open_url":
-        if (event.url && /^https?:\/\/\S+$/i.test(String(event.url))) {
-          window.open(String(event.url), "_blank", "noopener,noreferrer");
+        if (event.url) {
+          openMobileOrWebTarget(event.url);
         }
         break;
       case "stt_text": {
@@ -1311,9 +1766,53 @@
     renderUsageLimits();
     setAllowedFolders.value = (data.allowed_folders || []).join("\n");
     setAllowedApps.value = data.allowed_apps_text || "";
+    if (setMobileApps) {
+      setMobileApps.value = data.allowed_mobile_apps_text || DEFAULT_MOBILE_APPS_TEXT;
+    }
+    refreshDeviceSummaryBox();
     setSaveHistory.checked = Boolean(data.save_history_enabled);
     setSettingsFeedback("", null);
     updateProviderFieldsVisibility();
+  }
+
+  if (devicesBtn) {
+    devicesBtn.addEventListener("click", () => {
+      if (deviceCheckModal) deviceCheckModal.classList.remove("hidden");
+    });
+  }
+
+  async function triggerDeviceCheckFromUi() {
+    if (deviceCheckModal) deviceCheckModal.classList.add("hidden");
+    const logHook = vercelWebBridge && typeof vercelWebBridge.logDeviceScan === "function"
+      ? vercelWebBridge.logDeviceScan
+      : null;
+    const result = await runMobileDeviceCheck(logHook);
+    appendMessage("Quadris", result.summaryLine, false);
+  }
+
+  if (deviceAllowBtn) {
+    deviceAllowBtn.addEventListener("click", triggerDeviceCheckFromUi);
+  }
+
+  if (deviceSkipBtn) {
+    deviceSkipBtn.addEventListener("click", () => {
+      try {
+        localStorage.setItem(DEVICE_CHECKED_KEY, "skipped");
+      } catch (_) {}
+      if (deviceCheckModal) deviceCheckModal.classList.add("hidden");
+    });
+  }
+
+  if (rescanDevicesBtn) {
+    rescanDevicesBtn.addEventListener("click", async () => {
+      rescanDevicesBtn.disabled = true;
+      try {
+        await triggerDeviceCheckFromUi();
+        setSettingsFeedback("Device check updated.", "ok");
+      } finally {
+        rescanDevicesBtn.disabled = false;
+      }
+    });
   }
 
   if (setCloudLimit) setCloudLimit.addEventListener("input", renderUsageLimits);
@@ -1365,6 +1864,7 @@
       cloud_request_limit: Number(setCloudLimit ? setCloudLimit.value : 1000),
       allowed_folders: setAllowedFolders.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean),
       allowed_apps_text: setAllowedApps.value,
+      allowed_mobile_apps_text: setMobileApps ? setMobileApps.value : DEFAULT_MOBILE_APPS_TEXT,
       save_history_enabled: Boolean(setSaveHistory.checked),
     };
     const pastedKey = setCloudApiKey ? setCloudApiKey.value.trim() : "";
@@ -1445,6 +1945,11 @@
           pythonWebBridge = createPythonWebBridge(base);
           return true;
         }
+        if (data && data.ok && data.mode === "vercel_web") {
+          lastPingError = "";
+          vercelWebBridge = createVercelWebBridge(base, data);
+          return true;
+        }
       } catch (err) {
         errors.push((base || "same-origin") + ": " + (err && err.message ? err.message : "unreachable"));
       }
@@ -1460,7 +1965,9 @@
       ? "Desktop Core"
       : pythonWebBridge
         ? "Connected"
-        : "Offline Preview";
+        : vercelWebBridge
+          ? "Vercel Cloud"
+          : "Offline Preview";
     try {
       const initial = await api().get_initial_state();
       if (!initial || initial.ok === false) return;
@@ -1478,7 +1985,7 @@
   }
 
   async function ensurePythonWebConnected() {
-    if (hasPyWebView() || pythonWebBridge) return true;
+    if (hasPyWebView() || pythonWebBridge || vercelWebBridge) return true;
     if (!backendSyncInFlight) {
       backendSyncInFlight = (async () => {
         const found = await detectPythonWebBackend();
@@ -1494,7 +2001,7 @@
   }
 
   async function initFrontend() {
-    if (!hasPyWebView() && !pythonWebBridge) {
+    if (!hasPyWebView() && !pythonWebBridge && !vercelWebBridge) {
       await detectPythonWebBackend();
     }
     await applyInitialStateFromBridge();

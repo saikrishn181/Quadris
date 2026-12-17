@@ -34,3 +34,11 @@ python main.py
   ```powershell
   pyinstaller --noconfirm --windowed --name Quadris --add-data "interface/web;interface/web" main.py
   ```
+
+## Deploy as Web & Mobile App on Vercel
+
+1. Push this repository to GitHub and import it in Vercel (Framework Preset: `Other`, Output Directory: `interface/web` from `vercel.json`).
+2. Add Environment Variables in Vercel Project Settings:
+   - `QUADRIS_CLOUD_API_KEY` = your NVIDIA (`nvapi-...`) or Gemini API key
+   - `QUADRIS_CLOUD_MODEL` = `nvidia/nemotron-3.5-lightning-30b-a3b`
+3. Open the deployed Vercel URL on your phone and tap **Add to Home Screen** to install the PWA. Note: mobile browsers allow checking browser hardware/permissions (microphone, audio devices, network) and opening registered mobile app links (`tel:`, `sms:`, `whatsapp`, `youtube`, etc.) plus custom links saved in Settings.
