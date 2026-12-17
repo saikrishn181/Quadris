@@ -189,6 +189,7 @@ class OllamaConnector(AIConnector):
 
 
 DEFAULT_CLOUD_ENDPOINT_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
+DEFAULT_OPENAI_ENDPOINT_BASE = "https://integrate.api.nvidia.com/v1"
 
 _JSON_TO_VERTEX_TYPES: dict[str, str] = {
     "string": "STRING",
@@ -280,8 +281,92 @@ def _to_vertex_contents(messages: list[dict[str, Any]]) -> tuple[dict[str, Any] 
     return system_instruction, contents
 
 
+def _to_openai_tools(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Convert Quadris tool definitions into OpenAI function tool schemas."""
+    formatted: list[dict[str, Any]] = []
+    for tool in tools:
+        name = str(tool.get("name", "")).strip()
+        if not name:
+            continue
+        raw_params = tool.get("parameters") or {}
+        properties: dict[str, dict[str, str]] = {}
+        required: list[str] = []
+        for param_name, spec in raw_params.items():
+            if not isinstance(spec, dict):
+                continue
+            raw_type = str(spec.get("type", "string")).strip().lower()
+            properties[str(param_name)] = {"type": raw_type or "string"}
+            if spec.get("required"):
+                required.append(str(param_name))
+
+        schema: dict[str, Any] = {"type": "object", "properties": properties}
+        if required:
+            schema["required"] = required
+        formatted.append(
+            {
+                "type": "function",
+                "function": {
+                    "name": name,
+                    "description": str(tool.get("description", "")),
+                    "parameters": schema,
+                },
+            }
+        )
+    return formatted
+
+
+def _to_openai_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Convert Quadris chat history into OpenAI chat/completions message objects."""
+    converted: list[dict[str, Any]] = []
+    call_counter = 0
+    last_call_id = "call_1"
+
+    for msg in messages:
+        role = str(msg.get("role", "user")).strip().lower()
+        content = str(msg.get("content", ""))
+
+        if role == "assistant":
+            tool_req = msg.get("tool_request")
+            if isinstance(tool_req, dict) and tool_req.get("name"):
+                call_counter += 1
+                last_call_id = f"call_{call_counter}"
+                converted.append(
+                    {
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [
+                            {
+                                "id": last_call_id,
+                                "type": "function",
+                                "function": {
+                                    "name": str(tool_req["name"]),
+                                    "arguments": json.dumps(dict(tool_req.get("arguments") or {})),
+                                },
+                            }
+                        ],
+                    }
+                )
+            else:
+                converted.append({"role": "assistant", "content": content})
+        elif role == "tool":
+            converted.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": last_call_id,
+                    "name": str(msg.get("name", "tool")),
+                    "content": content,
+                }
+            )
+        elif role in {"system", "user"}:
+            converted.append({"role": role, "content": content})
+        else:
+            converted.append({"role": "user", "content": content})
+
+    return converted
+
+
 class CloudConnector(AIConnector):
-    """Optional cloud model backend (Gemini generateContent API) reading API key from env only."""
+    """Optional cloud model backend (Gemini or OpenAI-compatible NIM) reading API key from env only."""
 
     def __init__(
         self,
@@ -294,12 +379,7 @@ class CloudConnector(AIConnector):
         """Configure CloudConnector without hardcoding or persisting secrets."""
         self.model = model.strip()
         self._explicit_api_key = api_key.strip() if isinstance(api_key, str) else ""
-        resolved_base = (
-            endpoint_base
-            or os.environ.get("QUADRIS_CLOUD_ENDPOINT")
-            or DEFAULT_CLOUD_ENDPOINT_BASE
-        )
-        self.endpoint_base = resolved_base.strip().rstrip("/")
+        self._explicit_endpoint = endpoint_base.strip().rstrip("/") if isinstance(endpoint_base, str) and endpoint_base.strip() else ""
         self.timeout_seconds = timeout_seconds
         self._urlopen = urlopen_fn or urllib.request.urlopen
 
@@ -313,43 +393,37 @@ class CloudConnector(AIConnector):
             )
         return key
 
-    def chat(
+    def _resolve_endpoint_and_protocol(self, api_key: str) -> tuple[str, bool]:
+        """Return (base_url, is_openai_compatible) based on endpoint override, key prefix, or model."""
+        configured_base = (
+            self._explicit_endpoint
+            or os.environ.get("QUADRIS_CLOUD_ENDPOINT", "").strip().rstrip("/")
+        )
+        if configured_base:
+            is_google = (
+                "generativelanguage.googleapis.com" in configured_base
+                or "aiplatform.googleapis.com" in configured_base
+            )
+            return configured_base, not is_google
+
+        if api_key.startswith(("nvapi-", "sk-")) or "/" in self.model:
+            return DEFAULT_OPENAI_ENDPOINT_BASE, True
+
+        return DEFAULT_CLOUD_ENDPOINT_BASE, False
+
+    def _post_json(
         self,
-        messages: list[dict[str, Any]],
-        tools: list[dict[str, Any]],
-    ) -> AIResponse:
-        """Call Vertex AI Express Mode generateContent and return text or a tool request."""
-        if not self.model:
-            raise ConnectorError("Cloud model name cannot be empty.")
-
-        api_key = self._resolve_api_key()
-        system_instruction, contents = _to_vertex_contents(messages)
-        if not contents:
-            contents = [{"role": "user", "parts": [{"text": "Hello"}]}]
-
-        body: dict[str, Any] = {
-            "contents": contents,
-            "generationConfig": {"temperature": 0.2},
-        }
-        if system_instruction is not None:
-            body["systemInstruction"] = system_instruction
-
-        declarations = _to_vertex_function_declarations(tools)
-        if declarations:
-            body["tools"] = [{"functionDeclarations": declarations}]
-            body["toolConfig"] = {"functionCallingConfig": {"mode": "AUTO"}}
-
-        url = f"{self.endpoint_base}/{self.model}:generateContent"
+        url: str,
+        headers: dict[str, str],
+        body: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Execute an HTTPS JSON POST request with consistent error mapping."""
         request = urllib.request.Request(
             url,
             data=json.dumps(body).encode("utf-8"),
-            headers={
-                "Content-Type": "application/json",
-                "x-goog-api-key": api_key,
-            },
+            headers=headers,
             method="POST",
         )
-
         try:
             with self._urlopen(request, timeout=self.timeout_seconds) as resp:
                 raw_bytes = resp.read()
@@ -357,7 +431,11 @@ class CloudConnector(AIConnector):
             detail = ""
             try:
                 err_payload = json.loads(exc.read().decode("utf-8", errors="replace"))
-                detail = str((err_payload.get("error") or {}).get("message") or "").strip()
+                err_obj = err_payload.get("error")
+                if isinstance(err_obj, dict):
+                    detail = str(err_obj.get("message") or "").strip()
+                elif err_payload.get("detail"):
+                    detail = str(err_payload["detail"]).strip()
             except Exception:
                 detail = ""
             if exc.code in {401, 403}:
@@ -366,7 +444,7 @@ class CloudConnector(AIConnector):
                 ) from exc
             if exc.code == 404:
                 raise ConnectorError(
-                    f"Cloud model '{self.model}' was not found on the configured Gemini API."
+                    f"Cloud model '{self.model}' was not found on the configured endpoint."
                 ) from exc
             if exc.code == 429:
                 raise ConnectorError("Cloud API rate limit or quota exceeded. Try again shortly.") from exc
@@ -385,6 +463,104 @@ class CloudConnector(AIConnector):
             parsed = json.loads(raw_bytes.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise ConnectorError(f"Cloud API returned invalid JSON: {exc}") from exc
+        if not isinstance(parsed, dict):
+            raise ConnectorError("Cloud API response must be a JSON object.")
+        return parsed
+
+    def _chat_openai_compatible(
+        self,
+        base_url: str,
+        api_key: str,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+    ) -> AIResponse:
+        """Call an OpenAI-compatible /chat/completions endpoint (such as NVIDIA NIM)."""
+        url = base_url if base_url.endswith("/chat/completions") else f"{base_url}/chat/completions"
+        oai_messages = _to_openai_messages(messages) or [{"role": "user", "content": "Hello"}]
+        body: dict[str, Any] = {
+            "model": self.model,
+            "messages": oai_messages,
+            "temperature": 0.2,
+            "max_tokens": 1024,
+        }
+        if self.model.startswith("nvidia/"):
+            body["chat_template_kwargs"] = {"enable_thinking": False}
+        oai_tools = _to_openai_tools(tools)
+        if oai_tools:
+            body["tools"] = oai_tools
+
+        parsed = self._post_json(
+            url=url,
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {api_key}",
+            },
+            body=body,
+        )
+
+        choices = parsed.get("choices") or []
+        if not choices or not isinstance(choices[0], dict):
+            raise ConnectorError("Cloud API returned no completion choices.")
+
+        message = choices[0].get("message") or {}
+        tool_calls = message.get("tool_calls") or []
+        if isinstance(tool_calls, list) and tool_calls:
+            fn_obj = (tool_calls[0] or {}).get("function") or {}
+            tool_name = str(fn_obj.get("name", "")).strip()
+            raw_args = fn_obj.get("arguments", "{}")
+            if isinstance(raw_args, dict):
+                args = dict(raw_args)
+            elif isinstance(raw_args, str):
+                cleaned_args = raw_args.strip() or "{}"
+                try:
+                    decoded = json.loads(cleaned_args)
+                except json.JSONDecodeError as exc:
+                    raise ConnectorError(f"Cloud API returned invalid tool JSON arguments: {exc}") from exc
+                if not isinstance(decoded, dict):
+                    raise ConnectorError("Cloud API tool arguments must decode to a JSON object.")
+                args = decoded
+            else:
+                args = {}
+            return AIResponse(tool_request=ToolRequest(name=tool_name, arguments=args))
+
+        content = message.get("content")
+        if isinstance(content, str) and content.strip():
+            return AIResponse(text=content.strip())
+
+        raise ConnectorError("Cloud API returned an empty response payload.")
+
+    def _chat_gemini(
+        self,
+        base_url: str,
+        api_key: str,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+    ) -> AIResponse:
+        """Call Google Gemini generateContent endpoint."""
+        system_instruction, contents = _to_vertex_contents(messages)
+        if not contents:
+            contents = [{"role": "user", "parts": [{"text": "Hello"}]}]
+
+        body: dict[str, Any] = {
+            "contents": contents,
+            "generationConfig": {"temperature": 0.2},
+        }
+        if system_instruction is not None:
+            body["systemInstruction"] = system_instruction
+
+        declarations = _to_vertex_function_declarations(tools)
+        if declarations:
+            body["tools"] = [{"functionDeclarations": declarations}]
+            body["toolConfig"] = {"functionCallingConfig": {"mode": "AUTO"}}
+
+        parsed = self._post_json(
+            url=f"{base_url}/{self.model}:generateContent",
+            headers={
+                "Content-Type": "application/json",
+                "x-goog-api-key": api_key,
+            },
+            body=body,
+        )
 
         candidates = parsed.get("candidates") or []
         if not candidates:
@@ -410,6 +586,21 @@ class CloudConnector(AIConnector):
             return AIResponse(text="\n".join(text_chunks))
 
         raise ConnectorError("Cloud API returned an empty response payload.")
+
+    def chat(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+    ) -> AIResponse:
+        """Call the configured Cloud API (Gemini or OpenAI-compatible) and return text or a tool request."""
+        if not self.model:
+            raise ConnectorError("Cloud model name cannot be empty.")
+
+        api_key = self._resolve_api_key()
+        base_url, is_openai = self._resolve_endpoint_and_protocol(api_key)
+        if is_openai:
+            return self._chat_openai_compatible(base_url, api_key, messages, tools)
+        return self._chat_gemini(base_url, api_key, messages, tools)
 
 
 def create_connector(settings: Settings) -> AIConnector:

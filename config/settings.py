@@ -194,7 +194,7 @@ def get_default_settings() -> Settings:
 
 def get_cloud_api_key() -> str:
     """Read the Cloud API key strictly from environment variables (never saved to disk)."""
-    for env_name in (DEFAULT_CLOUD_API_KEY_ENV, "VERTEX_API_KEY"):
+    for env_name in (DEFAULT_CLOUD_API_KEY_ENV, "NVIDIA_API_KEY", "VERTEX_API_KEY"):
         raw = os.environ.get(env_name, "").strip()
         if raw:
             return raw

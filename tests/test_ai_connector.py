@@ -221,3 +221,92 @@ class TestAIConnector(unittest.TestCase):
         with self.assertRaises(ConnectorError) as busy_ctx:
             busy_conn.chat(messages=[{"role": "user", "content": "hi"}], tools=[])
         self.assertIn("503", str(busy_ctx.exception))
+
+    def test_cloud_connector_openai_compatible_nvidia_nim(self) -> None:
+        """Verify OpenAI-compatible NVIDIA NIM requests, tool_calls, and tool_call_id pairing."""
+        captured: list[tuple[str, dict[str, str], dict[str, object]]] = []
+
+        def fake_nvidia_tool(req: object, timeout: int = 60) -> _FakeHTTPResponse:
+            body = json.loads(req.data.decode("utf-8"))
+            headers = {k.lower(): v for k, v in req.header_items()}
+            captured.append((req.full_url, headers, body))
+            return _FakeHTTPResponse(
+                {
+                    "choices": [
+                        {
+                            "message": {
+                                "role": "assistant",
+                                "content": None,
+                                "tool_calls": [
+                                    {
+                                        "id": "call_1",
+                                        "type": "function",
+                                        "function": {
+                                            "name": "open_website",
+                                            "arguments": '{"url": "https://github.com"}',
+                                        },
+                                    }
+                                ],
+                            }
+                        }
+                    ]
+                }
+            )
+
+        conn = CloudConnector(
+            model="nvidia/nemotron-3.5-lightning-30b-a3b",
+            urlopen_fn=fake_nvidia_tool,
+        )
+        with patch.dict(os.environ, {"QUADRIS_CLOUD_API_KEY": "nvapi-fake-test"}, clear=True):
+            reply = conn.chat(
+                messages=[
+                    {"role": "system", "content": "You are Quadris."},
+                    {"role": "user", "content": "Open github"},
+                    {
+                        "role": "assistant",
+                        "content": "",
+                        "tool_request": {"name": "web_search", "arguments": {"query": "github"}},
+                    },
+                    {"role": "tool", "name": "web_search", "content": "ok"},
+                ],
+                tools=[
+                    {
+                        "name": "open_website",
+                        "description": "Open website",
+                        "parameters": {"url": {"type": "string", "required": True}},
+                    }
+                ],
+            )
+
+        self.assertTrue(reply.is_tool_request)
+        self.assertEqual(
+            reply.tool_request,
+            ToolRequest(name="open_website", arguments={"url": "https://github.com"}),
+        )
+        sent_url, sent_headers, sent_body = captured[0]
+        self.assertEqual(sent_url, "https://integrate.api.nvidia.com/v1/chat/completions")
+        self.assertEqual(sent_headers.get("authorization"), "Bearer nvapi-fake-test")
+        self.assertEqual(sent_body["chat_template_kwargs"], {"enable_thinking": False})
+        self.assertEqual(sent_body["messages"][-1]["role"], "tool")
+        self.assertEqual(sent_body["messages"][-1]["tool_call_id"], "call_1")
+
+        bad_json_conn = CloudConnector(
+            model="nvidia/nemotron-3.5-lightning-30b-a3b",
+            api_key="nvapi-fake-test",
+            urlopen_fn=lambda req, timeout=60: _FakeHTTPResponse(
+                {
+                    "choices": [
+                        {
+                            "message": {
+                                "role": "assistant",
+                                "tool_calls": [
+                                    {"function": {"name": "open_website", "arguments": "{bad"}}
+                                ],
+                            }
+                        }
+                    ]
+                }
+            ),
+        )
+        with self.assertRaises(ConnectorError):
+            bad_json_conn.chat(messages=[{"role": "user", "content": "hi"}], tools=[])
