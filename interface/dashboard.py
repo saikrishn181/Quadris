@@ -6,6 +6,7 @@ from collections.abc import Callable
 from enum import Enum
 import json
 from pathlib import Path
+import re
 import threading
 import time
 from typing import Any
@@ -223,6 +224,51 @@ class QuadrisBridge:
         cleaned = user_text.strip() if isinstance(user_text, str) else ""
         if not cleaned:
             return {"ok": False, "error": ""}
+
+        lowered = re.sub(r"[.!?]+$", "", cleaned.lower()).strip()
+        if lowered in {
+            "open camera",
+            "turn on camera",
+            "turn on the camera",
+            "show camera",
+            "show my face",
+            "start camera",
+            "camera on",
+            "open webcam",
+        }:
+            if self._webcam.is_active:
+                self._emit({"type": "camera", "active": True, "mode": "frames"})
+                self._emit(
+                    {
+                        "type": "chat_message",
+                        "sender": "Quadris",
+                        "text": "Camera preview is already on.",
+                        "is_error": False,
+                    }
+                )
+                return {"ok": True, "camera_active": True}
+            return self.toggle_camera()
+
+        if lowered in {
+            "close camera",
+            "turn off camera",
+            "turn off the camera",
+            "stop camera",
+            "camera off",
+            "hide camera",
+        }:
+            if not self._webcam.is_active:
+                self._emit({"type": "camera", "active": False})
+                self._emit(
+                    {
+                        "type": "chat_message",
+                        "sender": "Quadris",
+                        "text": "Camera is already off.",
+                        "is_error": False,
+                    }
+                )
+                return {"ok": True, "camera_active": False}
+            return self.toggle_camera()
 
         with self._lock:
             if self._busy:
@@ -475,7 +521,6 @@ class QuadrisBridge:
 
         try:
             self._webcam.start()
-            obs = self._webcam.describe_current_expression()
         except WebcamError as exc:
             self._camera_preview_stop.set()
             self._webcam.stop()
@@ -494,19 +539,28 @@ class QuadrisBridge:
             return
 
         self._camera_preview_stop.clear()
-        self._action_log.record("describe_webcam_expression", {}, True, "ok", obs.description)
         self._emit({"type": "camera", "active": True, "mode": "frames"})
-        self._emit({"type": "camera_cue", "text": obs.description})
+        threading.Thread(target=self._camera_preview_loop, daemon=True).start()
+
+        try:
+            obs = self._webcam.describe_current_expression()
+            cue_text = obs.description
+            status = "ok"
+        except WebcamError as exc:
+            cue_text = f"Live preview active (expression check unavailable: {exc})"
+            status = "ok"
+
+        self._action_log.record("describe_webcam_expression", {}, True, status, cue_text)
+        self._emit({"type": "camera_cue", "text": cue_text})
         self._emit({"type": "action_log", "entries": self._action_log.recent(limit=50)})
         self._emit(
             {
                 "type": "chat_message",
                 "sender": "Quadris",
-                "text": obs.description,
+                "text": cue_text,
                 "is_error": False,
             }
         )
-        threading.Thread(target=self._camera_preview_loop, daemon=True).start()
 
     def stop_all(self) -> dict[str, Any]:
         """Cancel speech, active recording, active webcam, pending confirmations, and turns."""

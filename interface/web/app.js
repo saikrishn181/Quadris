@@ -390,6 +390,31 @@
             window.open(url, "_blank", "noopener,noreferrer");
             pushLog("open_website", "ok", "Opened website " + url);
             reply = "Opened website " + url + ".";
+          } else if (
+            /^(?:open\s+camera|turn\s+on(?:\s+the)?\s+camera|show\s+camera|show\s+my\s+face|start\s+camera|camera\s+on|open\s+webcam)[.!?]*$/i.test(
+              cleaned
+            )
+          ) {
+            window.quadrisOnEvent({ type: "busy", busy: false });
+            window.quadrisOnEvent({ type: "status", status: "Ready" });
+            if (state.cameraActive) {
+              reply = "Camera preview is already active in the top-right window.";
+            } else {
+              await this.toggle_camera();
+              return;
+            }
+          } else if (
+            /^(?:close\s+camera|turn\s+off(?:\s+the)?\s+camera|stop\s+camera|camera\s+off|hide\s+camera)[.!?]*$/i.test(
+              cleaned
+            )
+          ) {
+            if (state.cameraActive) {
+              stopBrowserCamera();
+              pushLog("webcam_off", "ok", "Turned camera off.");
+              reply = "Turned camera off.";
+            } else {
+              reply = "Camera is already off.";
+            }
           } else if (openMatch) {
             const target = openMatch[1].trim();
             const appName = matchPreviewApp(target);
@@ -601,10 +626,18 @@
           return { ok: false, camera_active: false, error: msg };
         }
         try {
-          const stream = await navigator.mediaDevices.getUserMedia({
-            video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
-            audio: false,
-          });
+          let stream;
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({
+              video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
+              audio: false,
+            });
+          } catch (_) {
+            stream = await navigator.mediaDevices.getUserMedia({
+              video: true,
+              audio: false,
+            });
+          }
           state.mediaStream = stream;
           state.cameraActive = true;
           pushLog("describe_webcam_expression", "ok", "Live camera preview started (nothing recorded).");
@@ -612,12 +645,12 @@
           window.quadrisOnEvent({ type: "camera_stream", stream });
           window.quadrisOnEvent({
             type: "camera_cue",
-            text: "Live face preview active (nothing recorded)",
+            text: "Center face in frame — nothing recorded",
           });
           window.quadrisOnEvent({
             type: "chat_message",
             sender: "Quadris",
-            text: "Live camera preview started. Visible expressions via MediaPipe run when launching desktop python main.py.",
+            text: "Camera preview opened in the small HUD screen (nothing recorded).",
             is_error: false,
           });
           return { ok: true, camera_active: true };
@@ -914,11 +947,26 @@
       }
       case "camera_stream":
         if (cameraVideo) {
+          cameraVideo.muted = true;
+          cameraVideo.playsInline = true;
+          cameraVideo.setAttribute("muted", "");
+          cameraVideo.setAttribute("playsinline", "");
           cameraVideo.srcObject = event.stream || null;
           if (event.stream) {
             cameraVideo.classList.remove("hidden");
             if (cameraFrameImg) cameraFrameImg.classList.add("hidden");
             if (cameraFeedPlaceholder) cameraFeedPlaceholder.classList.add("hidden");
+            cameraVideo.onloadedmetadata = () => {
+              cameraVideo.play().catch(() => {});
+              if (cameraCueLabel && cameraVideo.videoWidth > 0) {
+                cameraCueLabel.textContent =
+                  "Live " +
+                  cameraVideo.videoWidth +
+                  "x" +
+                  cameraVideo.videoHeight +
+                  " preview — check face framing";
+              }
+            };
             cameraVideo.play().catch(() => {});
           }
         }

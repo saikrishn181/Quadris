@@ -17,7 +17,7 @@ from safety.action_log import ActionLog
 from voice.recorder import PushToTalkRecorder, SAMPLE_RATE_HZ
 from voice.speech_to_text import SpeechToTextEngine
 from voice.text_to_speech import SpeechSpeaker
-from vision.webcam import WebcamController, WebcamObservation
+from vision.webcam import WebcamController, WebcamError, WebcamObservation
 
 
 class _FakeSpeaker(SpeechSpeaker):
@@ -292,4 +292,40 @@ class TestDashboard(unittest.TestCase):
             self.assertTrue(res["ok"])
             self.assertIn("smiling", res["description"])
             self.assertTrue(any(e.get("type") == "camera_cue" for e in events))
+            bridge.stop_all()
+
+    def test_camera_preview_stays_active_even_if_expression_model_unavailable(self) -> None:
+        """Verify live camera preview stays on if start() works even when expression check fails."""
+        class _PreviewOnlyWebcam(_FakeWebcam):
+            def describe_current_expression(self) -> WebcamObservation:
+                raise WebcamError("Offline model unavailable")
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            db_path = Path(tmp_dir) / "quadris.db"
+            settings = Settings(allowed_folders=[tmp_dir], voice_muted=True, device_authorized=True)
+            events: list[dict[str, object]] = []
+            cam_done = threading.Event()
+            webcam = _PreviewOnlyWebcam()
+
+            bridge = QuadrisBridge(
+                settings=settings,
+                brain=Brain(connector=MockConnector(), settings=settings, db_path=db_path),
+                action_log=ActionLog(db_path=db_path),
+                speaker=_FakeSpeaker(),
+                webcam=webcam,
+                db_path=db_path,
+            )
+
+            def on_event(event: dict[str, object]) -> None:
+                events.append(event)
+                if event.get("type") == "confirm_request":
+                    bridge.resolve_confirmation(int(event["confirm_id"]), True)
+                if event.get("type") == "chat_message" and "Live preview active" in str(event.get("text")):
+                    cam_done.set()
+
+            bridge._emit_override = on_event
+            bridge.send_message("open camera")
+            self.assertTrue(cam_done.wait(timeout=3.0))
+            self.assertTrue(webcam.is_active)
+            self.assertTrue(any(e.get("type") == "camera" and e.get("active") is True for e in events))
             bridge.stop_all()

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-eval'; img-src 'self' data:; connect-src 'none';" />
   <title>QUADRIS // OS Assistant</title>
-  <link rel="stylesheet" href="styles.css?v=5" />
+  <link rel="stylesheet" href="styles.css?v=6" />
 </head>
 <body>
   <div class="hud-grid" aria-hidden="true"></div>
@@ -109,6 +109,7 @@
           <div class="camera-feed-wrap">
             <video id="camera-video" class="camera-feed hidden" autoplay playsinline muted></video>
             <img id="camera-frame-img" class="camera-feed hidden" alt="Live camera preview" />
+            <div class="camera-reticle" aria-hidden="true"></div>
             <div id="camera-feed-placeholder" class="camera-feed-placeholder">Starting camera...</div>
           </div>
           <div id="camera-cue-label" class="camera-cue-label">RAM preview active — nothing recorded</div>
@@ -270,6 +271,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=6"></script>
+  <script src="app.js?v=7"></script>
 </body>
 </html>
