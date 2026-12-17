@@ -39,6 +39,9 @@ class TestPermissions(unittest.TestCase):
         self.assertTrue(is_tool_allowed("open_website"))
         self.assertTrue(is_tool_allowed("search_files"))
         self.assertTrue(is_tool_allowed("create_folder"))
+        self.assertTrue(is_tool_allowed("create_note"))
+        self.assertTrue(is_tool_allowed("draft_email"))
+        self.assertTrue(is_tool_allowed("scan_device_programs"))
         self.assertTrue(is_tool_allowed("web_search"))
 
         self.assertFalse(is_tool_allowed("delete_file"))
@@ -121,8 +124,11 @@ class TestPermissions(unittest.TestCase):
             self.assertFalse(ok)
 
     def test_confirmation_policy(self) -> None:
-        """Verify create_folder requires confirmation while read/launch tools do not."""
+        """Verify state-changing/scan tools require confirmation while read/launch tools do not."""
         self.assertTrue(requires_confirmation("create_folder", {"path": "Documents/New"}))
+        self.assertTrue(requires_confirmation("create_note", {"title": "List", "content": "Items"}))
+        self.assertTrue(requires_confirmation("scan_device_programs", {}))
+        self.assertFalse(requires_confirmation("draft_email", {"body": "Hello"}))
         self.assertFalse(requires_confirmation("open_application", {"name": "Notepad"}))
         self.assertFalse(requires_confirmation("open_website", {"url": "https://github.com"}))
         self.assertFalse(requires_confirmation("search_files", {"query": "notes"}))

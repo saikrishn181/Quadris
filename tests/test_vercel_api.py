@@ -61,3 +61,24 @@ class TestVercelAPI(unittest.TestCase):
             _, chat_res = handle_vercel_rpc("send_message", ["hello", [], {"ai_provider": "cloud"}])
         self.assertTrue(chat_res["result"]["ok"])
         self.assertEqual(chat_res["result"]["reply"], "Hello from Vercel backend!")
+
+    def test_vercel_email_draft_and_note_creation(self) -> None:
+        """Verify Vercel API builds Gmail draft URLs and returns downloadable note payloads."""
+        _, mail_res = handle_vercel_rpc(
+            "send_message",
+            ["Open Gmail and draft a mail to sam@example.com saying Hello Sam", [], {}],
+        )
+        self.assertTrue(mail_res["result"]["ok"])
+        self.assertTrue(mail_res["result"]["action_urls"][0].startswith("https://mail.google.com/mail/"))
+
+        _, note_res = handle_vercel_rpc(
+            "send_message",
+            [
+                "Open Notes app and create a note: vegetable list: 1 kg tomatoes, 1 kg brinjal, 1 kg bottle gourd",
+                [],
+                {},
+            ],
+        )
+        self.assertTrue(note_res["result"]["ok"])
+        self.assertEqual(len(note_res["result"]["created_notes"]), 1)
+        self.assertIn("1 kg brinjal", note_res["result"]["created_notes"][0]["content"])

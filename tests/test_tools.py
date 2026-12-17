@@ -30,6 +30,9 @@ class TestTools(unittest.TestCase):
                 "open_website",
                 "search_files",
                 "create_folder",
+                "create_note",
+                "draft_email",
+                "scan_device_programs",
                 "web_search",
             },
         )
@@ -93,6 +96,28 @@ class TestTools(unittest.TestCase):
 
         self.assertIsNone(match_rule_command("open powershell", settings))
         self.assertIsNone(match_rule_command("open powershell.exe", settings))
+
+        email_req = match_rule_command(
+            "Open Gmail and draft a mail to alice@example.com saying Hi Alice",
+            settings,
+        )
+        self.assertIsNotNone(email_req)
+        self.assertEqual(email_req.name, "draft_email")
+        self.assertEqual(email_req.arguments["to"], "alice@example.com")
+        self.assertEqual(email_req.arguments["body"], "Hi Alice")
+
+        note_req = match_rule_command(
+            "Open Notepad and create a note: vegetable list: 1 kg tomatoes, 1 kg brinjal, 1 kg bottle gourd",
+            settings,
+        )
+        self.assertIsNotNone(note_req)
+        self.assertEqual(note_req.name, "create_note")
+        self.assertEqual(note_req.arguments["title"], "vegetable list")
+        self.assertIn("1 kg tomatoes", note_req.arguments["content"])
+
+        scan_req = match_rule_command("scan installed programs", settings)
+        self.assertIsNotNone(scan_req)
+        self.assertEqual(scan_req.name, "scan_device_programs")
 
     def test_cancel_prevents_execution_and_logs_cancellation(self) -> None:
         """Verify cancelling confirmation stops execution and records the cancellation."""

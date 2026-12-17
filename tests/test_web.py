@@ -5,8 +5,10 @@ from __future__ import annotations
 import unittest
 
 from computer.web import (
+    build_email_draft_url,
     build_search_url,
     build_site_search_url,
+    draft_email,
     normalize_website_url,
     open_website,
     resolve_mobile_app_target,
@@ -100,3 +102,34 @@ class TestWeb(unittest.TestCase):
         self.assertIsNone(
             resolve_mobile_app_target("Evil", {"Evil": "javascript:alert(1)"})
         )
+
+    def test_build_and_open_email_draft(self) -> None:
+        """Verify Gmail and mailto draft URL builders validate and open cleanly."""
+        gmail_url = build_email_draft_url(
+            to="alice@example.com",
+            subject="Meeting",
+            body="Running 10 minutes late",
+            provider="gmail",
+        )
+        self.assertIn("mail.google.com/mail/", gmail_url)
+        self.assertIn("alice%40example.com", gmail_url)
+
+        mailto_url = build_email_draft_url(
+            to="bob@example.com",
+            subject="Hello",
+            body="Hi Bob",
+            provider="mailto",
+        )
+        self.assertTrue(mailto_url.startswith("mailto:bob@example.com?"))
+
+        opened: list[str] = []
+        res = draft_email(
+            to="alice@example.com",
+            body="Hello",
+            opener=lambda u: opened.append(u) or True,
+        )
+        self.assertTrue(res["ok"])
+        self.assertEqual(len(opened), 1)
+
+        bad_res = draft_email(to="bad\nemail", body="Hi", opener=lambda u: True)
+        self.assertFalse(bad_res["ok"])

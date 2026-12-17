@@ -437,6 +437,28 @@
     return { profile, summaryLine };
   }
 
+  function shareOrDownloadNote(title, content) {
+    const cleanTitle = String(title || "Quadris Note").trim() || "Quadris Note";
+    const cleanBody = String(content || "").trim();
+    if (!cleanBody) return;
+    if (navigator.share) {
+      navigator.share({ title: cleanTitle, text: `${cleanTitle}\n\n${cleanBody}` }).catch(() => {});
+      return;
+    }
+    try {
+      const safeName = cleanTitle.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^[._]+|[._]+$/g, "") || "quadris_note";
+      const blob = new Blob([`${cleanTitle}\n\n${cleanBody}\n`], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = safeName + ".txt";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch (_) {}
+  }
+
   function showDevicePromptIfFirstVisit() {
     if (hasPyWebView() || !deviceCheckModal) return;
     try {
@@ -1255,6 +1277,11 @@
             openMobileOrWebTarget(actionUrl);
           }
         }
+        if (Array.isArray(res.created_notes)) {
+          for (const note of res.created_notes) {
+            shareOrDownloadNote(note.title, note.content);
+          }
+        }
         const replyText = String(res.reply || "");
         if (state.settings.save_history_enabled) {
           state.history.push({ timestamp: new Date().toISOString(), role: "user", content: text });
@@ -1532,6 +1559,9 @@
         if (event.url) {
           openMobileOrWebTarget(event.url);
         }
+        break;
+      case "note_created":
+        shareOrDownloadNote(event.title, event.content);
         break;
       case "stt_text": {
         const existing = chatInput.value.trim();

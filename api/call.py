@@ -13,7 +13,12 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from computer.web import build_search_url, normalize_website_url, resolve_mobile_app_target
+from computer.web import (
+    build_email_draft_url,
+    build_search_url,
+    normalize_website_url,
+    resolve_mobile_app_target,
+)
 from config.settings import DEFAULT_CLOUD_MODEL, Settings, SettingsError, get_cloud_api_key
 from core.ai_connector import CloudConnector, ConnectorError, create_connector
 from core.brain import Brain
@@ -29,6 +34,8 @@ VERCEL_TOOLS: list[dict[str, Any]] = [
     for item in (
         get_tool_spec("open_website"),
         get_tool_spec("web_search"),
+        get_tool_spec("draft_email"),
+        get_tool_spec("create_note"),
     )
     if item is not None
 ] + [
@@ -134,9 +141,69 @@ def handle_vercel_rpc(method: str, args: list[Any]) -> tuple[HTTPStatus, dict[st
         custom_apps = _parse_mobile_apps_setting(settings_payload.get("allowed_mobile_apps_text"))
         action_urls: list[str] = []
         tool_events: list[dict[str, str]] = []
+        created_notes: list[dict[str, str]] = []
 
         mobile_match = _extract_mobile_open_target(text, custom_apps)
         rule_req = match_rule_command(text, settings)
+
+        if rule_req is not None and rule_req.name == "scan_device_programs":
+            msg = (
+                "Web browsers cannot list private apps installed on mobile phones. "
+                "Use the Devices button for browser hardware checks, or run python main.py on Windows to scan installed PC programs."
+            )
+            tool_events.append({"tool": "scan_device_programs", "status": "blocked", "detail": msg})
+            return HTTPStatus.OK, {
+                "ok": True,
+                "result": {
+                    "ok": True,
+                    "reply": msg,
+                    "action_urls": [],
+                    "tool_events": tool_events,
+                    "created_notes": [],
+                    "usage": None,
+                },
+            }
+
+        if rule_req is not None and rule_req.name == "draft_email":
+            try:
+                draft_url = build_email_draft_url(
+                    to=str(rule_req.arguments.get("to", "")),
+                    subject=str(rule_req.arguments.get("subject", "Draft")),
+                    body=str(rule_req.arguments.get("body", "")),
+                    provider=str(rule_req.arguments.get("provider", "gmail")),
+                )
+            except ValueError as exc:
+                return HTTPStatus.OK, {"ok": True, "result": {"ok": False, "error": str(exc)}}
+            action_urls.append(draft_url)
+            tool_events.append({"tool": "draft_email", "status": "ok", "detail": f"Prepared email draft ({draft_url})"})
+            return HTTPStatus.OK, {
+                "ok": True,
+                "result": {
+                    "ok": True,
+                    "reply": "Opened pre-filled email draft in Gmail.",
+                    "action_urls": action_urls,
+                    "tool_events": tool_events,
+                    "created_notes": [],
+                    "usage": None,
+                },
+            }
+
+        if rule_req is not None and rule_req.name == "create_note":
+            note_title = str(rule_req.arguments.get("title", "Quadris Note"))
+            note_content = str(rule_req.arguments.get("content", ""))
+            created_notes.append({"title": note_title, "content": note_content})
+            tool_events.append({"tool": "create_note", "status": "ok", "detail": f"Prepared note '{note_title}'"})
+            return HTTPStatus.OK, {
+                "ok": True,
+                "result": {
+                    "ok": True,
+                    "reply": f"Created note '{note_title}':\n\n{note_content}",
+                    "action_urls": [],
+                    "tool_events": tool_events,
+                    "created_notes": created_notes,
+                    "usage": None,
+                },
+            }
 
         if mobile_match is not None and (rule_req is None or rule_req.name == "open_application"):
             app_label, target_url = mobile_match
@@ -197,6 +264,34 @@ def handle_vercel_rpc(method: str, args: list[Any]) -> tuple[HTTPStatus, dict[st
                 tool_events.append({"tool": "open_mobile_app", "status": "ok", "detail": f"Opened {app_name} ({resolved})"})
                 return {"ok": True, "url": resolved, "message": f"Opening {app_name} ({resolved})."}
 
+            if tool_name == "draft_email":
+                try:
+                    url = build_email_draft_url(
+                        to=str(arguments.get("to", "")),
+                        subject=str(arguments.get("subject", "Draft")),
+                        body=str(arguments.get("body", "")),
+                        provider=str(arguments.get("provider", "gmail")),
+                    )
+                except ValueError as exc:
+                    return {"ok": False, "error": str(exc)}
+                action_urls.append(url)
+                tool_events.append({"tool": "draft_email", "status": "ok", "detail": f"Opened email draft ({url})"})
+                return {"ok": True, "url": url, "message": "Opened email draft."}
+
+            if tool_name == "create_note":
+                note_title = str(arguments.get("title", "Quadris Note")).strip() or "Quadris Note"
+                note_content = str(arguments.get("content", "")).strip()
+                if not note_content:
+                    return {"ok": False, "error": "Note content cannot be empty."}
+                created_notes.append({"title": note_title, "content": note_content})
+                tool_events.append({"tool": "create_note", "status": "ok", "detail": f"Created note '{note_title}'"})
+                return {
+                    "ok": True,
+                    "title": note_title,
+                    "content": note_content,
+                    "message": f"Created note '{note_title}': {note_content}",
+                }
+
             detail = f"Tool '{tool_name}' is not available in cloud web mode."
             tool_events.append({"tool": tool_name, "status": "blocked", "detail": detail})
             return {"ok": False, "error": detail}
@@ -212,10 +307,10 @@ def handle_vercel_rpc(method: str, args: list[Any]) -> tuple[HTTPStatus, dict[st
             tools=VERCEL_TOOLS,
             safety_checker=lambda name, args_dict, cfg: (
                 (True, "Allowed web/mobile tool.")
-                if name in {"open_website", "web_search", "open_mobile_app"}
+                if name in {"open_website", "web_search", "open_mobile_app", "draft_email", "create_note"}
                 else (False, f"Tool '{name}' requires desktop mode.")
             ),
-            confirm_fn=lambda name, args_dict: False,
+            confirm_fn=lambda name, args_dict: name == "create_note",
             tool_executor=execute_vercel_tool,
         )
         safe_history = [
@@ -237,6 +332,7 @@ def handle_vercel_rpc(method: str, args: list[Any]) -> tuple[HTTPStatus, dict[st
                 "reply": reply.text,
                 "action_urls": action_urls,
                 "tool_events": tool_events,
+                "created_notes": created_notes,
                 "usage": usage,
             },
         }

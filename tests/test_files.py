@@ -7,7 +7,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from computer.files import MAX_SEARCH_RESULTS, create_folder, find_files, search_files
+from computer.files import MAX_SEARCH_RESULTS, create_folder, create_note, find_files, search_files
 from config.settings import Settings
 
 
@@ -64,3 +64,21 @@ class TestFiles(unittest.TestCase):
             traversal = create_folder(str(allowed) + "/../Outside/Bad2", settings=settings)
             self.assertFalse(traversal["ok"])
             self.assertFalse((outside / "Bad2").exists())
+
+    def test_create_note_writes_file_inside_allowed_folder(self) -> None:
+        """Verify create_note writes a sanitized .txt note inside allowed_folders cleanly."""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            allowed = Path(tmp_dir) / "Documents"
+            allowed.mkdir()
+            settings = Settings(allowed_folders=[str(allowed)])
+            res = create_note(
+                title="Vegetable list",
+                content="1 kg tomatoes, 1 kg brinjal, 1 kg bottle gourd",
+                open_in_app=False,
+                settings=settings,
+            )
+            self.assertTrue(res["ok"])
+            note_path = Path(res["path"])
+            self.assertTrue(note_path.is_file())
+            text = note_path.read_text(encoding="utf-8")
+            self.assertIn("1 kg tomatoes, 1 kg brinjal, 1 kg bottle gourd", text)

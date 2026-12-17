@@ -113,3 +113,62 @@ def create_folder(
         "created": True,
         "message": f"Created folder: {resolved}",
     }
+
+
+def create_note(
+    title: str,
+    content: str,
+    open_in_app: bool = True,
+    settings: Settings | None = None,
+    launcher: Any | None = None,
+) -> dict[str, Any]:
+    """Save a UTF-8 .txt note inside allowed_folders and optionally open it in Notepad."""
+    import re
+    import subprocess
+    from computer.apps import _find_installed_executable, resolve_app_executable
+
+    clean_title = title.strip() if isinstance(title, str) else ""
+    clean_content = content.strip() if isinstance(content, str) else ""
+    if not clean_title or not clean_content:
+        return {"ok": False, "error": "Note title and content must be non-empty."}
+
+    active_settings = settings or Settings()
+    if not active_settings.allowed_folders:
+        return {"ok": False, "error": "No allowed folders configured for saving notes."}
+
+    safe_slug = re.sub(r"[^A-Za-z0-9._-]+", "_", clean_title).strip("._") or "quadris_note"
+    if not safe_slug.lower().endswith(".txt"):
+        safe_slug = f"{safe_slug}.txt"
+
+    base_folder = Path(active_settings.allowed_folders[0]).expanduser()
+    resolved, reason = resolve_safe_path(base_folder / safe_slug, active_settings.allowed_folders)
+    if resolved is None:
+        return {"ok": False, "error": reason}
+
+    try:
+        resolved.parent.mkdir(parents=True, exist_ok=True)
+        resolved.write_text(f"{clean_title}\n\n{clean_content}\n", encoding="utf-8")
+    except OSError as exc:
+        return {"ok": False, "error": f"Could not save note '{resolved}': {exc}"}
+
+    opened_with = ""
+    if open_in_app:
+        notepad_exe = resolve_app_executable("Notepad", active_settings.allowed_apps)
+        exe_path = _find_installed_executable(notepad_exe) if notepad_exe else None
+        if exe_path:
+            launch_fn = launcher or (lambda cmd: subprocess.Popen(cmd, shell=False))
+            try:
+                launch_fn([exe_path, str(resolved)])
+                opened_with = "Notepad"
+            except OSError:
+                opened_with = ""
+
+    suffix = f" and opened in {opened_with}" if opened_with else ""
+    return {
+        "ok": True,
+        "path": str(resolved),
+        "title": clean_title,
+        "content": clean_content,
+        "opened_with": opened_with,
+        "message": f"Saved note to {resolved}{suffix}.",
+    }

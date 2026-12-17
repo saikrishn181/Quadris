@@ -11,7 +11,7 @@ import threading
 from typing import Any
 
 from config.settings import Settings, SettingsError, get_cloud_api_key
-from computer.web import build_search_url, normalize_website_url
+from computer.web import build_email_draft_url, build_search_url, normalize_website_url
 from core.ai_connector import create_connector
 from core.brain import Brain, BrainReply
 from interface.settings import (
@@ -53,6 +53,13 @@ def format_confirmation_text(tool_name: str, arguments: dict[str, Any]) -> str:
     """Format an exact, plain-English action summary for confirmation."""
     if tool_name == "create_folder":
         return f"Allow Quadris to create this folder?\n\nPath: {arguments.get('path', '')}"
+    if tool_name == "create_note":
+        return (
+            f"Allow Quadris to save this note inside your allowed folder?\n\n"
+            f"Title: {arguments.get('title', 'Quadris Note')}\nContent: {arguments.get('content', '')}"
+        )
+    if tool_name == "scan_device_programs":
+        return "Allow Quadris to scan installed desktop programs and audio devices on this PC?"
     args_preview = ", ".join(f"{k}={v!r}" for k, v in arguments.items())
     return f"Allow Quadris to run '{tool_name}'?\n\nArguments: {args_preview or '(none)'}"
 
@@ -144,7 +151,29 @@ class QuadrisBridge:
                 "message": f"Opened web search for '{str(arguments.get('query', '')).strip()}' in your browser.",
             }
 
-        return self._brain._execute_default_handler(tool_name, arguments)
+        if tool_name == "draft_email":
+            try:
+                url = build_email_draft_url(
+                    to=str(arguments.get("to", "")),
+                    subject=str(arguments.get("subject", "Draft")),
+                    body=str(arguments.get("body", "")),
+                    provider=str(arguments.get("provider", "gmail")),
+                )
+            except ValueError as exc:
+                return {"ok": False, "error": str(exc)}
+            self._emit({"type": "open_url", "url": url})
+            return {"ok": True, "url": url, "message": "Opened email draft in your browser."}
+
+        result = self._brain._execute_default_handler(tool_name, arguments)
+        if tool_name == "create_note" and result.get("ok"):
+            self._emit(
+                {
+                    "type": "note_created",
+                    "title": str(result.get("title", "Quadris Note")),
+                    "content": str(result.get("content", "")),
+                }
+            )
+        return result
 
     def _emit(self, payload: dict[str, Any]) -> None:
         """Push a JSON event to the frontend JS handler or test observer."""

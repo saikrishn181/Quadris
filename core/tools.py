@@ -7,9 +7,11 @@ import re
 from typing import Any
 
 from computer.apps import open_application
-from computer.files import create_folder, search_files
+from computer.files import create_folder, create_note, search_files
+from computer.system_scan import scan_device_summary
 from computer.web import (
     build_site_search_url,
+    draft_email,
     normalize_website_url,
     open_website,
     resolve_website_shortcut,
@@ -71,6 +73,33 @@ _APPROVED_TOOLS: list[dict[str, Any]] = [
         },
         "needs_confirmation": False,
     },
+    {
+        "name": "draft_email",
+        "description": "Open a pre-filled email draft in Gmail or mailto without sending it.",
+        "parameters": {
+            "to": {"type": "string", "required": False},
+            "subject": {"type": "string", "required": False},
+            "body": {"type": "string", "required": True},
+            "provider": {"type": "string", "required": False},
+        },
+        "needs_confirmation": False,
+    },
+    {
+        "name": "create_note",
+        "description": "Create a .txt note inside an allowed folder and optionally open it in Notepad (requires confirmation).",
+        "parameters": {
+            "title": {"type": "string", "required": True},
+            "content": {"type": "string", "required": True},
+            "open_in_app": {"type": "boolean", "required": False},
+        },
+        "needs_confirmation": True,
+    },
+    {
+        "name": "scan_device_programs",
+        "description": "Ask permission and list installed desktop programs and audio hardware devices on this computer.",
+        "parameters": {},
+        "needs_confirmation": True,
+    },
 ]
 
 
@@ -88,7 +117,7 @@ def get_tool_spec(tool_name: str) -> dict[str, Any] | None:
 
 
 def get_default_handlers() -> dict[str, ToolHandler]:
-    """Return default approved v1 tool handlers."""
+    """Return default approved tool handlers."""
     return {
         "open_application": lambda args, cfg: open_application(args["name"], settings=cfg),
         "open_website": lambda args, cfg: open_website(args["url"]),
@@ -96,6 +125,19 @@ def get_default_handlers() -> dict[str, ToolHandler]:
             args["query"], cfg.allowed_folders, max_results=MAX_SEARCH_RESULTS
         ),
         "create_folder": lambda args, cfg: create_folder(args["path"], settings=cfg),
+        "create_note": lambda args, cfg: create_note(
+            title=args["title"],
+            content=args["content"],
+            open_in_app=bool(args.get("open_in_app", True)),
+            settings=cfg,
+        ),
+        "draft_email": lambda args, cfg: draft_email(
+            to=args.get("to", ""),
+            subject=args.get("subject", ""),
+            body=args["body"],
+            provider=args.get("provider", "gmail"),
+        ),
+        "scan_device_programs": lambda args, cfg: scan_device_summary(),
         "web_search": lambda args, cfg: web_search(args["query"]),
     }
 
@@ -189,11 +231,68 @@ def _match_site_search(cleaned: str) -> str | None:
     return None
 
 
+def _match_email_draft_command(cleaned: str) -> ToolRequest | None:
+    """Match simple 'open gmail and draft a mail to x@y.com saying/about ...' commands."""
+    match = re.fullmatch(
+        r"(?:(?:open|launch)\s+(?:gmail|mail|email)\s+(?:and\s+)?)?(?:draft|write|compose)\s+(?:an?\s+)?(?:e?mail|message)\s+(?:to\s+(?P<to>[^\s,]+@[^\s,]+)\s+)?(?:saying|about|with\s+(?:body|text)|:)?\s*(?P<body>.+)",
+        cleaned,
+        re.IGNORECASE,
+    )
+    if not match:
+        return None
+    body = match.group("body").strip()
+    if not body:
+        return None
+    args: dict[str, Any] = {"body": body, "subject": "Draft", "provider": "gmail"}
+    raw_to = (match.group("to") or "").strip().strip(",.")
+    if raw_to:
+        args["to"] = raw_to
+    return ToolRequest(name="draft_email", arguments=args)
+
+
+def _match_note_command(cleaned: str) -> ToolRequest | None:
+    """Match 'open notepad/notes and create a note: ...' commands."""
+    match = re.fullmatch(
+        r"(?:(?:open|launch)\s+(?:notepad|notes(?:\s+app)?)\s+(?:and\s+)?)?(?:create|make|write)\s+(?:a\s+)?note\s*[:,-]?\s*(?P<content>.+)",
+        cleaned,
+        re.IGNORECASE,
+    )
+    if not match:
+        return None
+    content = match.group("content").strip()
+    if not content:
+        return None
+    title = "Quadris Note"
+    titled = re.match(r"^(?P<title>[^:]{2,50}):\s*(?P<rest>.+)$", content)
+    if titled:
+        title = titled.group("title").strip()
+        content = titled.group("rest").strip()
+    return ToolRequest(
+        name="create_note",
+        arguments={"title": title, "content": content, "open_in_app": True},
+    )
+
+
 def match_rule_command(user_text: str, settings: Settings) -> ToolRequest | None:
-    """Match direct app, website, search, and folder commands without calling an AI model."""
+    """Match direct app, website, search, folder, note, email, and scan commands without AI."""
     cleaned = _strip_polite_wrappers(user_text)
     if not cleaned:
         return None
+
+    if re.fullmatch(
+        r"(?:scan|check|list)\s+(?:my\s+)?(?:device|pc|laptop|computer|installed\s+programs|installed\s+apps|programs)[.!?]*",
+        cleaned,
+        re.IGNORECASE,
+    ):
+        return ToolRequest(name="scan_device_programs", arguments={})
+
+    note_req = _match_note_command(cleaned)
+    if note_req is not None:
+        return note_req
+
+    email_req = _match_email_draft_command(cleaned)
+    if email_req is not None:
+        return email_req
 
     site_search_url = _match_site_search(cleaned)
     if site_search_url is not None:

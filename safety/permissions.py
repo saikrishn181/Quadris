@@ -8,7 +8,7 @@ import os
 from pathlib import Path, PurePath
 from typing import Any
 
-from computer.web import normalize_website_url
+from computer.web import build_email_draft_url, normalize_website_url
 from config.settings import Settings
 
 APPROVED_TOOL_SCHEMAS: dict[str, dict[str, tuple[type[Any], bool]]] = {
@@ -24,12 +24,24 @@ APPROVED_TOOL_SCHEMAS: dict[str, dict[str, tuple[type[Any], bool]]] = {
     "create_folder": {
         "path": (str, True),
     },
+    "create_note": {
+        "title": (str, True),
+        "content": (str, True),
+        "open_in_app": (bool, False),
+    },
+    "draft_email": {
+        "to": (str, False),
+        "subject": (str, False),
+        "body": (str, True),
+        "provider": (str, False),
+    },
+    "scan_device_programs": {},
     "web_search": {
         "query": (str, True),
     },
 }
 
-TOOLS_REQUIRING_CONFIRMATION = frozenset({"create_folder"})
+TOOLS_REQUIRING_CONFIRMATION = frozenset({"create_folder", "create_note", "scan_device_programs"})
 SHORTCUT_EXTENSIONS = frozenset({".lnk", ".url"})
 
 _ACCESS_SALT = b"quadris-v1-access-salt"
@@ -193,7 +205,7 @@ def _validate_argument_types(tool_name: str, arguments: dict[str, Any]) -> tuple
                 False,
                 f"Argument '{arg_name}' for '{tool_name}' must be {expected_type.__name__}.",
             )
-        if expected_type is str and not value.strip():
+        if expected_type is str and required and not value.strip():
             return False, f"Argument '{arg_name}' for '{tool_name}' cannot be empty."
 
     return True, "Arguments are valid."
@@ -232,6 +244,29 @@ def validate_tool_request(
         if resolved is None:
             return False, reason
         return True, reason
+
+    if tool_name == "create_note":
+        if not allowed_folders:
+            return False, "No allowed folders configured for create_note."
+        title = arguments["title"].strip()
+        if _contains_parent_traversal(title) or _contains_shortcut_component(title) or "\x00" in title:
+            return False, "Blocked invalid note title containing '..' or shortcut extension."
+        return True, "Note creation inside allowed folders requires confirmation."
+
+    if tool_name == "draft_email":
+        try:
+            build_email_draft_url(
+                to=arguments.get("to", ""),
+                subject=arguments.get("subject", ""),
+                body=arguments.get("body", ""),
+                provider=arguments.get("provider", "gmail"),
+            )
+        except ValueError as exc:
+            return False, str(exc)
+        return True, "Email draft parameters are valid."
+
+    if tool_name == "scan_device_programs":
+        return True, "Scanning installed programs and devices requires user confirmation."
 
     if tool_name == "search_files":
         if not allowed_folders:

@@ -280,6 +280,66 @@ def open_website(url: str, opener: BrowserOpener | None = None) -> dict[str, Any
     )
 
 
+def build_email_draft_url(
+    to: str = "",
+    subject: str = "",
+    body: str = "",
+    provider: str = "gmail",
+) -> str:
+    """Build a safe Gmail compose or mailto draft URL without sending the message."""
+    clean_to = to.strip() if isinstance(to, str) else ""
+    clean_subject = subject.strip() if isinstance(subject, str) else ""
+    clean_body = body.strip() if isinstance(body, str) else ""
+    if not clean_body and not clean_subject:
+        raise ValueError("Email draft requires at least a body or subject.")
+    if any(ord(ch) < 32 for ch in clean_to) or any(ch.isspace() for ch in clean_to.replace(",", "")):
+        raise ValueError("Recipient email contains invalid characters.")
+
+    chosen = (provider or "gmail").strip().lower()
+    if chosen == "mailto":
+        params: dict[str, str] = {}
+        if clean_subject:
+            params["subject"] = clean_subject
+        if clean_body:
+            params["body"] = clean_body
+        query = urlencode(params)
+        return f"mailto:{clean_to}?{query}" if query else f"mailto:{clean_to}"
+
+    if chosen != "gmail":
+        raise ValueError(f"Unsupported email provider '{provider}'. Use 'gmail' or 'mailto'.")
+
+    gmail_params: dict[str, str] = {"view": "cm", "fs": "1"}
+    if clean_to:
+        gmail_params["to"] = clean_to
+    if clean_subject:
+        gmail_params["su"] = clean_subject
+    if clean_body:
+        gmail_params["body"] = clean_body
+    return f"https://mail.google.com/mail/?{urlencode(gmail_params)}"
+
+
+def draft_email(
+    to: str = "",
+    subject: str = "",
+    body: str = "",
+    provider: str = "gmail",
+    opener: BrowserOpener | None = None,
+) -> dict[str, Any]:
+    """Open a pre-filled email draft in Gmail or default mail app without sending it."""
+    try:
+        url = build_email_draft_url(to=to, subject=subject, body=body, provider=provider)
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+
+    target_note = f" to {to.strip()}" if to.strip() else ""
+    return _open_in_browser(
+        url=url,
+        opener=opener,
+        error_prefix="Could not open email draft",
+        success_message=f"Opened email draft{target_note} in {provider}.",
+    )
+
+
 def web_search(query: str, opener: BrowserOpener | None = None) -> dict[str, Any]:
     """Open a web search query in the user's default browser."""
     try:
