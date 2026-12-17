@@ -117,6 +117,19 @@ class TestConfigSettings(unittest.TestCase):
             saved_text = cfg_file.read_text(encoding="utf-8")
             self.assertNotIn("dummy-secret-env", saved_text)
 
+    def test_default_data_config_path_loads_parent_root_dotenv(self) -> None:
+        """Verify data/settings.json loads .env from the project directory beside data/."""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            data_dir = root / "data"
+            data_dir.mkdir()
+            cfg_file = data_dir / "settings.json"
+            (root / ".env").write_text("QUADRIS_AI_PROVIDER=cloud\n", encoding="utf-8")
+
+            with patch.dict(os.environ, {}, clear=True):
+                loaded = load_settings(cfg_file)
+            self.assertEqual(loaded.ai_provider, "cloud")
+
     def test_invalid_settings_raise_readable_error(self) -> None:
         """Verify invalid timeout, history limit, or voice speed raises SettingsError."""
         with self.assertRaises(SettingsError):

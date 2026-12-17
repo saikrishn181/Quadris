@@ -311,10 +311,14 @@ def _apply_env_overrides(data: dict[str, Any]) -> dict[str, Any]:
 
 def load_settings(config_path: Path | None = None, dotenv_path: Path | None = None) -> Settings:
     """Load settings from JSON file (if present), optional .env defaults, and environment overrides."""
-    resolved_dotenv = dotenv_path
-    if resolved_dotenv is None:
-        resolved_dotenv = (config_path.parent / ".env") if config_path is not None else Path(".env")
-    load_dotenv_file(resolved_dotenv)
+    if dotenv_path is not None:
+        load_dotenv_file(dotenv_path)
+    elif config_path is None:
+        load_dotenv_file(Path(".env"))
+    else:
+        load_dotenv_file(config_path.parent / ".env")
+        if config_path.parent.name == "data":
+            load_dotenv_file(config_path.parent.parent / ".env")
 
     data = get_default_settings().to_dict()
 
