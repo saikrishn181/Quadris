@@ -9,7 +9,7 @@
   <title>Quadris</title>
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="styles.css?v=13" />
+  <link rel="stylesheet" href="styles.css?v=14" />
 </head>
 <body>
   <div id="auth-gate" class="auth-gate" role="dialog" aria-modal="true" aria-labelledby="auth-title">
@@ -95,6 +95,7 @@
             placeholder="Message Quadris..."
             autocomplete="off"
           />
+          <button id="wake-btn" class="outline-btn wake-btn" type="button" title="Say Quadris to activate mic" aria-pressed="false">Wake</button>
           <button id="mic-btn" class="outline-btn mic-btn" type="button" title="Voice input" aria-pressed="false">Mic</button>
           <button id="send-btn" class="primary-btn" type="button">Send</button>
           <button id="stop-btn" class="outline-btn danger-outline-btn" type="button">Stop</button>
@@ -307,6 +308,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=29"></script>
+  <script src="app.js?v=30"></script>
 </body>
 </html>

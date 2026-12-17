@@ -121,3 +121,15 @@ class TestVercelAPI(unittest.TestCase):
             _, bad_res = handle_vercel_rpc("mobile_control_step", ["tap", screen, [], []])
         self.assertFalse(bad_res["result"]["ok"])
         self.assertIn("outside screen bounds", bad_res["result"]["error"])
+
+        _, done_open = handle_vercel_rpc(
+            "mobile_control_step",
+            ["open YouTube", screen, ["YouTube"], [{"action": "open_mobile_app: YouTube", "ok": True}]],
+        )
+        self.assertTrue(done_open["result"]["ok"])
+        self.assertEqual(done_open["result"]["action"], "finish_task")
+
+        with patch("api.call.create_connector", return_value=_StepConn(ToolRequest("open_mobile_app", {"name": "Instagram"}))):
+            _, unasked_res = handle_vercel_rpc("mobile_control_step", ["open YouTube", screen, ["YouTube", "Instagram"], []])
+        self.assertTrue(unasked_res["result"]["ok"])
+        self.assertTrue(unasked_res["result"]["needs_confirmation"])

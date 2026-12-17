@@ -28,6 +28,7 @@
   const chatStream = document.getElementById("chat-stream");
   const emptyState = document.getElementById("empty-state");
   const chatInput = document.getElementById("chat-input");
+  const wakeBtn = document.getElementById("wake-btn");
   const micBtn = document.getElementById("mic-btn");
   const sendBtn = document.getElementById("send-btn");
   const stopBtn = document.getElementById("stop-btn");
@@ -111,7 +112,165 @@
       speechErrorHandled: false,
       speechFinal: "",
       speechInterim: "",
+      wakeEnabled: false,
+      wakeRecognition: null,
+      wakeAwaitingCmd: false,
+      wakeSendTimer: null,
+      wakeRestartTimer: null,
+      wakeLatestCmd: "",
     };
+
+    function clearWakeTimers() {
+      if (mediaState.wakeSendTimer) {
+        clearTimeout(mediaState.wakeSendTimer);
+        mediaState.wakeSendTimer = null;
+      }
+      if (mediaState.wakeRestartTimer) {
+        clearTimeout(mediaState.wakeRestartTimer);
+        mediaState.wakeRestartTimer = null;
+      }
+    }
+
+    function updateWakeBtnUi() {
+      if (!wakeBtn) return;
+      wakeBtn.classList.toggle("wake-active", Boolean(mediaState.wakeEnabled));
+      wakeBtn.setAttribute("aria-pressed", String(Boolean(mediaState.wakeEnabled)));
+      wakeBtn.textContent = mediaState.wakeEnabled ? "Wake On" : "Wake";
+    }
+
+    function stopWakeRecognitionOnly() {
+      clearWakeTimers();
+      if (mediaState.wakeRecognition) {
+        try {
+          mediaState.wakeRecognition.abort();
+        } catch (_) {}
+        mediaState.wakeRecognition = null;
+      }
+    }
+
+    function setWakeEnabledState(enabled) {
+      mediaState.wakeEnabled = Boolean(enabled);
+      updateWakeBtnUi();
+    }
+
+    function startBrowserWakeCycle() {
+      if (!mediaState.wakeEnabled || mediaState.recording) return;
+      const SpeechRecognitionCtor = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SpeechRecognitionCtor || !window.isSecureContext) {
+        mediaState.wakeEnabled = false;
+        updateWakeBtnUi();
+        return;
+      }
+      stopWakeRecognitionOnly();
+      const rec = new SpeechRecognitionCtor();
+      rec.lang = "en-US";
+      rec.interimResults = true;
+      rec.continuous = true;
+      mediaState.wakeRecognition = rec;
+      mediaState.wakeAwaitingCmd = false;
+      mediaState.wakeLatestCmd = "";
+
+      rec.onresult = (event) => {
+        let combined = "";
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const part = (event.results[i][0] && event.results[i][0].transcript ? event.results[i][0].transcript : "").trim();
+          if (part) combined += (combined ? " " : "") + part;
+        }
+        if (!combined) return;
+        const m = combined.match(/\b(?:hey\s+|ok(?:ay)?\s+)?quadris\b[\s,:-]*(.*)$/i);
+        let cmd = "";
+        if (m) {
+          mediaState.wakeAwaitingCmd = true;
+          cmd = (m[1] || "").trim();
+          window.quadrisOnEvent({
+            type: "recording_text",
+            text: cmd ? cmd : "Quadris heard — speak command...",
+          });
+          if (recordingBanner) recordingBanner.classList.remove("hidden");
+        } else if (mediaState.wakeAwaitingCmd) {
+          cmd = combined.trim();
+          window.quadrisOnEvent({ type: "recording_text", text: cmd });
+        }
+        if (cmd) {
+          mediaState.wakeLatestCmd = cmd;
+          if (mediaState.wakeSendTimer) clearTimeout(mediaState.wakeSendTimer);
+          mediaState.wakeSendTimer = setTimeout(() => {
+            const finalCmd = mediaState.wakeLatestCmd.trim();
+            mediaState.wakeAwaitingCmd = false;
+            mediaState.wakeLatestCmd = "";
+            if (recordingBanner) recordingBanner.classList.add("hidden");
+            if (finalCmd) {
+              try {
+                rec.stop();
+              } catch (_) {}
+              window.quadrisOnEvent({ type: "stt_text", text: finalCmd, auto_send: true });
+            }
+          }, 1800);
+        }
+      };
+
+      rec.onerror = (event) => {
+        const err = event && event.error ? String(event.error) : "";
+        if (err === "not-allowed" || err === "service-not-allowed") {
+          mediaState.wakeEnabled = false;
+          updateWakeBtnUi();
+          if (recordingBanner) recordingBanner.classList.add("hidden");
+        }
+      };
+
+      rec.onend = () => {
+        mediaState.wakeRecognition = null;
+        if (mediaState.wakeEnabled && !mediaState.recording) {
+          mediaState.wakeRestartTimer = setTimeout(startBrowserWakeCycle, 350);
+        }
+      };
+
+      try {
+        rec.start();
+      } catch (_) {
+        mediaState.wakeRecognition = null;
+      }
+    }
+
+    async function toggleWakeWord() {
+      if (hasAndroidBridge() && typeof window.QuadrisAndroid.setWakeWordEnabled === "function") {
+        const nextVal = !mediaState.wakeEnabled;
+        const res = parseAndroidJson(window.QuadrisAndroid.setWakeWordEnabled(nextVal));
+        if (!res || !res.ok) {
+          const msg = (res && res.error) || "Could not toggle Wake word.";
+          window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: msg, is_error: true });
+          return { ok: false, error: msg };
+        }
+        mediaState.wakeEnabled = Boolean(res.wakeEnabled);
+        updateWakeBtnUi();
+        window.quadrisOnEvent({
+          type: "chat_message",
+          sender: "Quadris",
+          text: res.message || (mediaState.wakeEnabled ? "Wake word 'Quadris' enabled." : "Wake word disabled."),
+          is_error: false,
+        });
+        return { ok: true, wakeEnabled: mediaState.wakeEnabled };
+      }
+
+      if (mediaState.wakeEnabled) {
+        mediaState.wakeEnabled = false;
+        stopWakeRecognitionOnly();
+        if (recordingBanner) recordingBanner.classList.add("hidden");
+        updateWakeBtnUi();
+        return { ok: true, wakeEnabled: false };
+      }
+
+      const SpeechRecognitionCtor = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SpeechRecognitionCtor || !window.isSecureContext) {
+        const msg = "Wake word requires HTTPS/localhost Chrome/Edge or the Android APK.";
+        window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: msg, is_error: true });
+        return { ok: false, error: msg };
+      }
+      mediaState.wakeEnabled = true;
+      updateWakeBtnUi();
+      startBrowserWakeCycle();
+      return { ok: true, wakeEnabled: true };
+    }
 
     function clearSilenceTimer() {
       if (mediaState.silenceTimer) {
@@ -138,6 +297,8 @@
         }
         return { ok: true, recording: false };
       }
+
+      stopWakeRecognitionOnly();
 
       const SpeechRecognitionCtor = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (!SpeechRecognitionCtor) {
@@ -238,7 +399,10 @@
         mediaState.recording = false;
         mediaState.recognition = null;
         window.quadrisOnEvent({ type: "recording", active: false });
-        if (mediaState.speechErrorHandled) return;
+        if (mediaState.speechErrorHandled) {
+          if (mediaState.wakeEnabled) mediaState.wakeRestartTimer = setTimeout(startBrowserWakeCycle, 450);
+          return;
+        }
         if (transcript) {
           window.quadrisOnEvent({ type: "stt_text", text: transcript, auto_send: true });
         } else {
@@ -249,6 +413,9 @@
             is_error: true,
           });
           window.quadrisOnEvent({ type: "status", status: "Ready" });
+        }
+        if (mediaState.wakeEnabled) {
+          mediaState.wakeRestartTimer = setTimeout(startBrowserWakeCycle, 550);
         }
       };
 
@@ -275,6 +442,9 @@
 
     function stopAllMedia() {
       clearSilenceTimer();
+      stopWakeRecognitionOnly();
+      mediaState.wakeEnabled = false;
+      updateWakeBtnUi();
       mediaState.speechErrorHandled = true;
       mediaState.recording = false;
       if (mediaState.recognition) {
@@ -289,6 +459,8 @@
 
     return {
       toggleMic,
+      toggleWakeWord,
+      setWakeEnabledState,
       stopAllMedia,
     };
   }
@@ -1888,6 +2060,12 @@
     }
   });
 
+  if (wakeBtn) {
+    wakeBtn.addEventListener("click", async () => {
+      await browserMedia.toggleWakeWord();
+    });
+  }
+
   stopBtn.addEventListener("click", async () => {
     activeConfirmId = null;
     confirmModal.classList.add("hidden");
@@ -2025,10 +2203,12 @@
     }
     const status = parseAndroidJson(window.QuadrisAndroid.getDeviceControlStatus());
     if (!status || !status.ok) return;
+    browserMedia.setWakeEnabledState(Boolean(status.wakeEnabled));
     androidControlStatus.textContent =
       `Display Over Apps: ${status.overlayGranted ? "Allowed" : "Needs Permission"}\n` +
       `Cursor Accessibility: ${status.accessibilityEnabled ? "Enabled" : "Off"}\n` +
-      `Floating Bottom Bar: ${status.overlayRunning ? "Running" : "Stopped"}`;
+      `Floating Bottom Bar: ${status.overlayRunning ? "Running" : "Stopped"}\n` +
+      `Wake Word 'Quadris': ${status.wakeEnabled ? "On" : "Off"}`;
   }
 
   function populateSettingsForm(data) {

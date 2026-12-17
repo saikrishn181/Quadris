@@ -169,6 +169,25 @@ def _validate_mobile_action(
     return True, {"summary": summary}, ""
 
 
+def _is_single_open_goal(goal: str) -> bool:
+    cleaned = goal.strip()
+    if re.search(r"\b(?:and|then|search|find|play|listen|click|tap|press|type|scroll|swipe)\b", cleaned, re.IGNORECASE):
+        return False
+    return bool(re.fullmatch(r"(?:please\s+)?(?:open|launch|start)(?:\s+up)?\s+.+?[.!?]*", cleaned, re.IGNORECASE))
+
+
+def _action_target_not_requested(goal: str, action: str, arguments: dict[str, Any]) -> bool:
+    goal_lower = goal.lower()
+    if action == "open_mobile_app":
+        name = str(arguments.get("name", "")).strip().lower()
+        return bool(name) and name not in goal_lower
+    if action == "open_website":
+        url = str(arguments.get("url", "")).strip().lower()
+        tokens = [t for t in re.findall(r"[a-z0-9]{3,}", url) if t not in {"http", "https", "www", "com", "org", "net", "open", "app"}]
+        return bool(tokens) and not any(tok in goal_lower for tok in tokens)
+    return False
+
+
 def _handle_mobile_control_step(args: list[Any]) -> tuple[HTTPStatus, dict[str, Any]]:
     goal = str(args[0] if len(args) > 0 else "").strip()
     screen_state = args[1] if len(args) > 1 and isinstance(args[1], dict) else {}
@@ -177,6 +196,23 @@ def _handle_mobile_control_step(args: list[Any]) -> tuple[HTTPStatus, dict[str, 
 
     if not goal:
         return HTTPStatus.OK, {"ok": True, "result": {"ok": False, "error": "Command goal is empty."}}
+
+    if _is_single_open_goal(goal) and any(
+        isinstance(item, dict) and item.get("ok") is True and (
+            "open_mobile_app" in str(item.get("action", "")) or "open_website" in str(item.get("action", ""))
+        )
+        for item in step_history
+    ):
+        return HTTPStatus.OK, {
+            "ok": True,
+            "result": {
+                "ok": True,
+                "action": "finish_task",
+                "arguments": {"summary": "Opened requested target."},
+                "needs_confirmation": False,
+                "reply": "Opened requested target.",
+            },
+        }
 
     settings = _build_runtime_settings(None)
     try:
@@ -194,10 +230,10 @@ def _handle_mobile_control_step(args: list[Any]) -> tuple[HTTPStatus, dict[str, 
     compact_history = list(step_history[-6:])
 
     system_prompt = (
-        "You are Quadris Mobile Control. Choose EXACTLY ONE next tool call to accomplish the user's goal on Android. "
-        "Use open_mobile_app first if the target app is not currently in the foreground. "
-        "Use click_text or tap_at (with cx, cy from elements), type_text, swipe, or press_key. "
-        "Call finish_task once completed or if blocked."
+        "You are Quadris Mobile Control. STRICT RULE: Do ONLY what the user explicitly ordered—never perform extra unrequested actions, "
+        "never open unmentioned apps or sites, and never click unrequested buttons without permission. "
+        "If the user said 'open <app>', open only that app and immediately call finish_task on the next step. "
+        "Choose EXACTLY ONE next tool call using open_mobile_app, click_text, tap_at (cx, cy from elements), type_text, swipe, press_key, or finish_task."
     )
     user_payload = json.dumps(
         {
@@ -249,7 +285,9 @@ def _handle_mobile_control_step(args: list[Any]) -> tuple[HTTPStatus, dict[str, 
             },
         }
 
-    needs_confirm = _is_sensitive_mobile_action(raw_action, clean_args)
+    needs_confirm = _is_sensitive_mobile_action(raw_action, clean_args) or _action_target_not_requested(
+        goal, raw_action, clean_args
+    )
     return HTTPStatus.OK, {
         "ok": True,
         "result": {

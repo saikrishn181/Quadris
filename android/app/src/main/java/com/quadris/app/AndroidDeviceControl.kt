@@ -19,6 +19,10 @@ object AndroidDeviceControl {
     const val PREFS_NAME = "quadris_android_prefs"
     const val KEY_SERVER_URL = "server_url"
     const val KEY_UNLOCKED = "app_unlocked"
+    const val KEY_WAKE_WORD = "wake_word_enabled"
+    const val KEY_BAR_X = "overlay_bar_x"
+    const val KEY_BAR_Y = "overlay_bar_y"
+    const val KEY_BAR_SCALE = "overlay_bar_scale_idx"
 
     private val SENSITIVE_ACTION_WORDS = listOf(
         "pay",
@@ -55,6 +59,49 @@ object AndroidDeviceControl {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_UNLOCKED, unlocked)
+            .apply()
+    }
+
+    fun isWakeWordEnabled(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_WAKE_WORD, false)
+    }
+
+    fun setWakeWordEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_WAKE_WORD, enabled)
+            .apply()
+    }
+
+    fun getBarPositionX(context: Context): Int {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getInt(KEY_BAR_X, 0)
+    }
+
+    fun getBarPositionY(context: Context, defaultY: Int): Int {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getInt(KEY_BAR_Y, defaultY)
+    }
+
+    fun setBarPosition(context: Context, x: Int, y: Int) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_BAR_X, x)
+            .putInt(KEY_BAR_Y, y)
+            .apply()
+    }
+
+    fun getBarScaleIndex(context: Context): Int {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getInt(KEY_BAR_SCALE, 1)
+            .coerceIn(0, 2)
+    }
+
+    fun setBarScaleIndex(context: Context, scaleIdx: Int) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_BAR_SCALE, scaleIdx.coerceIn(0, 2))
             .apply()
     }
 

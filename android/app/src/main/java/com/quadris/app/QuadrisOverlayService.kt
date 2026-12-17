@@ -39,6 +39,9 @@ import org.json.JSONObject
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 
 class QuadrisOverlayService : Service() {
 
@@ -46,6 +49,12 @@ class QuadrisOverlayService : Service() {
         @Volatile
         var isRunning: Boolean = false
             private set
+
+        @Volatile
+        var instance: QuadrisOverlayService? = null
+            private set
+
+        const val ACTION_SYNC_WAKE = "com.quadris.app.ACTION_SYNC_WAKE"
 
         private const val NOTIF_CHANNEL_ID = "quadris_overlay_channel"
         private const val NOTIF_ID = 4091
@@ -59,18 +68,38 @@ class QuadrisOverlayService : Service() {
     private var rootLayout: LinearLayout? = null
     private var layoutParams: WindowManager.LayoutParams? = null
     private var barContainer: LinearLayout? = null
+    private var settingsMenuRow: LinearLayout? = null
     private var collapsedButton: Button? = null
     private var statusRow: LinearLayout? = null
     private var statusLabel: TextView? = null
     private var confirmBtnRow: LinearLayout? = null
     private var confirmNoBtn: Button? = null
     private var confirmYesBtn: Button? = null
+    private var menuBtn: Button? = null
+    private var moveBarBtn: Button? = null
+    private var wakeMenuBtn: Button? = null
+    private var sizeDownBtn: Button? = null
+    private var sizeUpBtn: Button? = null
+    private var hideBarBtn: Button? = null
+    private var closeBarBtn: Button? = null
     private var commandInput: EditText? = null
     private var micBtn: Button? = null
     private var goStopBtn: Button? = null
 
     private var speechRecognizer: SpeechRecognizer? = null
-    private var isListening = false
+    private var isManualListening = false
+    private var isWakeListening = false
+    private var awaitingWakeCommand = false
+    private var wakeErrorCount = 0
+    private var wakeActive = false
+    private var moveModeActive = false
+    private var settingsMenuOpen = false
+    private var scaleIndex = 1
+
+    private var dragStartRawX = 0f
+    private var dragStartRawY = 0f
+    private var dragStartParamX = 0
+    private var dragStartParamY = 0
 
     @Volatile
     private var taskRunning = false
@@ -78,14 +107,22 @@ class QuadrisOverlayService : Service() {
     @Volatile
     private var cancelRequested = false
 
+    private val restartWakeRunnable = Runnable {
+        if (wakeActive && !isManualListening && !taskRunning) {
+            startWakeRecognizer()
+        }
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         isRunning = true
+        instance = this
         startServiceForeground()
         if (Settings.canDrawOverlays(this)) {
             setupOverlayBar()
+            syncWakeFromPrefs()
         } else {
             stopSelf()
         }
@@ -99,18 +136,31 @@ class QuadrisOverlayService : Service() {
         if (rootLayout == null) {
             setupOverlayBar()
         }
+        syncWakeFromPrefs()
         return START_STICKY
     }
 
     override fun onDestroy() {
         super.onDestroy()
         isRunning = false
+        if (instance === this) {
+            instance = null
+        }
         cancelRequested = true
+        wakeActive = false
+        mainHandler.removeCallbacks(restartWakeRunnable)
         mainHandler.post {
-            stopVoiceListening()
+            stopRecognizer()
             removeOverlayBar()
         }
         workerExecutor.shutdownNow()
+    }
+
+    fun syncWakeFromPrefs() {
+        val enabled = AndroidDeviceControl.isWakeWordEnabled(this)
+        mainHandler.post {
+            setWakeWordInternal(enabled, false)
+        }
     }
 
     private fun startServiceForeground() {
@@ -140,7 +190,7 @@ class QuadrisOverlayService : Service() {
         }
         val notif = builder
             .setContentTitle("Quadris Quick Bar")
-            .setContentText("Floating bottom command bar active.")
+            .setContentText("Floating command bar & cursor control active.")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentIntent(pendingIntent)
             .setOngoing(true)
@@ -154,7 +204,44 @@ class QuadrisOverlayService : Service() {
     }
 
     private fun dp(value: Int): Int {
-        return (value * resources.displayMetrics.density).toInt()
+        return max(1, (value * resources.displayMetrics.density).toInt())
+    }
+
+    private fun barWidthForScale(idx: Int): Int {
+        val screenW = max(dp(300), resources.displayMetrics.widthPixels)
+        val fraction = when (idx.coerceIn(0, 2)) {
+            0 -> 0.76f
+            1 -> 0.90f
+            else -> 0.98f
+        }
+        return (screenW * fraction).toInt()
+    }
+
+    private fun applyScaleLayout() {
+        val params = layoutParams ?: return
+        val root = rootLayout ?: return
+        val wm = windowManager ?: return
+        val padV = when (scaleIndex) {
+            0 -> dp(4)
+            1 -> dp(6)
+            else -> dp(9)
+        }
+        val textSz = when (scaleIndex) {
+            0 -> 13f
+            1 -> 14f
+            else -> 16f
+        }
+        commandInput?.textSize = textSz
+        barContainer?.setPadding(dp(8), padV, dp(8), padV)
+        params.width = if (collapsedButton?.visibility == View.VISIBLE) {
+            WindowManager.LayoutParams.WRAP_CONTENT
+        } else {
+            barWidthForScale(scaleIndex)
+        }
+        try {
+            wm.updateViewLayout(root, params)
+        } catch (_: Exception) {
+        }
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -162,6 +249,7 @@ class QuadrisOverlayService : Service() {
         if (rootLayout != null) return
         val wm = getSystemService(WINDOW_SERVICE) as? WindowManager ?: return
         windowManager = wm
+        scaleIndex = AndroidDeviceControl.getBarScaleIndex(this)
 
         val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -170,20 +258,24 @@ class QuadrisOverlayService : Service() {
             WindowManager.LayoutParams.TYPE_PHONE
         }
 
+        val savedX = AndroidDeviceControl.getBarPositionX(this)
+        val savedY = AndroidDeviceControl.getBarPositionY(this, dp(12))
+
         val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
+            barWidthForScale(scaleIndex),
             WindowManager.LayoutParams.WRAP_CONTENT,
             overlayType,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            y = dp(12)
+            x = savedX
+            y = savedY
         }
 
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(10), 0, dp(10), 0)
+            setPadding(dp(6), 0, dp(6), 0)
         }
 
         val sRow = LinearLayout(this).apply {
@@ -209,21 +301,60 @@ class QuadrisOverlayService : Service() {
         }
         val noBtn = makePillButton("No", "#26282E", "#FFFFFF")
         val yesBtn = makePillButton("Yes", "#FFFFFF", "#111214")
-        val btnLp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+        cBtnRow.addView(noBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
             marginEnd = dp(6)
-        }
-        val yesLp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        cBtnRow.addView(noBtn, btnLp)
-        cBtnRow.addView(yesBtn, yesLp)
+        })
+        cBtnRow.addView(yesBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         sRow.addView(cBtnRow)
 
-        val sRowLp = LinearLayout.LayoutParams(
+        container.addView(sRow, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply {
-            bottomMargin = dp(6)
+        ).apply { bottomMargin = dp(6) })
+
+        val menuRow = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#F5111214"))
+                cornerRadius = dp(14).toFloat()
+                setStroke(dp(1), Color.parseColor("#3C3F47"))
+            }
         }
-        container.addView(sRow, sRowLp)
+
+        val menuTop = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        val mvBtn = makePillButton("Move", "#222429", "#FFFFFF")
+        val wkBtn = makePillButton("Wake: Off", "#222429", "#FFFFFF")
+        val hdBtn = makePillButton("Hide", "#222429", "#FFFFFF")
+        val clBtn = makePillButton("Close", "#3A161A", "#FFFFFF")
+
+        val menuTopLp = LinearLayout.LayoutParams(0, dp(34), 1f).apply { marginEnd = dp(4) }
+        val menuLastLp = LinearLayout.LayoutParams(0, dp(34), 1f)
+        menuTop.addView(mvBtn, menuTopLp)
+        menuTop.addView(wkBtn, LinearLayout.LayoutParams(0, dp(34), 1f).apply { marginEnd = dp(4) })
+        menuTop.addView(hdBtn, LinearLayout.LayoutParams(0, dp(34), 1f).apply { marginEnd = dp(4) })
+        menuTop.addView(clBtn, menuLastLp)
+
+        val menuBottom = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(6), 0, 0)
+        }
+        val sDownBtn = makePillButton("Size −", "#222429", "#FFFFFF")
+        val sUpBtn = makePillButton("Size +", "#222429", "#FFFFFF")
+        val rstPosBtn = makePillButton("Center", "#222429", "#FFFFFF")
+        menuBottom.addView(sDownBtn, LinearLayout.LayoutParams(0, dp(32), 1f).apply { marginEnd = dp(4) })
+        menuBottom.addView(sUpBtn, LinearLayout.LayoutParams(0, dp(32), 1f).apply { marginEnd = dp(4) })
+        menuBottom.addView(rstPosBtn, LinearLayout.LayoutParams(0, dp(32), 1f))
+
+        menuRow.addView(menuTop)
+        menuRow.addView(menuBottom)
+        container.addView(menuRow, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(6) })
 
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -236,11 +367,13 @@ class QuadrisOverlayService : Service() {
             }
         }
 
-        val collapseBtn = makePillButton("−", "#222429", "#FFFFFF")
-        collapseBtn.setOnClickListener { toggleCollapsed(true) }
+        val dotsBtn = makePillButton("⋮", "#222429", "#FFFFFF")
+        dotsBtn.setOnClickListener {
+            toggleSettingsMenu(!settingsMenuOpen)
+        }
 
         val input = EditText(this).apply {
-            hint = "Ask Quadris anything..."
+            hint = "Say 'Quadris' or type..."
             setHintTextColor(Color.parseColor("#8E929B"))
             setTextColor(Color.WHITE)
             textSize = 14f
@@ -252,11 +385,15 @@ class QuadrisOverlayService : Service() {
             setPadding(dp(8), dp(6), dp(8), dp(6))
         }
         input.setOnTouchListener { _, event ->
+            if (moveModeActive) {
+                handleBarDragTouch(event)
+                return@setOnTouchListener true
+            }
             if (event.action == MotionEvent.ACTION_UP) {
                 enableKeyboardFocus(true)
                 input.requestFocus()
                 val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-                imm?.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
+                imm?.showSoftInput(input, InputMethodManager.SHOW_IM_IMPLICIT)
             }
             false
         }
@@ -270,7 +407,7 @@ class QuadrisOverlayService : Service() {
         }
 
         val mic = makePillButton("Mic", "#222429", "#FFFFFF")
-        mic.setOnClickListener { toggleVoiceListening() }
+        mic.setOnClickListener { toggleManualVoiceListening() }
 
         val goBtn = makePillButton("Go", "#FFFFFF", "#111214")
         goBtn.setOnClickListener {
@@ -282,20 +419,104 @@ class QuadrisOverlayService : Service() {
             }
         }
 
-        val closeBtn = makePillButton("×", "#222429", "#FFFFFF")
-        closeBtn.setOnClickListener { stopSelf() }
+        bar.setOnTouchListener { _, event ->
+            if (moveModeActive) {
+                handleBarDragTouch(event)
+                true
+            } else {
+                false
+            }
+        }
 
-        bar.addView(collapseBtn, LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(4) })
+        bar.addView(dotsBtn, LinearLayout.LayoutParams(dp(34), dp(36)).apply { marginEnd = dp(4) })
         bar.addView(input, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         bar.addView(mic, LinearLayout.LayoutParams(dp(46), dp(36)).apply { marginStart = dp(4) })
         bar.addView(goBtn, LinearLayout.LayoutParams(dp(48), dp(36)).apply { marginStart = dp(4) })
-        bar.addView(closeBtn, LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginStart = dp(4) })
 
-        val miniBtn = makePillButton("Quadris", "#111214", "#FFFFFF").apply {
+        val miniBtn = makePillButton("Open Quadris", "#F5111214", "#FFFFFF").apply {
             visibility = View.GONE
-            setPadding(dp(16), dp(8), dp(16), dp(8))
+            setPadding(dp(14), dp(8), dp(14), dp(8))
         }
-        miniBtn.setOnClickListener { toggleCollapsed(false) }
+        var miniMoved = false
+        miniBtn.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    miniMoved = false
+                    dragStartRawX = event.rawX
+                    dragStartRawY = event.rawY
+                    dragStartParamX = params.x
+                    dragStartParamY = params.y
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - dragStartRawX
+                    val dy = event.rawY - dragStartRawY
+                    if (abs(dx) > dp(6) || abs(dy) > dp(6)) {
+                        miniMoved = true
+                        updateDraggedPosition(dx, dy)
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (!miniMoved) {
+                        toggleCollapsed(false)
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+
+        mvBtn.setOnClickListener {
+            moveModeActive = !moveModeActive
+            mvBtn.text = if (moveModeActive) "Lock Pos" else "Move"
+            mvBtn.setBackgroundColor(Color.parseColor(if (moveModeActive) "#FFFFFF" else "#222429"))
+            mvBtn.setTextColor(Color.parseColor(if (moveModeActive) "#111214" else "#FFFFFF"))
+            if (moveModeActive) {
+                enableKeyboardFocus(false)
+                showStatus("Drag the bar anywhere, then tap 'Lock Pos' inside ⋮.", true)
+            } else {
+                showStatus("Bar position saved.", true)
+            }
+        }
+
+        wkBtn.setOnClickListener {
+            setWakeWordInternal(!wakeActive, true)
+        }
+
+        hdBtn.setOnClickListener {
+            toggleSettingsMenu(false)
+            toggleCollapsed(true)
+        }
+
+        clBtn.setOnClickListener {
+            stopSelf()
+        }
+
+        sDownBtn.setOnClickListener {
+            scaleIndex = max(0, scaleIndex - 1)
+            AndroidDeviceControl.setBarScaleIndex(this, scaleIndex)
+            applyScaleLayout()
+            showStatus("Bar size: ${listOf("Compact", "Standard", "Wide")[scaleIndex]}", true)
+        }
+
+        sUpBtn.setOnClickListener {
+            scaleIndex = min(2, scaleIndex + 1)
+            AndroidDeviceControl.setBarScaleIndex(this, scaleIndex)
+            applyScaleLayout()
+            showStatus("Bar size: ${listOf("Compact", "Standard", "Wide")[scaleIndex]}", true)
+        }
+
+        rstPosBtn.setOnClickListener {
+            params.x = 0
+            params.y = dp(12)
+            AndroidDeviceControl.setBarPosition(this, params.x, params.y)
+            try {
+                wm.updateViewLayout(container, params)
+            } catch (_: Exception) {
+            }
+            showStatus("Bar reset to bottom center.", true)
+        }
 
         container.addView(bar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         container.addView(miniBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
@@ -307,18 +528,63 @@ class QuadrisOverlayService : Service() {
             rootLayout = container
             layoutParams = params
             barContainer = bar
+            settingsMenuRow = menuRow
             collapsedButton = miniBtn
             statusRow = sRow
             statusLabel = sLabel
             confirmBtnRow = cBtnRow
             confirmNoBtn = noBtn
             confirmYesBtn = yesBtn
+            menuBtn = dotsBtn
+            moveBarBtn = mvBtn
+            wakeMenuBtn = wkBtn
+            sizeDownBtn = sDownBtn
+            sizeUpBtn = sUpBtn
+            hideBarBtn = hdBtn
+            closeBarBtn = clBtn
             commandInput = input
             micBtn = mic
             goStopBtn = goBtn
+            applyScaleLayout()
         } catch (_: Exception) {
             stopSelf()
         }
+    }
+
+    private fun handleBarDragTouch(event: MotionEvent) {
+        val params = layoutParams ?: return
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                dragStartRawX = event.rawX
+                dragStartRawY = event.rawY
+                dragStartParamX = params.x
+                dragStartParamY = params.y
+            }
+            MotionEvent.ACTION_MOVE -> {
+                updateDraggedPosition(event.rawX - dragStartRawX, event.rawY - dragStartRawY)
+            }
+        }
+    }
+
+    private fun updateDraggedPosition(dx: Float, dy: Float) {
+        val params = layoutParams ?: return
+        val container = rootLayout ?: return
+        val wm = windowManager ?: return
+        val dm = resources.displayMetrics
+        val maxX = max(dp(40), dm.widthPixels / 3)
+        val maxY = max(dp(80), dm.heightPixels - dp(120))
+        params.x = (dragStartParamX + dx.toInt()).coerceIn(-maxX, maxX)
+        params.y = (dragStartParamY - dy.toInt()).coerceIn(dp(4), maxY)
+        AndroidDeviceControl.setBarPosition(this, params.x, params.y)
+        try {
+            wm.updateViewLayout(container, params)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun toggleSettingsMenu(open: Boolean) {
+        settingsMenuOpen = open
+        settingsMenuRow?.visibility = if (open) View.VISIBLE else View.GONE
     }
 
     private fun makePillButton(label: String, bgHex: String, textHex: String): Button {
@@ -341,14 +607,24 @@ class QuadrisOverlayService : Service() {
     }
 
     private fun toggleCollapsed(collapsed: Boolean) {
+        val params = layoutParams ?: return
+        val root = rootLayout ?: return
+        val wm = windowManager ?: return
         if (collapsed) {
             enableKeyboardFocus(false)
+            toggleSettingsMenu(false)
             barContainer?.visibility = View.GONE
             statusRow?.visibility = View.GONE
             collapsedButton?.visibility = View.VISIBLE
+            params.width = WindowManager.LayoutParams.WRAP_CONTENT
         } else {
             collapsedButton?.visibility = View.GONE
             barContainer?.visibility = View.VISIBLE
+            params.width = barWidthForScale(scaleIndex)
+        }
+        try {
+            wm.updateViewLayout(root, params)
+        } catch (_: Exception) {
         }
     }
 
@@ -380,15 +656,18 @@ class QuadrisOverlayService : Service() {
 
     private fun showStatus(text: String, autoHide: Boolean) {
         mainHandler.post {
+            if (collapsedButton?.visibility == View.VISIBLE) {
+                return@post
+            }
             statusLabel?.text = text
             confirmBtnRow?.visibility = View.GONE
             statusRow?.visibility = View.VISIBLE
             if (autoHide) {
                 mainHandler.postDelayed({
-                    if (!taskRunning && confirmBtnRow?.visibility != View.VISIBLE) {
+                    if (!taskRunning && !isWakeListening && confirmBtnRow?.visibility != View.VISIBLE) {
                         statusRow?.visibility = View.GONE
                     }
-                }, 4500L)
+                }, 4200L)
             }
         }
     }
@@ -397,6 +676,9 @@ class QuadrisOverlayService : Service() {
         val latch = CountDownLatch(1)
         var approved = false
         mainHandler.post {
+            if (collapsedButton?.visibility == View.VISIBLE) {
+                toggleCollapsed(false)
+            }
             statusLabel?.text = promptText
             confirmBtnRow?.visibility = View.VISIBLE
             statusRow?.visibility = View.VISIBLE
@@ -420,9 +702,49 @@ class QuadrisOverlayService : Service() {
         }
     }
 
-    private fun toggleVoiceListening() {
-        if (isListening) {
-            stopVoiceListening()
+    private fun setWakeWordInternal(enabled: Boolean, announce: Boolean) {
+        if (enabled && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            wakeActive = false
+            AndroidDeviceControl.setWakeWordEnabled(this, false)
+            updateWakeButtonUi()
+            showStatus("Open Quadris once and allow Microphone permission first.", true)
+            return
+        }
+        wakeActive = enabled
+        AndroidDeviceControl.setWakeWordEnabled(this, enabled)
+        updateWakeButtonUi()
+        mainHandler.removeCallbacks(restartWakeRunnable)
+        if (enabled) {
+            awaitingWakeCommand = false
+            if (announce) {
+                showStatus("Wake word 'Quadris' is ON. Say 'Quadris' anytime.", true)
+            }
+            if (!isManualListening && !taskRunning) {
+                startWakeRecognizer()
+            }
+        } else {
+            if (isWakeListening) {
+                stopRecognizer()
+            }
+            if (announce) {
+                showStatus("Wake word OFF. Tap Mic anytime.", true)
+            }
+        }
+    }
+
+    private fun updateWakeButtonUi() {
+        wakeMenuBtn?.text = if (wakeActive) "Wake: On" else "Wake: Off"
+        micBtn?.text = when {
+            isManualListening -> "Rec"
+            wakeActive && awaitingWakeCommand -> "Rec"
+            wakeActive -> "Mic*"
+            else -> "Mic"
+        }
+    }
+
+    private fun toggleManualVoiceListening() {
+        if (isManualListening) {
+            stopRecognizer()
             return
         }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -433,11 +755,14 @@ class QuadrisOverlayService : Service() {
             showStatus("Speech recognition is not available on this device.", true)
             return
         }
-        isListening = true
-        micBtn?.text = "Rec"
+        stopRecognizer()
+        mainHandler.removeCallbacks(restartWakeRunnable)
+        isManualListening = true
+        isWakeListening = false
+        awaitingWakeCommand = false
+        updateWakeButtonUi()
         showStatus("Listening...", false)
 
-        speechRecognizer?.destroy()
         val recognizer = SpeechRecognizer.createSpeechRecognizer(this)
         speechRecognizer = recognizer
         recognizer.setRecognitionListener(object : RecognitionListener {
@@ -447,21 +772,22 @@ class QuadrisOverlayService : Service() {
             override fun onBufferReceived(buffer: ByteArray?) {}
             override fun onEndOfSpeech() {}
             override fun onError(error: Int) {
-                isListening = false
-                micBtn?.text = "Mic"
+                isManualListening = false
+                updateWakeButtonUi()
                 showStatus("Did not catch voice command. Try again.", true)
+                scheduleWakeIfEnabled(550L)
             }
 
             override fun onResults(results: Bundle?) {
-                isListening = false
-                micBtn?.text = "Mic"
-                val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                val spoken = matches?.firstOrNull()?.trim() ?: ""
+                isManualListening = false
+                updateWakeButtonUi()
+                val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim() ?: ""
                 if (spoken.isNotEmpty()) {
                     commandInput?.setText(spoken)
                     submitCommandFromBar()
                 } else {
                     showStatus("No speech detected.", true)
+                    scheduleWakeIfEnabled(550L)
                 }
             }
 
@@ -474,6 +800,110 @@ class QuadrisOverlayService : Service() {
 
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
+        startRecognizerIntent(recognizer)
+    }
+
+    private fun startWakeRecognizer() {
+        if (!wakeActive || isManualListening || taskRunning) return
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            setWakeWordInternal(false, true)
+            return
+        }
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            setWakeWordInternal(false, true)
+            return
+        }
+        stopRecognizer()
+        isWakeListening = true
+        updateWakeButtonUi()
+
+        val recognizer = SpeechRecognizer.createSpeechRecognizer(this)
+        speechRecognizer = recognizer
+        recognizer.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) {}
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() {}
+
+            override fun onError(error: Int) {
+                isWakeListening = false
+                wakeErrorCount += 1
+                updateWakeButtonUi()
+                if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                    setWakeWordInternal(false, true)
+                    return
+                }
+                val delay = if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || error == SpeechRecognizer.ERROR_AUDIO) {
+                    min(3000L, 600L * wakeErrorCount)
+                } else {
+                    450L
+                }
+                scheduleWakeIfEnabled(delay)
+            }
+
+            override fun onResults(results: Bundle?) {
+                isWakeListening = false
+                wakeErrorCount = 0
+                val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim() ?: ""
+                if (spoken.isEmpty()) {
+                    updateWakeButtonUi()
+                    scheduleWakeIfEnabled(450L)
+                    return
+                }
+                handleWakeSpokenText(spoken)
+            }
+
+            override fun onPartialResults(partialResults: Bundle?) {
+            }
+
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        })
+        startRecognizerIntent(recognizer)
+    }
+
+    private fun handleWakeSpokenText(spoken: String) {
+        val lower = spoken.lowercase().trim()
+        if (Regex("^(?:stop\\s+listening|wake\\s+off|disable\\s+wake)[.!?]*$").matches(lower)) {
+            setWakeWordInternal(false, true)
+            return
+        }
+        val wakeRegex = Regex("^(?:hey\\s+|ok(?:ay)?\\s+)?quadris\\b[\\s,:-]*(.*)$", RegexOption.IGNORE_CASE)
+        val wakeMatch = wakeRegex.find(spoken)
+        if (wakeMatch != null) {
+            val remainder = wakeMatch.groupValues[1].trim()
+            if (remainder.isNotEmpty()) {
+                awaitingWakeCommand = false
+                updateWakeButtonUi()
+                commandInput?.setText(remainder)
+                submitCommandFromBar()
+                return
+            }
+            awaitingWakeCommand = true
+            updateWakeButtonUi()
+            showStatus("Quadris listening — speak your command...", false)
+            scheduleWakeIfEnabled(250L)
+            return
+        }
+        if (awaitingWakeCommand) {
+            awaitingWakeCommand = false
+            updateWakeButtonUi()
+            commandInput?.setText(spoken)
+            submitCommandFromBar()
+            return
+        }
+        updateWakeButtonUi()
+        scheduleWakeIfEnabled(450L)
+    }
+
+    private fun scheduleWakeIfEnabled(delayMs: Long) {
+        mainHandler.removeCallbacks(restartWakeRunnable)
+        if (wakeActive && !isManualListening && !taskRunning) {
+            mainHandler.postDelayed(restartWakeRunnable, delayMs)
+        }
+    }
+
+    private fun startRecognizerIntent(recognizer: SpeechRecognizer) {
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
@@ -482,38 +912,44 @@ class QuadrisOverlayService : Service() {
         try {
             recognizer.startListening(intent)
         } catch (_: Exception) {
-            isListening = false
-            micBtn?.text = "Mic"
-            showStatus("Could not start voice listener.", true)
+            isManualListening = false
+            isWakeListening = false
+            updateWakeButtonUi()
+            scheduleWakeIfEnabled(1000L)
         }
     }
 
-    private fun stopVoiceListening() {
-        isListening = false
-        micBtn?.text = "Mic"
+    private fun stopRecognizer() {
+        isManualListening = false
+        isWakeListening = false
         try {
             speechRecognizer?.stopListening()
             speechRecognizer?.destroy()
         } catch (_: Exception) {
         }
         speechRecognizer = null
+        updateWakeButtonUi()
     }
 
     private fun submitCommandFromBar() {
         val rawText = commandInput?.text?.toString()?.trim() ?: ""
         if (rawText.isEmpty()) return
         enableKeyboardFocus(false)
+        toggleSettingsMenu(false)
         commandInput?.setText("")
+        stopRecognizer()
+        mainHandler.removeCallbacks(restartWakeRunnable)
 
         if (!AndroidDeviceControl.isDeviceUnlocked(this)) {
             showStatus("Unlock Quadris app first with your password.", true)
+            scheduleWakeIfEnabled(800L)
             return
         }
 
         taskRunning = true
         cancelRequested = false
         goStopBtn?.text = "Stop"
-        showStatus("Working on: $rawText", false)
+        showStatus("Executing: $rawText", false)
 
         workerExecutor.execute {
             try {
@@ -521,7 +957,10 @@ class QuadrisOverlayService : Service() {
             } finally {
                 taskRunning = false
                 cancelRequested = false
-                mainHandler.post { goStopBtn?.text = "Go" }
+                mainHandler.post {
+                    goStopBtn?.text = "Go"
+                    scheduleWakeIfEnabled(900L)
+                }
             }
         }
     }
@@ -535,6 +974,32 @@ class QuadrisOverlayService : Service() {
             val preview = apps.take(12).joinToString(", ") { it.first }
             val extra = if (apps.size > 12) " (+${apps.size - 12} more)" else ""
             showStatus("Total ${apps.size} installed apps: $preview$extra", true)
+            return
+        }
+
+        val moveCursorMatch = Regex("^(?:move\\s+)?cursor\\s+(?:to\\s+)?(\\d+)\\s*[,\\s]\\s*(\\d+)[.!?]*$", RegexOption.IGNORE_CASE).find(cleaned)
+        if (moveCursorMatch != null) {
+            if (acc == null) {
+                showStatus("Enable Quadris Cursor Accessibility first.", true)
+                return
+            }
+            val x = moveCursorMatch.groupValues[1].toFloat()
+            val y = moveCursorMatch.groupValues[2].toFloat()
+            val (px, py) = acc.moveCursorOnly(x, y)
+            showStatus("Moved cursor to ($px, $py).", true)
+            return
+        }
+
+        val tapCoordMatch = Regex("^(?:tap|click)\\s+(?:at\\s+)?(\\d+)\\s*[,\\s]\\s*(\\d+)[.!?]*$", RegexOption.IGNORE_CASE).find(cleaned)
+        if (tapCoordMatch != null) {
+            if (acc == null) {
+                showStatus("Enable Quadris Cursor Accessibility first.", true)
+                return
+            }
+            val x = tapCoordMatch.groupValues[1].toFloat()
+            val y = tapCoordMatch.groupValues[2].toFloat()
+            val ok = acc.tapAt(x, y)
+            showStatus(if (ok) "Tapped (${x.toInt()}, ${y.toInt()})." else "Tap cancelled.", true)
             return
         }
 
@@ -623,8 +1088,10 @@ class QuadrisOverlayService : Service() {
             val opened = AndroidDeviceControl.openInstalledApp(this, target)
             if (opened.optBoolean("ok")) {
                 showStatus(opened.optString("message"), true)
-                return
+            } else {
+                showStatus(opened.optString("error", "No installed app matched '$target'."), true)
             }
+            return
         }
 
         val serverUrl = AndroidDeviceControl.getSavedServerUrl(this)
@@ -636,10 +1103,25 @@ class QuadrisOverlayService : Service() {
         runCloudMultiStepControl(serverUrl, cleaned)
     }
 
+    private fun isActionTargetExplicitlyAllowed(goalLower: String, action: String, args: JSONObject): Boolean {
+        if (action == "open_mobile_app") {
+            val name = args.optString("name", "").trim().lowercase()
+            return name.isNotEmpty() && goalLower.contains(name)
+        }
+        if (action == "open_website") {
+            val url = args.optString("url", "").trim().lowercase()
+            return url.isNotEmpty() && (goalLower.contains(url) || Regex("[a-z0-9]{3,}").findAll(url).any { m ->
+                m.value !in setOf("http", "https", "www", "com", "org", "net", "open", "app") && goalLower.contains(m.value)
+            })
+        }
+        return true
+    }
+
     private fun runCloudMultiStepControl(serverUrl: String, goal: String) {
         val acc = QuadrisAccessibilityService.instance
         val appNames = AndroidDeviceControl.queryLauncherApps(this).map { it.first }
         val stepHistory = JSONArray()
+        val goalLower = goal.lowercase()
 
         for (stepIdx in 1..MAX_AGENT_STEPS) {
             if (cancelRequested) {
@@ -676,12 +1158,15 @@ class QuadrisOverlayService : Service() {
             }
 
             val summaryText = "$action: $args"
+            val explicitOk = isActionTargetExplicitlyAllowed(goalLower, action, args)
             val sensitiveDetected = needsConfirm ||
+                !explicitOk ||
                 AndroidDeviceControl.isSensitiveTextAction(args.optString("label", "")) ||
                 AndroidDeviceControl.isSensitiveTextAction(args.optString("text", ""))
             if (sensitiveDetected) {
-                if (!askConfirmationBlocking("Allow $action (${args.optString("label", args.optString("text", "action"))})?")) {
-                    showStatus("Cancelled sensitive action.", true)
+                val promptTarget = args.optString("label", args.optString("name", args.optString("text", args.optString("url", "action"))))
+                if (!askConfirmationBlocking("Permission required for $action ($promptTarget)?")) {
+                    showStatus("Cancelled unapproved action.", true)
                     return
                 }
             }

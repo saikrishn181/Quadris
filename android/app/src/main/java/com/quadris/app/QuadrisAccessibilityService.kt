@@ -2,26 +2,33 @@ package com.quadris.app
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.graphics.Color
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.DisplayMetrics
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.animation.DecelerateInterpolator
+import android.widget.FrameLayout
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 class QuadrisAccessibilityService : AccessibilityService() {
 
@@ -35,12 +42,14 @@ class QuadrisAccessibilityService : AccessibilityService() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var windowManager: WindowManager? = null
-    private var cursorView: View? = null
+    private var cursorView: FrameLayout? = null
+    private var cursorCoreDot: View? = null
     private var cursorParams: WindowManager.LayoutParams? = null
-    private var currentCursorX = 300f
-    private var currentCursorY = 600f
+    private var activeAnimator: ValueAnimator? = null
+    private var currentCursorX = 360f
+    private var currentCursorY = 720f
     private val hideCursorRunnable = Runnable {
-        cursorView?.animate()?.alpha(0f)?.setDuration(250L)?.start()
+        cursorView?.animate()?.alpha(0f)?.setDuration(260L)?.start()
     }
 
     override fun onServiceConnected() {
@@ -64,150 +73,245 @@ class QuadrisAccessibilityService : AccessibilityService() {
     }
 
     private fun dp(value: Int): Int {
-        return (value * resources.displayMetrics.density).toInt()
+        return max(1, (value * resources.displayMetrics.density).roundToInt())
+    }
+
+    private fun getRealScreenSize(): Pair<Int, Int> {
+        val wm = (windowManager ?: getSystemService(WINDOW_SERVICE) as? WindowManager)
+        if (wm != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val bounds = wm.maximumWindowMetrics.bounds
+                if (bounds.width() > 0 && bounds.height() > 0) {
+                    return Pair(bounds.width(), bounds.height())
+                }
+            }
+            val dm = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            wm.defaultDisplay?.getRealMetrics(dm)
+            if (dm.widthPixels > 0 && dm.heightPixels > 0) {
+                return Pair(dm.widthPixels, dm.heightPixels)
+            }
+        }
+        val fallback = resources.displayMetrics
+        return Pair(max(1, fallback.widthPixels), max(1, fallback.heightPixels))
     }
 
     private fun setupCursorOverlay() {
         if (cursorView != null) return
         val wm = getSystemService(WINDOW_SERVICE) as? WindowManager ?: return
         windowManager = wm
-        val sizePx = dp(24)
-        val dot = View(this).apply {
+        val outerSize = dp(28)
+        val innerSize = dp(8)
+
+        val ring = FrameLayout(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#38FFFFFF"))
+                setStroke(dp(2), Color.parseColor("#111214"))
+            }
+            alpha = 0f
+        }
+        val coreDot = View(this).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(Color.WHITE)
                 setStroke(dp(2), Color.parseColor("#111214"))
             }
-            alpha = 0f
         }
+        ring.addView(
+            coreDot,
+            FrameLayout.LayoutParams(innerSize, innerSize, Gravity.CENTER)
+        )
+
         val params = WindowManager.LayoutParams(
-            sizePx,
-            sizePx,
+            outerSize,
+            outerSize,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = currentCursorX.toInt() - sizePx / 2
-            y = currentCursorY.toInt() - sizePx / 2
+            x = currentCursorX.roundToInt() - outerSize / 2
+            y = currentCursorY.roundToInt() - outerSize / 2
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
         }
         try {
-            wm.addView(dot, params)
-            cursorView = dot
+            wm.addView(ring, params)
+            cursorView = ring
+            cursorCoreDot = coreDot
             cursorParams = params
         } catch (_: Exception) {
             cursorView = null
+            cursorCoreDot = null
             cursorParams = null
         }
     }
 
     private fun removeCursorOverlay() {
         mainHandler.removeCallbacks(hideCursorRunnable)
+        activeAnimator?.cancel()
+        activeAnimator = null
         val view = cursorView ?: return
         try {
             windowManager?.removeView(view)
         } catch (_: Exception) {
         }
         cursorView = null
+        cursorCoreDot = null
         cursorParams = null
     }
 
-    private fun moveCursorVisual(targetX: Float, targetY: Float, tapPulse: Boolean) {
+    private fun moveCursorSmooth(
+        targetX: Float,
+        targetY: Float,
+        durationMs: Long,
+        tapPulse: Boolean,
+        onArrived: (() -> Unit)? = null
+    ) {
         mainHandler.post {
             setupCursorOverlay()
-            val view = cursorView ?: return@post
-            val params = cursorParams ?: return@post
-            val wm = windowManager ?: return@post
+            val view = cursorView
+            val params = cursorParams
+            val wm = windowManager
+            if (view == null || params == null || wm == null) {
+                onArrived?.invoke()
+                return@post
+            }
             mainHandler.removeCallbacks(hideCursorRunnable)
+            activeAnimator?.cancel()
+            view.animate().cancel()
+            view.alpha = 1f
+            view.scaleX = 1f
+            view.scaleY = 1f
+
             val startX = currentCursorX
             val startY = currentCursorY
             val halfW = params.width / 2
             val halfH = params.height / 2
-            view.animate().cancel()
-            view.alpha = 0.95f
 
             val anim = ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = 200L
+                duration = durationMs
+                interpolator = DecelerateInterpolator(1.6f)
                 addUpdateListener { animator ->
                     val frac = animator.animatedFraction
                     val curX = startX + (targetX - startX) * frac
                     val curY = startY + (targetY - startY) * frac
                     currentCursorX = curX
                     currentCursorY = curY
-                    params.x = (curX - halfW).toInt()
-                    params.y = (curY - halfH).toInt()
+                    params.x = curX.roundToInt() - halfW
+                    params.y = curY.roundToInt() - halfH
                     try {
                         wm.updateViewLayout(view, params)
                     } catch (_: Exception) {
                     }
                 }
+                addListener(object : AnimatorListenerAdapter() {
+                    private var handled = false
+
+                    override fun onAnimationEnd(animation: Animator) {
+                        if (handled) return
+                        handled = true
+                        currentCursorX = targetX
+                        currentCursorY = targetY
+                        params.x = targetX.roundToInt() - halfW
+                        params.y = targetY.roundToInt() - halfH
+                        try {
+                            wm.updateViewLayout(view, params)
+                        } catch (_: Exception) {
+                        }
+                        if (tapPulse) {
+                            view.animate().scaleX(0.76f).scaleY(0.76f).setDuration(90L).withEndAction {
+                                view.animate().scaleX(1f).scaleY(1f).setDuration(110L).start()
+                            }.start()
+                        }
+                        onArrived?.invoke()
+                    }
+                })
             }
+            activeAnimator = anim
             anim.start()
-            if (tapPulse) {
-                view.animate().scaleX(0.75f).scaleY(0.75f).setDuration(120L).withEndAction {
-                    view.animate().scaleX(1f).scaleY(1f).setDuration(120L).start()
-                }.start()
-            }
-            mainHandler.postDelayed(hideCursorRunnable, 1400L)
+            mainHandler.postDelayed(hideCursorRunnable, durationMs + 1400L)
         }
     }
 
+    fun moveCursorOnly(rawX: Float, rawY: Float): Pair<Int, Int> {
+        val (screenW, screenH) = getRealScreenSize()
+        val clampedX = max(1f, min(screenW - 1f, rawX))
+        val clampedY = max(1f, min(screenH - 1f, rawY))
+        val latch = CountDownLatch(1)
+        moveCursorSmooth(clampedX, clampedY, 240L, false) {
+            latch.countDown()
+        }
+        try {
+            latch.await(1, TimeUnit.SECONDS)
+        } catch (_: InterruptedException) {
+        }
+        return Pair(clampedX.roundToInt(), clampedY.roundToInt())
+    }
+
     fun captureScreenContextJson(): JSONObject {
-        val dm = resources.displayMetrics
+        val (screenW, screenH) = getRealScreenSize()
         val elements = JSONArray()
         var currentPkg = ""
         val root = rootInActiveWindow
         if (root != null) {
             currentPkg = root.packageName?.toString() ?: ""
-            collectVisibleNodes(root, elements, 60)
+            collectVisibleNodes(root, elements, 60, screenW, screenH)
         }
         return JSONObject()
             .put("packageName", currentPkg)
-            .put("screenWidth", dm.widthPixels)
-            .put("screenHeight", dm.heightPixels)
+            .put("screenWidth", screenW)
+            .put("screenHeight", screenH)
             .put("elements", elements)
     }
 
-    private fun collectVisibleNodes(node: AccessibilityNodeInfo?, out: JSONArray, maxCount: Int) {
+    private fun collectVisibleNodes(
+        node: AccessibilityNodeInfo?,
+        out: JSONArray,
+        maxCount: Int,
+        screenW: Int,
+        screenH: Int
+    ) {
         if (node == null || out.length() >= maxCount) return
         val rect = Rect()
         node.getBoundsInScreen(rect)
         val rawText = node.text?.toString()?.trim() ?: ""
         val rawDesc = node.contentDescription?.toString()?.trim() ?: ""
         val safeText = if (node.isPassword) "" else rawText
-        val isInteractive = node.isClickable || node.isEditable
-        val visible = rect.width() > 4 && rect.height() > 4 && node.isVisibleToUser
+        val onScreen = rect.intersect(0, 0, screenW, screenH) && rect.width() > 4 && rect.height() > 4
+        val visible = onScreen && node.isVisibleToUser
         if (visible && !node.isPassword && (safeText.isNotEmpty() || rawDesc.isNotEmpty() || node.isEditable)) {
-            if (isInteractive || safeText.isNotEmpty() || rawDesc.isNotEmpty()) {
-                val item = JSONObject()
-                    .put("text", safeText.take(80))
-                    .put("desc", rawDesc.take(80))
-                    .put("clickable", node.isClickable)
-                    .put("editable", node.isEditable)
-                    .put("cx", rect.centerX())
-                    .put("cy", rect.centerY())
-                out.put(item)
-            }
+            val item = JSONObject()
+                .put("text", safeText.take(80))
+                .put("desc", rawDesc.take(80))
+                .put("clickable", node.isClickable)
+                .put("editable", node.isEditable)
+                .put("cx", rect.centerX())
+                .put("cy", rect.centerY())
+            out.put(item)
         }
         for (i in 0 until node.childCount) {
             if (out.length() >= maxCount) break
-            collectVisibleNodes(node.getChild(i), out, maxCount)
+            collectVisibleNodes(node.getChild(i), out, maxCount, screenW, screenH)
         }
     }
 
     fun tapAt(rawX: Float, rawY: Float): Boolean {
-        val dm = resources.displayMetrics
-        val clampedX = max(1f, min(dm.widthPixels - 1f, rawX))
-        val clampedY = max(1f, min(dm.heightPixels - 1f, rawY))
-        moveCursorVisual(clampedX, clampedY, true)
+        val (screenW, screenH) = getRealScreenSize()
+        val clampedX = max(1f, min(screenW - 1f, rawX))
+        val clampedY = max(1f, min(screenH - 1f, rawY))
 
         val latch = CountDownLatch(1)
         var completed = false
-        mainHandler.post {
+        moveCursorSmooth(clampedX, clampedY, 240L, true) {
             val path = Path().apply { moveTo(clampedX, clampedY) }
-            val stroke = GestureDescription.StrokeDescription(path, 0L, 60L)
+            val stroke = GestureDescription.StrokeDescription(path, 0L, 50L)
             val gesture = GestureDescription.Builder().addStroke(stroke).build()
             val ok = dispatchGesture(gesture, object : GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription?) {
@@ -232,6 +336,13 @@ class QuadrisAccessibilityService : AccessibilityService() {
         return completed
     }
 
+    private data class RankedNode(
+        val node: AccessibilityNodeInfo,
+        val rect: Rect,
+        val score: Int,
+        val area: Long
+    )
+
     fun clickText(query: String): JSONObject {
         val cleanQuery = query.trim()
         if (cleanQuery.isEmpty()) {
@@ -240,21 +351,19 @@ class QuadrisAccessibilityService : AccessibilityService() {
         val root = rootInActiveWindow
             ?: return JSONObject().put("ok", false).put("error", "No active screen content available.")
 
-        val candidates = ArrayList<AccessibilityNodeInfo>()
-        findMatchingNodes(root, cleanQuery.lowercase(), candidates)
-        val best = candidates.firstOrNull { !it.isPassword }
-            ?: return JSONObject().put("ok", false).put("error", "Could not find '$cleanQuery' on screen.")
+        val (screenW, screenH) = getRealScreenSize()
+        val candidates = ArrayList<RankedNode>()
+        findRankedNodes(root, cleanQuery.lowercase(), screenW, screenH, candidates)
+        val best = candidates.minWithOrNull(
+            compareByDescending<RankedNode> { it.score }.thenBy { it.area }
+        ) ?: return JSONObject().put("ok", false).put("error", "Could not find '$cleanQuery' on screen.")
 
-        val rect = Rect()
-        best.getBoundsInScreen(rect)
-        if (rect.width() > 4 && rect.height() > 4) {
-            val tapped = tapAt(rect.centerX().toFloat(), rect.centerY().toFloat())
-            if (tapped) {
-                return JSONObject().put("ok", true).put("message", "Clicked '$cleanQuery'.")
-            }
+        val tapped = tapAt(best.rect.centerX().toFloat(), best.rect.centerY().toFloat())
+        if (tapped) {
+            return JSONObject().put("ok", true).put("message", "Clicked '$cleanQuery'.")
         }
 
-        var clickableNode: AccessibilityNodeInfo? = best
+        var clickableNode: AccessibilityNodeInfo? = best.node
         while (clickableNode != null && !clickableNode.isClickable) {
             clickableNode = clickableNode.parent
         }
@@ -264,20 +373,44 @@ class QuadrisAccessibilityService : AccessibilityService() {
         return JSONObject().put("ok", false).put("error", "Found '$cleanQuery' but could not click it.")
     }
 
-    private fun findMatchingNodes(
+    private fun hasClickableAncestor(node: AccessibilityNodeInfo): Boolean {
+        var cur: AccessibilityNodeInfo? = node.parent
+        while (cur != null) {
+            if (cur.isClickable) return true
+            cur = cur.parent
+        }
+        return false
+    }
+
+    private fun findRankedNodes(
         node: AccessibilityNodeInfo?,
         queryLower: String,
-        out: MutableList<AccessibilityNodeInfo>
+        screenW: Int,
+        screenH: Int,
+        out: MutableList<RankedNode>
     ) {
-        if (node == null || out.size >= 10) return
+        if (node == null || out.size >= 40) return
         if (!node.isVisibleToUser || node.isPassword) return
         val label = node.text?.toString()?.trim()?.lowercase() ?: ""
         val desc = node.contentDescription?.toString()?.trim()?.lowercase() ?: ""
-        if (label == queryLower || desc == queryLower || label.contains(queryLower) || desc.contains(queryLower)) {
-            out.add(node)
+        val exact = label == queryLower || desc == queryLower
+        val contains = !exact && (label.contains(queryLower) || desc.contains(queryLower))
+        if (exact || contains) {
+            val rect = Rect()
+            node.getBoundsInScreen(rect)
+            if (rect.intersect(0, 0, screenW, screenH) && rect.width() > 4 && rect.height() > 4) {
+                var score = if (exact) 100 else 20
+                if (node.isClickable) {
+                    score += 50
+                } else if (hasClickableAncestor(node)) {
+                    score += 25
+                }
+                val area = rect.width().toLong() * rect.height().toLong()
+                out.add(RankedNode(node, rect, score, area))
+            }
         }
         for (i in 0 until node.childCount) {
-            findMatchingNodes(node.getChild(i), queryLower, out)
+            findRankedNodes(node.getChild(i), queryLower, screenW, screenH, out)
         }
     }
 
@@ -293,10 +426,11 @@ class QuadrisAccessibilityService : AccessibilityService() {
             return JSONObject().put("ok", false).put("error", "Blocked automated typing into a password field.")
         }
 
+        val (screenW, screenH) = getRealScreenSize()
         val rect = Rect()
         target.getBoundsInScreen(rect)
-        if (rect.width() > 4 && rect.height() > 4) {
-            moveCursorVisual(rect.centerX().toFloat(), rect.centerY().toFloat(), true)
+        if (rect.intersect(0, 0, screenW, screenH) && rect.width() > 4 && rect.height() > 4) {
+            moveCursorOnly(rect.centerX().toFloat(), rect.centerY().toFloat())
         }
         target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
         val args = Bundle().apply {
@@ -339,9 +473,9 @@ class QuadrisAccessibilityService : AccessibilityService() {
     }
 
     fun swipeDirection(direction: String): Boolean {
-        val dm = resources.displayMetrics
-        val w = dm.widthPixels.toFloat()
-        val h = dm.heightPixels.toFloat()
+        val (screenW, screenH) = getRealScreenSize()
+        val w = screenW.toFloat()
+        val h = screenH.toFloat()
         val midX = w * 0.5f
         val midY = h * 0.5f
         val (sx, sy, ex, ey) = when (direction.trim().lowercase()) {
@@ -351,10 +485,10 @@ class QuadrisAccessibilityService : AccessibilityService() {
             "right" -> listOf(w * 0.18f, midY, w * 0.82f, midY)
             else -> return false
         }
-        moveCursorVisual(ex, ey, false)
         val latch = CountDownLatch(1)
         var completed = false
-        mainHandler.post {
+        moveCursorSmooth(sx, sy, 140L, false) {
+            moveCursorSmooth(ex, ey, 320L, false)
             val path = Path().apply {
                 moveTo(sx, sy)
                 lineTo(ex, ey)
@@ -375,7 +509,7 @@ class QuadrisAccessibilityService : AccessibilityService() {
             if (!ok) latch.countDown()
         }
         try {
-            latch.await(2, TimeUnit.SECONDS)
+            latch.await(3, TimeUnit.SECONDS)
         } catch (_: InterruptedException) {
             return false
         }

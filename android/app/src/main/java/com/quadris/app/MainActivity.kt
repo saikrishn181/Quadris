@@ -203,8 +203,27 @@ class MainActivity : Activity() {
                 .put("overlayGranted", Settings.canDrawOverlays(this@MainActivity))
                 .put("accessibilityEnabled", QuadrisAccessibilityService.isReady())
                 .put("overlayRunning", QuadrisOverlayService.isRunning)
+                .put("wakeEnabled", AndroidDeviceControl.isWakeWordEnabled(this@MainActivity))
                 .put("unlocked", AndroidDeviceControl.isDeviceUnlocked(this@MainActivity))
                 .put("androidApi", Build.VERSION.SDK_INT)
+                .toString()
+        }
+
+        @JavascriptInterface
+        fun setWakeWordEnabled(enabled: Boolean): String {
+            if (enabled && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), AUDIO_REQ_CODE)
+                return JSONObject()
+                    .put("ok", false)
+                    .put("error", "Allow Microphone permission first, then enable Wake word.")
+                    .toString()
+            }
+            AndroidDeviceControl.setWakeWordEnabled(this@MainActivity, enabled)
+            QuadrisOverlayService.instance?.syncWakeFromPrefs()
+            return JSONObject()
+                .put("ok", true)
+                .put("wakeEnabled", enabled)
+                .put("message", if (enabled) "Wake word 'Quadris' enabled." else "Wake word disabled.")
                 .toString()
         }
 

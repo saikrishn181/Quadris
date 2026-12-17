@@ -336,6 +336,13 @@ body {
   border-color: var(--danger);
 }
 
+.wake-btn.wake-active {
+  background: #ffffff;
+  color: #0a0a0a;
+  border-color: #ffffff;
+  font-weight: 600;
+}
+
 .workspace {
   flex: 1;
   min-height: 0;

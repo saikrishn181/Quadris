@@ -55,16 +55,25 @@ class TestAndroidProject(unittest.TestCase):
             "requestOverlayPermission",
             "openAccessibilitySettings",
             "setUnlockState",
+            "setWakeWordEnabled",
         ):
             self.assertIn(method_name, main_kt)
 
         self.assertIn("isSensitiveTextAction", control_kt)
         self.assertIn("callVercelMobileStep", control_kt)
         self.assertIn("dispatchGesture", acc_kt)
+        self.assertIn("moveCursorSmooth", acc_kt)
+        self.assertIn("FLAG_LAYOUT_NO_LIMITS", acc_kt)
+        self.assertIn("DecelerateInterpolator", acc_kt)
         self.assertIn("isPassword", acc_kt)
         self.assertIn("ACTION_SET_TEXT", acc_kt)
         self.assertIn("performGlobalAction", acc_kt)
         self.assertIn("startForeground", overlay_kt)
         self.assertIn("SpeechRecognizer", overlay_kt)
+        self.assertIn("handleWakeSpokenText", overlay_kt)
+        self.assertIn("Size −", overlay_kt)
+        self.assertIn("Size +", overlay_kt)
+        self.assertIn("Move", overlay_kt)
+        self.assertIn("Hide", overlay_kt)
         self.assertIn("Quadris-debug-apk", workflow_text)
         self.assertIn("gradle -p android assembleDebug", workflow_text)
