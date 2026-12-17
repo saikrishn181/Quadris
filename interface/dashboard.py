@@ -617,7 +617,7 @@ def launch_dashboard(bridge: QuadrisBridge) -> int:
         width=1120,
         height=740,
         min_size=(820, 560),
-        background_color="#040811",
+        background_color="#ffffff",
     )
     bridge.set_window(window)
     window.events.closing += lambda: bridge.stop_all()

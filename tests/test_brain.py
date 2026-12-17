@@ -223,13 +223,11 @@ class TestBrain(unittest.TestCase):
 
             self.assertEqual(len(fetch_all_conversation(db_path)), 4)
 
-            # Turn saving off: DB stays at 4 rows even after another turn.
             brain.set_save_history_enabled(False)
             connector.queue_text("reply 3")
             brain.ask("hello 3")
             self.assertEqual(len(fetch_all_conversation(db_path)), 4)
 
-            # New Brain instance loads only recent 2 messages for the model.
             reloaded = Brain(connector=MockConnector(), settings=settings, db_path=db_path)
             self.assertEqual(len(reloaded.history), 2)
             self.assertEqual(reloaded.history[0]["content"], "hello 2")

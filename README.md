@@ -2,7 +2,7 @@
 
 Personal AI desktop assistant for Windows, written in Python.
 
-See [PROJECT.md](PROJECT.md) for product scope, [AGENTS.md](AGENTS.md) for engineering rules, and [PLAN.md](PLAN.md) for the v1 build plan.
+See [PROJECT.md](PROJECT.md) for product scope and [AGENTS.md](AGENTS.md) for engineering rules.
 
 ## v1 Structure
 

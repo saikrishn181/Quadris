@@ -76,7 +76,7 @@ class TestWebServer(unittest.TestCase):
 
                 with urllib.request.urlopen(f"{base_url}/", timeout=3) as resp:
                     html = resp.read().decode("utf-8")
-                self.assertIn("QUADRIS", html)
+                self.assertIn("Quadris", html)
 
                 req = urllib.request.Request(
                     f"{base_url}/api/call",

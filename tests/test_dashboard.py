@@ -68,8 +68,10 @@ class _FakeWhisperModel:
 class TestDashboard(unittest.TestCase):
     """Tests for QuadrisBridge auth lock, events, confirmation flow, Stop, STT, and UI assets."""
 
-    def test_frontend_assets_exist_and_include_auth_gate_and_jarvis_hud(self) -> None:
-        """Verify JARVIS HUD HTML/CSS/JS assets include auth gate, responsive styles, and no plaintext secret."""
+    def test_frontend_assets_exist_and_use_monochrome_ui_without_comments(self) -> None:
+        """Verify crisp black/white UI assets, valid CSP, no comments, and no plaintext secret."""
+        import re
+
         self.assertTrue(INDEX_HTML_PATH.is_file())
         self.assertTrue((WEB_DIR / "styles.css").is_file())
         self.assertTrue((WEB_DIR / "app.js").is_file())
@@ -77,11 +79,14 @@ class TestDashboard(unittest.TestCase):
         css_text = (WEB_DIR / "styles.css").read_text(encoding="utf-8")
         js_text = (WEB_DIR / "app.js").read_text(encoding="utf-8")
         self.assertIn("auth-gate", html_text)
-        self.assertIn("reactor-mini", html_text)
+        self.assertIn("chat-input", html_text)
         self.assertIn("100dvh", css_text)
         self.assertIn("createPreviewBridge", js_text)
         self.assertIn("SpeechRecognition", js_text)
         self.assertIn("sha256Hex", js_text)
+        self.assertNotIn("<!--", html_text)
+        self.assertNotIn("/*", css_text)
+        self.assertIsNone(re.search(r"^\s*//", js_text, re.MULTILINE))
         self.assertNotIn("connect-src 'none'", html_text)
         self.assertIn("connect-src 'self' http://localhost:* http://127.0.0.1:*", html_text)
         self.assertNotIn("vrhs.sai.ai.2026-2027", js_text)

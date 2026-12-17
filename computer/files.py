@@ -25,7 +25,6 @@ def find_files(
     matches: list[str] = []
     for current_root, dir_names, file_names in os.walk(root_dir, followlinks=False):
         current_path = Path(current_root)
-        # Prune symlinked directories before descending.
         dir_names[:] = sorted(
             name for name in dir_names if not (current_path / name).is_symlink()
         )

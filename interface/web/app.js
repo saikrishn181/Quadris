@@ -12,9 +12,6 @@
   const linkPill = document.getElementById("link-pill");
   const statusPill = document.getElementById("status-pill");
   const statusText = document.getElementById("status-text");
-  const hudClock = document.getElementById("hud-clock");
-  const reactorMini = document.getElementById("reactor-mini");
-  const reactorHero = document.getElementById("reactor-hero");
 
   const saveHistoryToggle = document.getElementById("save-history-toggle");
   const logsToggleBtn = document.getElementById("logs-toggle-btn");
@@ -167,7 +164,7 @@
       const SpeechRecognitionCtor = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (!SpeechRecognitionCtor) {
         const msg =
-          "Speech-to-text is not supported in this browser. Open Quadris desktop (python main.py) for offline faster-whisper voice recognition, or use Chrome/Edge.";
+          "Speech-to-text is not supported in this browser. Use Chrome/Edge or desktop python main.py.";
         window.quadrisOnEvent({ type: "recording", active: false });
         window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: msg, is_error: true });
         window.quadrisOnEvent({ type: "status", status: "Error" });
@@ -176,7 +173,7 @@
 
       if (!window.isSecureContext) {
         const msg =
-          "Browser blocked microphone access because this page is not on localhost or HTTPS. Open http://localhost:8090 or desktop python main.py.";
+          "Microphone access requires localhost or HTTPS. Open http://127.0.0.1:8091 or run python main.py.";
         window.quadrisOnEvent({ type: "recording", active: false });
         window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: msg, is_error: true });
         window.quadrisOnEvent({ type: "status", status: "Error" });
@@ -240,11 +237,11 @@
         mediaState.recognition = null;
         const code = String(event && event.error ? event.error : "unknown");
         const errorMap = {
-          "not-allowed": "Microphone permission denied. Allow microphone access in your browser settings.",
-          "service-not-allowed": "Microphone permission was blocked by browser policy.",
-          "no-speech": "No speech detected. Tap Mic and speak closer to the microphone.",
-          "audio-capture": "No working microphone found on this device.",
-          network: "Browser speech recognition requires network access in Chrome; run python main.py for offline Whisper STT.",
+          "not-allowed": "Microphone permission denied. Allow microphone access in your browser.",
+          "service-not-allowed": "Microphone permission is blocked by browser policy.",
+          "no-speech": "No speech detected. Click Mic and try again.",
+          "audio-capture": "No working microphone found.",
+          network: "Browser speech recognition requires internet access in Chrome.",
           aborted: "Voice input cancelled.",
         };
         const msg = errorMap[code] || "Voice recognition error: " + code;
@@ -270,7 +267,7 @@
           window.quadrisOnEvent({
             type: "chat_message",
             sender: "Quadris",
-            text: "No speech was detected. Tap Mic and speak clearly.",
+            text: "No speech was detected. Click Mic and speak clearly.",
             is_error: true,
           });
           window.quadrisOnEvent({ type: "status", status: "Ready" });
@@ -286,7 +283,7 @@
         window.quadrisOnEvent({
           type: "chat_message",
           sender: "Quadris",
-          text: "Could not start microphone recognition: " + err,
+          text: "Could not start microphone: " + (err && err.message ? err.message : err),
           is_error: true,
         });
         window.quadrisOnEvent({ type: "status", status: "Error" });
@@ -323,20 +320,11 @@
 
   const browserMedia = createBrowserMediaController();
 
-  // Salted SHA-256 hash for browser preview lock screen (never stores plaintext password).
   const ACCESS_SALT = "quadris-v1-access-salt";
   const ACCESS_SHA256_HEX = "d4a2b1f9e3b3907d0e947893aad36e4132b2c279e03868fd7989ea08423453fa";
   const PREVIEW_STORAGE_KEY = "quadris_preview_state_v2";
   const PREVIEW_UNLOCK_KEY = "quadris_unlocked_v1";
 
-  function updateClock() {
-    if (!hudClock) return;
-    hudClock.textContent = new Date().toTimeString().slice(0, 8);
-  }
-  updateClock();
-  setInterval(updateClock, 1000);
-
-  // Pure-JS SHA-256 so browser verification works over any http://localhost or LAN URL.
   function sha256Hex(ascii) {
     function rightRotate(value, amount) {
       return (value >>> amount) | (value << (32 - amount));
@@ -456,12 +444,12 @@
 
     function modelLabel() {
       if (state.settings.ai_provider === "ollama") {
-        return "MODEL: ollama (" + (state.settings.ollama_model || "not set") + ")";
+        return "Ollama (" + (state.settings.ollama_model || "not set") + ")";
       }
       if (state.settings.ai_provider === "cloud") {
-        return "MODEL: cloud (" + (state.settings.cloud_model || "nvidia/nemotron-3.5-lightning-30b-a3b") + ")";
+        return "Cloud (" + (state.settings.cloud_model || "nvidia/nemotron-3.5-lightning-30b-a3b") + ")";
       }
-      return "MODEL: " + state.settings.ai_provider;
+      return "Offline Rules";
     }
 
     function pushLog(tool, status, result) {
@@ -489,7 +477,7 @@
       async unlock_app(password) {
         const digest = sha256Hex(ACCESS_SALT + ":" + String(password || ""));
         if (digest !== ACCESS_SHA256_HEX) {
-          return { ok: false, message: "Incorrect access password." };
+          return { ok: false, message: "Incorrect password." };
         }
         state.unlocked = true;
         try {
@@ -507,11 +495,11 @@
         window.quadrisOnEvent({ type: "auth", unlocked: false });
         return { ok: true, unlocked: false };
       },
-      async resolve_confirmation(confirmId, approved) {
+      async resolve_confirmation() {
         return { ok: true };
       },
       async send_message(text) {
-        if (!state.unlocked) return { ok: false, error: "Locked. Enter access password first." };
+        if (!state.unlocked) return { ok: false, error: "Locked. Enter your password first." };
         if (state.settings.save_history_enabled) {
           state.history.push({ timestamp: new Date().toISOString(), role: "user", content: text });
           persist();
@@ -637,54 +625,50 @@
           const fileMatch = cleaned.match(/^(?:search\s+files(?:\s+for)?|find\s+files?(?:\s+named)?)\s+(.+?)[.!?]*$/i);
           const folderMatch = cleaned.match(/^(?:create|make)(?:\s+a)?\s+(?:folder|directory)(?:\s+at|\s+named)?\s+(.+?)[.!?]*$/i);
 
-          if (
-            /^(?:hi|hello|hey|good\s+(?:morning|afternoon|evening)|yo)(?:\s+(?:quadris|bro|there|assistant))?[!.,\s]*$/i.test(
-              cleaned
-            )
-          ) {
-            reply = "Hello! I am Quadris. How can I help you today?";
+          if (/^(?:hi|hello|hey|good\s+(?:morning|afternoon|evening)|yo)(?:\s+(?:quadris|bro|there|assistant))?[!.,\s]*$/i.test(cleaned)) {
+            reply = "Hello! How can I help you today?";
           } else if (/^(?:how\s+are\s+you|how\s+r\s+u|whats\s+up|what's\s+up)[?!.,\s]*$/i.test(cleaned)) {
-            reply = "I am online and ready. Tell me what website, app, or question you have.";
+            reply = "Doing well and ready to help. What do you need?";
           } else if (/^(?:who\s+are\s+you|what\s+is\s+your\s+name)[?!.,\s]*$/i.test(cleaned)) {
-            reply = "I am Quadris, your desktop and web assistant.";
+            reply = "I am Quadris, your assistant.";
           } else if (/^(?:what\s+can\s+you\s+do|help|commands)[?!.,\s]*$/i.test(cleaned)) {
-            reply = "I can chat with you, open websites like YouTube or GitHub, search YouTube ('open youtube and search for AI'), search files, and create folders with confirmation.";
+            reply = "I can answer questions, open apps and websites, search the web, search allowed files, and create folders with confirmation.";
           } else if (/^(?:thanks|thank\s+you|thx)[!.,\s]*$/i.test(cleaned)) {
-            reply = "You are welcome! Let me know if you need anything else.";
+            reply = "You are welcome.";
           } else if (siteSearchUrl) {
             window.open(siteSearchUrl, "_blank", "noopener,noreferrer");
-            pushLog("open_website", "ok", "Opened search URL " + siteSearchUrl);
+            pushLog("open_website", "ok", "Opened " + siteSearchUrl);
             reply = "Opened " + siteSearchUrl + ".";
           } else if (visitMatch && matchPreviewWebsite(visitMatch[1])) {
             const url = matchPreviewWebsite(visitMatch[1]);
             window.open(url, "_blank", "noopener,noreferrer");
-            pushLog("open_website", "ok", "Opened website " + url);
-            reply = "Opened website " + url + ".";
+            pushLog("open_website", "ok", "Opened " + url);
+            reply = "Opened " + url + ".";
           } else if (openMatch) {
             const target = openMatch[1].trim();
             const appName = matchPreviewApp(target);
             const siteUrl = appName ? null : matchPreviewWebsite(target);
             if (appName) {
-              pushLog("open_application", "ok", "Preview verified allowed app: " + appName + " (launches on Windows desktop).");
-              reply = appName + " command verified (local desktop apps launch when running python main.py on Windows).";
+              pushLog("open_application", "ok", "Verified app: " + appName + " (desktop mode launches app).");
+              reply = appName + " runs when launched from desktop python main.py.";
             } else if (siteUrl) {
               window.open(siteUrl, "_blank", "noopener,noreferrer");
-              pushLog("open_website", "ok", "Opened website " + siteUrl);
-              reply = "Opened website " + siteUrl + ".";
+              pushLog("open_website", "ok", "Opened " + siteUrl);
+              reply = "Opened " + siteUrl + ".";
             } else {
               pushLog("open_application", "blocked", "Blocked unapproved target: " + target);
-              reply = "Blocked: '" + target + "' is not in allowed apps or a valid http/https website.";
+              reply = "'" + target + "' is not an approved app or valid website.";
               isError = true;
             }
           } else if (webMatch) {
             const q = webMatch[1].trim();
             const url = "https://www.google.com/search?q=" + encodeURIComponent(q);
             window.open(url, "_blank", "noopener,noreferrer");
-            pushLog("web_search", "ok", "Opened Google search for '" + q + "'.");
+            pushLog("web_search", "ok", "Searched web for '" + q + "'.");
             reply = "Opened web search for '" + q + "'.";
           } else if (fileMatch) {
-            pushLog("search_files", "ok", "Preview checked allowed folders (max 20 results).");
-            reply = "File search checked inside allowed folders (disk scan runs in desktop mode).";
+            pushLog("search_files", "ok", "Checked allowed folders.");
+            reply = "File search runs locally in desktop mode.";
           } else if (folderMatch || lower.includes("create_folder")) {
             const folderPath = folderMatch ? folderMatch[1].trim() : "Documents/QuadrisDemo";
             const ok = await askLocalConfirm("Allow Quadris to create folder?\n\nPath: " + folderPath);
@@ -693,16 +677,12 @@
               reply = "Cancelled folder creation.";
             } else {
               pushLog("create_folder", "ok", "Confirmed folder action for " + folderPath);
-              reply = "Folder creation confirmed for '" + folderPath + "' (writes to disk in desktop mode).";
+              reply = "Confirmed folder '" + folderPath + "' (disk writes run in desktop mode).";
             }
           } else {
-            const originNote = window.location && window.location.origin ? window.location.origin : "this page";
-            const reasonNote = lastPingError ? " (" + lastPingError + ")" : "";
-            reply =
-              "Preview mode on " +
-              originNote +
-              reasonNote +
-              ". Open http://127.0.0.1:8091 OR stop the old http.server on 8090 and run 'python3 main.py --web --port 8090' for full NVIDIA Cloud AI.";
+            const reason = lastPingError ? " (" + lastPingError + ")" : "";
+            reply = "Python backend not connected" + reason + ". Start python3 main.py --web --port 8091 and reload.";
+            isError = true;
           }
 
           if (state.settings.save_history_enabled) {
@@ -714,8 +694,8 @@
           if (!state.settings.voice_muted && !isError) {
             browserMedia.speakText(reply, state.settings.voice_speed);
           }
-          window.quadrisOnEvent({ type: "status", status: "Ready" });
-        }, 280);
+          window.quadrisOnEvent({ type: "status", status: isError ? "Error" : "Ready" });
+        }, 200);
         state.timers.push(timer);
         return { ok: true };
       },
@@ -757,7 +737,7 @@
         window.quadrisOnEvent({
           type: "chat_message",
           sender: "Quadris",
-          text: "Deleted " + count + " saved history message(s).",
+          text: "Deleted " + count + " saved message(s).",
           is_error: false,
         });
         return { ok: true };
@@ -767,19 +747,15 @@
       },
       async test_connection(payload) {
         if (payload.ai_provider === "ollama" && !String(payload.ollama_model || "").trim()) {
-          return { ok: false, message: "OLLAMA_MODEL is empty. Pick a model after checking laptop specs." };
+          return { ok: false, message: "Enter an Ollama model name first." };
         }
         if (payload.ai_provider === "cloud") {
-          return {
-            ok: false,
-            message:
-              "Cloud API keys stay out of browser JS for security. Set QUADRIS_CLOUD_API_KEY and run desktop python main.py.",
-          };
+          return { ok: false, message: "Connect Python backend (python3 main.py --web --port 8091) to test Cloud AI." };
         }
         if (payload.ai_provider === "mock") {
-          return { ok: true, message: "Mock model connection is working." };
+          return { ok: true, message: "Offline rules mode is ready." };
         }
-        return { ok: true, message: "Preview checked settings for " + payload.ollama_model + "." };
+        return { ok: true, message: "Validated " + payload.ollama_model + "." };
       },
       async save_settings_form(payload) {
         if (!Array.isArray(payload.allowed_folders) || payload.allowed_folders.length === 0) {
@@ -839,16 +815,28 @@
     }
 
     async function callRpc(method, args = []) {
-      const resp = await fetch(apiBase + "/api/call", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ method, args }),
-      });
-      const payload = await resp.json();
-      if (!resp.ok || !payload.ok) {
-        return { ok: false, error: payload.error || "Python web bridge call failed." };
+      try {
+        const resp = await fetch(apiBase + "/api/call", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ method, args }),
+        });
+        let payload = null;
+        try {
+          payload = await resp.json();
+        } catch (_) {
+          return { ok: false, error: "Invalid server response (HTTP " + resp.status + ")." };
+        }
+        if (!resp.ok || !payload || !payload.ok) {
+          return { ok: false, error: (payload && payload.error) || "Request failed (HTTP " + resp.status + ")." };
+        }
+        return payload.result;
+      } catch (err) {
+        return {
+          ok: false,
+          error: "Could not reach Python backend: " + (err && err.message ? err.message : "connection error"),
+        };
       }
-      return payload.result;
     }
 
     return {
@@ -934,8 +922,6 @@
     const normalized = String(status || "Ready").toLowerCase();
     statusText.textContent = status;
     statusPill.className = "status-pill status-" + normalized;
-    if (reactorMini) reactorMini.className = "reactor-core reactor-" + normalized;
-    if (reactorHero) reactorHero.className = "reactor-hero reactor-" + normalized;
   }
 
   function setBusy(busy) {
@@ -953,7 +939,7 @@
 
     const label = document.createElement("div");
     label.className = "msg-sender";
-    label.textContent = sender === "You" ? "OPERATOR" : "QUADRIS";
+    label.textContent = sender === "You" ? "You" : "Quadris";
 
     const bubble = document.createElement("div");
     bubble.className = "msg-bubble";
@@ -1026,13 +1012,17 @@
 
     try {
       const result = await api().send_message(text);
-      if (result && result.ok === false && result.error) {
-        appendMessage("Quadris", result.error, true);
+      if (result && result.ok === false) {
+        const errText = result.error || "Request failed.";
+        if (/locked/i.test(errText)) {
+          setAuthUnlocked(false);
+        }
+        appendMessage("Quadris", errText, true);
         setBusy(false);
         setStatus("Error");
       }
     } catch (err) {
-      appendMessage("Quadris", "Could not send message: " + err, true);
+      appendMessage("Quadris", "Could not send message: " + (err && err.message ? err.message : err), true);
       setBusy(false);
       setStatus("Error");
     }
@@ -1058,7 +1048,9 @@
         }
         return;
       }
-      await api().resolve_confirmation(confirmId, Boolean(approved));
+      try {
+        await api().resolve_confirmation(confirmId, Boolean(approved));
+      } catch (_) {}
     }
   }
 
@@ -1082,7 +1074,7 @@
         break;
       case "recording":
         if (event.active && recordingBannerText) {
-          recordingBannerText.textContent = "VOICE INPUT ACTIVE — Speak now (auto-sends after 2s pause)";
+          recordingBannerText.textContent = "Listening — speak now (auto-sends after 2s pause)";
         }
         recordingBanner.classList.toggle("hidden", !event.active);
         micBtn.classList.toggle("recording", Boolean(event.active));
@@ -1090,7 +1082,7 @@
         break;
       case "recording_text":
         if (recordingBannerText) {
-          recordingBannerText.textContent = 'LISTENING — "' + String(event.text || "") + '" (auto-sends after 2s pause)';
+          recordingBannerText.textContent = 'Listening: "' + String(event.text || "") + '"';
         }
         break;
       case "browser_speak":
@@ -1119,7 +1111,7 @@
         confirmModal.classList.add("hidden");
         break;
       case "state":
-        if (event.model_label) modelPill.textContent = String(event.model_label).toUpperCase();
+        if (event.model_label) modelPill.textContent = String(event.model_label);
         if (cloudWarningPill && typeof event.cloud_active === "boolean") {
           cloudWarningPill.classList.toggle("hidden", !event.cloud_active);
         }
@@ -1136,18 +1128,25 @@
     e.preventDefault();
     browserMedia.primeSpeech();
     await ensurePythonWebConnected();
-    const entered = authPasswordInput.value;
-    const res = await api().unlock_app(entered);
-    if (!res || !res.ok) {
-      authError.textContent = (res && res.message) || "Incorrect access password.";
-      authPasswordInput.select();
-      return;
+    try {
+      const res = await api().unlock_app(authPasswordInput.value);
+      if (!res || !res.ok) {
+        authError.textContent = (res && (res.message || res.error)) || "Incorrect password.";
+        authPasswordInput.select();
+        return;
+      }
+      setAuthUnlocked(true);
+    } catch (err) {
+      authError.textContent = "Could not verify password: " + (err && err.message ? err.message : err);
     }
-    setAuthUnlocked(true);
   });
 
   lockBtn.addEventListener("click", async () => {
-    await api().lock_app();
+    try {
+      await api().lock_app();
+    } catch (_) {
+      setAuthUnlocked(false);
+    }
   });
 
   logsToggleBtn.addEventListener("click", () => {
@@ -1175,46 +1174,69 @@
 
   micBtn.addEventListener("click", async () => {
     browserMedia.primeSpeech();
-    await api().toggle_microphone();
+    try {
+      await api().toggle_microphone();
+    } catch (err) {
+      appendMessage("Quadris", "Microphone error: " + (err && err.message ? err.message : err), true);
+    }
   });
 
   stopBtn.addEventListener("click", async () => {
     activeConfirmId = null;
     confirmModal.classList.add("hidden");
-    await api().stop_all();
+    try {
+      await api().stop_all();
+    } catch (_) {
+      setBusy(false);
+      setStatus("Ready");
+    }
   });
 
   confirmNoBtn.addEventListener("click", () => resolveConfirm(false));
   confirmYesBtn.addEventListener("click", () => resolveConfirm(true));
 
   saveHistoryToggle.addEventListener("change", async () => {
-    await api().set_save_history(saveHistoryToggle.checked);
+    try {
+      await api().set_save_history(saveHistoryToggle.checked);
+    } catch (_) {}
   });
 
   viewHistoryBtn.addEventListener("click", async () => {
     await ensurePythonWebConnected();
-    const entries = await api().get_saved_history();
-    historyList.textContent = "";
-    if (!entries || entries.length === 0) {
-      const empty = document.createElement("div");
-      empty.className = "log-empty";
-      empty.textContent = "No saved conversation history.";
-      historyList.appendChild(empty);
-    } else {
-      for (const item of entries) {
-        const card = document.createElement("div");
-        card.className = "history-item";
-        card.textContent = `[${String(item.timestamp || "").slice(0, 19).replace("T", " ")}] ${String(item.role || "").toUpperCase()}: ${item.content || ""}`;
-        historyList.appendChild(card);
+    try {
+      const entries = await api().get_saved_history();
+      if (entries && entries.ok === false) {
+        appendMessage("Quadris", entries.error || "Could not load history.", true);
+        return;
       }
+      historyList.textContent = "";
+      if (!Array.isArray(entries) || entries.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "log-empty";
+        empty.textContent = "No saved conversation history.";
+        historyList.appendChild(empty);
+      } else {
+        for (const item of entries) {
+          const card = document.createElement("div");
+          card.className = "history-item";
+          card.textContent = `[${String(item.timestamp || "").slice(0, 19).replace("T", " ")}] ${String(item.role || "").toUpperCase()}: ${item.content || ""}`;
+          historyList.appendChild(card);
+        }
+      }
+      historyModal.classList.remove("hidden");
+    } catch (err) {
+      appendMessage("Quadris", "Could not load history: " + (err && err.message ? err.message : err), true);
     }
-    historyModal.classList.remove("hidden");
   });
 
   historyCloseBtn.addEventListener("click", () => historyModal.classList.add("hidden"));
 
   deleteHistoryBtn.addEventListener("click", async () => {
-    await api().request_delete_history();
+    try {
+      await api().request_delete_history();
+    } catch (err) {
+      appendMessage("Quadris", "Could not clear history: " + (err && err.message ? err.message : err), true);
+    }
   });
 
   function updateProviderFieldsVisibility() {
@@ -1225,6 +1247,13 @@
 
   if (setProvider) {
     setProvider.addEventListener("change", updateProviderFieldsVisibility);
+  }
+
+  function setSettingsFeedback(message, statusType) {
+    settingsStatus.textContent = message || "";
+    settingsStatus.classList.remove("is-ok", "is-error");
+    if (statusType === "ok") settingsStatus.classList.add("is-ok");
+    if (statusType === "error") settingsStatus.classList.add("is-error");
   }
 
   function populateSettingsForm(data) {
@@ -1241,7 +1270,7 @@
     voiceSpeedValue.textContent = String(data.voice_speed || 185);
     setVoiceMuted.checked = Boolean(data.voice_muted);
     setSaveHistory.checked = Boolean(data.save_history_enabled);
-    settingsStatus.textContent = "";
+    setSettingsFeedback("", null);
     updateProviderFieldsVisibility();
   }
 
@@ -1251,13 +1280,18 @@
 
   settingsBtn.addEventListener("click", async () => {
     await ensurePythonWebConnected();
-    const data = await api().get_settings();
-    if (data && data.ok === false) {
-      appendMessage("Quadris", data.error || "Cannot open settings right now.", true);
-      return;
+    try {
+      const data = await api().get_settings();
+      if (data && data.ok === false) {
+        if (/locked/i.test(String(data.error || ""))) setAuthUnlocked(false);
+        appendMessage("Quadris", data.error || "Cannot open settings right now.", true);
+        return;
+      }
+      populateSettingsForm(data || {});
+      settingsModal.classList.remove("hidden");
+    } catch (err) {
+      appendMessage("Quadris", "Cannot open settings: " + (err && err.message ? err.message : err), true);
     }
-    populateSettingsForm(data || {});
-    settingsModal.classList.remove("hidden");
   });
 
   function collectSettingsPayload() {
@@ -1281,27 +1315,49 @@
   }
 
   testConnBtn.addEventListener("click", async () => {
+    testConnBtn.disabled = true;
+    setSettingsFeedback("Testing...", null);
     await ensurePythonWebConnected();
-    const res = await api().test_connection(collectSettingsPayload());
-    settingsStatus.textContent = res.message || "";
-    settingsStatus.style.color = res.ok ? "#6ee7b7" : "#fca5a5";
+    try {
+      const res = await api().test_connection(collectSettingsPayload());
+      const msg = (res && (res.message || res.error)) || "";
+      setSettingsFeedback(msg, res && res.ok ? "ok" : "error");
+    } catch (err) {
+      setSettingsFeedback("Connection check failed: " + (err && err.message ? err.message : err), "error");
+    } finally {
+      testConnBtn.disabled = false;
+    }
   });
 
   settingsForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     await ensurePythonWebConnected();
-    const res = await api().save_settings_form(collectSettingsPayload());
-    if (!res.ok) {
-      settingsStatus.textContent = res.message || "Invalid settings.";
-      settingsStatus.style.color = "#fca5a5";
-      return;
+    try {
+      const res = await api().save_settings_form(collectSettingsPayload());
+      if (!res || !res.ok) {
+        setSettingsFeedback((res && (res.message || res.error)) || "Invalid settings.", "error");
+        return;
+      }
+      if (setCloudApiKey) setCloudApiKey.value = "";
+      settingsModal.classList.add("hidden");
+    } catch (err) {
+      setSettingsFeedback("Could not save settings: " + (err && err.message ? err.message : err), "error");
     }
-    if (setCloudApiKey) setCloudApiKey.value = "";
-    settingsModal.classList.add("hidden");
   });
 
   settingsCloseBtn.addEventListener("click", () => settingsModal.classList.add("hidden"));
   settingsCancelBtn.addEventListener("click", () => settingsModal.classList.add("hidden"));
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    if (!confirmModal.classList.contains("hidden")) {
+      resolveConfirm(false);
+    } else if (!settingsModal.classList.contains("hidden")) {
+      settingsModal.classList.add("hidden");
+    } else if (!historyModal.classList.contains("hidden")) {
+      historyModal.classList.add("hidden");
+    }
+  });
 
   let lastPingError = "";
 
@@ -1341,21 +1397,24 @@
 
   async function applyInitialStateFromBridge() {
     linkPill.textContent = hasPyWebView()
-      ? "LINK: PYTHON CORE"
+      ? "Desktop Core"
       : pythonWebBridge
-        ? "LINK: PYTHON WEB"
-        : "LINK: BROWSER PREVIEW";
-    const initial = await api().get_initial_state();
-    setAuthUnlocked(Boolean(initial.unlocked));
-    if (initial.model_label) modelPill.textContent = String(initial.model_label).toUpperCase();
-    if (cloudWarningPill) {
-      cloudWarningPill.classList.toggle("hidden", !Boolean(initial.cloud_active));
-    }
-    if (typeof initial.save_history_enabled === "boolean") {
-      saveHistoryToggle.checked = initial.save_history_enabled;
-    }
-    renderActionLog(initial.action_log || []);
-    setStatus(initial.status || "Ready");
+        ? "Connected"
+        : "Offline Preview";
+    try {
+      const initial = await api().get_initial_state();
+      if (!initial || initial.ok === false) return;
+      setAuthUnlocked(Boolean(initial.unlocked));
+      if (initial.model_label) modelPill.textContent = String(initial.model_label);
+      if (cloudWarningPill) {
+        cloudWarningPill.classList.toggle("hidden", !Boolean(initial.cloud_active));
+      }
+      if (typeof initial.save_history_enabled === "boolean") {
+        saveHistoryToggle.checked = initial.save_history_enabled;
+      }
+      renderActionLog(initial.action_log || []);
+      setStatus(initial.status || "Ready");
+    } catch (_) {}
   }
 
   async function ensurePythonWebConnected() {

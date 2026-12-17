@@ -219,7 +219,6 @@ class PushToTalkRecorder:
             self._stream = stream
             self._recording = True
 
-        # Start stream outside _lock so synchronous or immediate audio callbacks never deadlock.
         try:
             stream.start()
         except Exception as exc:
