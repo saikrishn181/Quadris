@@ -5,13 +5,14 @@ from __future__ import annotations
 from collections.abc import Callable
 from enum import Enum
 import json
+import os
 from pathlib import Path
 import re
 import threading
 import time
 from typing import Any
 
-from config.settings import Settings, SettingsError
+from config.settings import Settings, SettingsError, get_cloud_api_key
 from computer.web import build_search_url, normalize_website_url
 from core.ai_connector import create_connector
 from core.brain import Brain, BrainReply
@@ -134,8 +135,37 @@ class QuadrisBridge:
         self._emit_override = emit_fn
 
     def set_browser_tts(self, enabled: bool) -> None:
-        """Route spoken replies to browser SpeechSynthesis when running in --web mode."""
-        self._browser_tts = bool(enabled)
+        """Route spoken replies and browser URL openings to the active web browser (--web mode)."""
+        flag = bool(enabled)
+        self._browser_tts = flag
+        if flag and self._brain._tool_executor == self._brain._execute_default_handler:
+            self._brain._tool_executor = self._execute_web_browser_tool
+        elif not flag and self._brain._tool_executor == self._execute_web_browser_tool:
+            self._brain._tool_executor = self._brain._execute_default_handler
+
+    def _execute_web_browser_tool(self, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        """Forward open_website/web_search to the connected browser tab in --web mode."""
+        if tool_name == "open_website":
+            try:
+                url = normalize_website_url(str(arguments.get("url", "")))
+            except ValueError as exc:
+                return {"ok": False, "error": str(exc)}
+            self._emit({"type": "open_url", "url": url})
+            return {"ok": True, "url": url, "message": f"Opened website {url} in your browser."}
+
+        if tool_name == "web_search":
+            try:
+                url = build_search_url(str(arguments.get("query", "")))
+            except ValueError as exc:
+                return {"ok": False, "error": str(exc)}
+            self._emit({"type": "open_url", "url": url})
+            return {
+                "ok": True,
+                "url": url,
+                "message": f"Opened web search for '{str(arguments.get('query', '')).strip()}' in your browser.",
+            }
+
+        return self._brain._execute_default_handler(tool_name, arguments)
 
     def _emit(self, payload: dict[str, Any]) -> None:
         """Push a JSON event to the frontend JS handler or test observer."""
@@ -325,21 +355,6 @@ class QuadrisBridge:
             self._set_busy(False)
             self._set_status(AppStatus.READY)
             return
-
-        if self._browser_tts:
-            for rec in reply.tool_results:
-                if not rec.approved:
-                    continue
-                if rec.tool_name == "open_website":
-                    try:
-                        self._emit({"type": "open_url", "url": normalize_website_url(str(rec.arguments.get("url", "")))})
-                    except ValueError:
-                        pass
-                elif rec.tool_name == "web_search":
-                    try:
-                        self._emit({"type": "open_url", "url": build_search_url(str(rec.arguments.get("query", "")))})
-                    except ValueError:
-                        pass
 
         self._set_busy(False)
         if not reply.ok:
@@ -679,14 +694,21 @@ class QuadrisBridge:
         )
 
     def get_settings(self) -> dict[str, Any]:
-        """Return settings shaped for the Settings form."""
+        """Return settings shaped for the Settings form (never returning API secrets)."""
         locked = self._require_unlocked()
         if locked is not None:
             return locked
 
         data = self._settings.to_dict()
         data["allowed_apps_text"] = format_allowed_apps_text(self._settings.allowed_apps)
+        data["cloud_key_configured"] = bool(get_cloud_api_key())
         return data
+
+    def _apply_session_cloud_overrides(self, payload: dict[str, Any]) -> None:
+        """Apply optional session-only API key in runtime os.environ without writing to disk."""
+        session_key = payload.get("session_api_key")
+        if isinstance(session_key, str) and session_key.strip():
+            os.environ["QUADRIS_CLOUD_API_KEY"] = session_key.strip()
 
     def test_connection(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Validate draft settings and test the configured model connector."""
@@ -694,6 +716,7 @@ class QuadrisBridge:
         if locked is not None:
             return {"ok": False, "message": str(locked["error"])}
 
+        self._apply_session_cloud_overrides(payload)
         try:
             draft = build_settings_from_payload(self._settings, payload)
         except SettingsError as exc:
@@ -702,11 +725,12 @@ class QuadrisBridge:
         return {"ok": ok, "message": message}
 
     def save_settings_form(self, payload: dict[str, Any]) -> dict[str, Any]:
-        """Validate, save, and apply updated settings live."""
+        """Validate, save, and apply updated settings live (secrets stay env/RAM-only)."""
         locked = self._require_unlocked()
         if locked is not None:
             return {"ok": False, "message": str(locked["error"])}
 
+        self._apply_session_cloud_overrides(payload)
         try:
             updated = build_settings_from_payload(self._settings, payload)
             connector = self._connector_factory(updated)

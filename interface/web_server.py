@@ -9,6 +9,8 @@ import json
 import mimetypes
 from pathlib import Path
 import queue
+import re
+import socket
 import threading
 from typing import Any
 from urllib.parse import urlsplit
@@ -36,6 +38,7 @@ ALLOWED_BRIDGE_METHODS = frozenset(
 )
 
 MAX_API_BODY_BYTES = 65_536
+_LOOPBACK_ORIGIN_RE = re.compile(r"^https?://(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$", re.IGNORECASE)
 
 
 class EventBroadcaster:
@@ -108,6 +111,21 @@ class _QuadrisWebHandler(BaseHTTPRequestHandler):
         """Suppress noisy default HTTP access logs during normal operation."""
         return
 
+    def _send_cors_headers(self) -> None:
+        """Allow cross-port calls strictly from local loopback origins (e.g., 8080/8090 -> 8091)."""
+        origin = str(self.headers.get("Origin", "")).strip()
+        if origin and _LOOPBACK_ORIGIN_RE.fullmatch(origin):
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.send_header("Vary", "Origin")
+
+    def do_OPTIONS(self) -> None:
+        """Handle CORS preflight checks for local loopback origins."""
+        self.send_response(HTTPStatus.NO_CONTENT)
+        self._send_cors_headers()
+        self.end_headers()
+
     def _send_json(self, status: HTTPStatus, payload: dict[str, Any]) -> None:
         """Write a JSON response with no-store cache headers."""
         raw = json.dumps(payload).encode("utf-8")
@@ -115,6 +133,7 @@ class _QuadrisWebHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("Cache-Control", "no-store")
+        self._send_cors_headers()
         self.end_headers()
         self.wfile.write(raw)
 
@@ -155,6 +174,7 @@ class _QuadrisWebHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-cache")
         self.send_header("Connection", "keep-alive")
+        self._send_cors_headers()
         self.end_headers()
 
         sub = self._broadcaster.subscribe()
@@ -244,6 +264,12 @@ class _ReusableThreadingHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
 
 
+class _ReusableIPv6HTTPServer(_ReusableThreadingHTTPServer):
+    """IPv6 loopback companion HTTP server sharing the same QuadrisBridge handler."""
+
+    address_family = socket.AF_INET6
+
+
 def create_web_server(
     bridge: QuadrisBridge,
     host: str = "127.0.0.1",
@@ -271,9 +297,18 @@ def launch_web_server(
     port: int = 8090,
     web_dir: Path = WEB_DIR,
 ) -> int:
-    """Start the local Quadris Python web backend and serve until interrupted."""
+    """Start the local Quadris Python web backend (IPv4 + optional IPv6 loopback) until interrupted."""
     server, _ = create_web_server(bridge=bridge, host=host, port=port, web_dir=web_dir)
     actual_host, actual_port = server.server_address[:2]
+
+    ipv6_server: _ReusableIPv6HTTPServer | None = None
+    if host in {"127.0.0.1", "localhost"} and socket.has_ipv6:
+        try:
+            ipv6_server = _ReusableIPv6HTTPServer(("::1", actual_port), server.RequestHandlerClass)
+            threading.Thread(target=ipv6_server.serve_forever, daemon=True).start()
+        except OSError:
+            ipv6_server = None
+
     print(f"Quadris Web Mode running at http://{actual_host}:{actual_port} (Ctrl+C to stop)")
     try:
         server.serve_forever()
@@ -282,4 +317,7 @@ def launch_web_server(
     finally:
         bridge.stop_all()
         server.server_close()
+        if ipv6_server is not None:
+            ipv6_server.shutdown()
+            ipv6_server.server_close()
     return 0

@@ -66,6 +66,10 @@
   const setProvider = document.getElementById("set-provider");
   const setOllamaModel = document.getElementById("set-ollama-model");
   const setCloudModel = document.getElementById("set-cloud-model");
+  const setCloudApiKey = document.getElementById("set-cloud-api-key");
+  const cloudKeyBadge = document.getElementById("cloud-key-badge");
+  const cloudFieldsGroup = document.getElementById("cloud-fields-group");
+  const ollamaFieldsGroup = document.getElementById("ollama-fields-group");
   const setAllowedFolders = document.getElementById("set-allowed-folders");
   const setAllowedApps = document.getElementById("set-allowed-apps");
   const setVoiceSpeed = document.getElementById("set-voice-speed");
@@ -650,19 +654,59 @@
           return null;
         }
 
+        function matchPreviewSiteSearch(rawText) {
+          const endpoints = {
+            youtube: (q) => "https://www.youtube.com/results?search_query=" + encodeURIComponent(q),
+            google: (q) => "https://www.google.com/search?q=" + encodeURIComponent(q),
+            github: (q) => "https://github.com/search?q=" + encodeURIComponent(q),
+            wikipedia: (q) => "https://en.wikipedia.org/w/index.php?search=" + encodeURIComponent(q),
+            reddit: (q) => "https://www.reddit.com/search/?q=" + encodeURIComponent(q),
+            amazon: (q) => "https://www.amazon.in/s?k=" + encodeURIComponent(q),
+          };
+          const patterns = [
+            /^(?:open|launch|go\s+to|visit)\s+([a-z0-9.\s]+?)\s+(?:and|then)\s+(?:search(?:\s+for)?|find|look\s+up)\s+(.+?)[.!?]*$/i,
+            /^search\s+(?:on\s+)?(youtube|google|github|wikipedia|reddit|amazon)\s+(?:for\s+)?(.+?)[.!?]*$/i,
+          ];
+          for (const re of patterns) {
+            const m = rawText.match(re);
+            if (!m) continue;
+            const site = m[1]
+              .trim()
+              .replace(/^the\s+/i, "")
+              .replace(/\s+(?:website|site|app)$/i, "")
+              .replace(/\.(?:com|org|in)$/i, "")
+              .toLowerCase();
+            const q = m[2].trim();
+            if (endpoints[site] && q) return endpoints[site](q);
+          }
+          const rev = rawText.match(
+            /^(?:search(?:\s+for)?|find)\s+(.+?)\s+(?:on|in)\s+(youtube|google|github|wikipedia|reddit|amazon)[.!?]*$/i
+          );
+          if (rev && rev[1].trim()) {
+            const fn = endpoints[rev[2].trim().toLowerCase()];
+            if (fn) return fn(rev[1].trim());
+          }
+          return null;
+        }
+
         const timer = setTimeout(async () => {
           const cleaned = stripPolite(text);
           const lower = cleaned.toLowerCase();
           let reply =
-            "Preview mode active (Python /api/ping unreachable — run 'python3 main.py --web --port 8091' and refresh). Preview commands: 'open youtube', 'open github.com', 'open notepad', 'open calculator', 'search python 3.12', 'search files notes', or 'create folder Documents/QuadrisDemo'.";
+            "Preview mode active (Python /api/ping unreachable — run 'python3 main.py --web --port 8091' and refresh). Preview commands: 'open youtube and search for AI', 'open github.com', 'open notepad', 'open calculator', 'search python 3.12', 'search files notes', or 'create folder Documents/QuadrisDemo'.";
 
+          const siteSearchUrl = matchPreviewSiteSearch(cleaned);
           const visitMatch = cleaned.match(/^(?:go\s+to|visit|browse(?:\s+to)?)\s+(.+?)[.!?]*$/i);
           const openMatch = cleaned.match(/^(?:open|launch|start)(?:\s+up)?\s+(.+?)[.!?]*$/i);
           const webMatch = cleaned.match(/^(?:web\s+search(?:\s+for)?|search\s+(?:the\s+web|online)(?:\s+for)?|google)\s+(.+?)[.!?]*$/i);
           const fileMatch = cleaned.match(/^(?:search\s+files(?:\s+for)?|find\s+files?(?:\s+named)?)\s+(.+?)[.!?]*$/i);
           const folderMatch = cleaned.match(/^(?:create|make)(?:\s+a)?\s+(?:folder|directory)(?:\s+at|\s+named)?\s+(.+?)[.!?]*$/i);
 
-          if (visitMatch && matchPreviewWebsite(visitMatch[1])) {
+          if (siteSearchUrl) {
+            window.open(siteSearchUrl, "_blank", "noopener,noreferrer");
+            pushLog("open_website", "ok", "Opened search URL " + siteSearchUrl);
+            reply = "Opened " + siteSearchUrl + ".";
+          } else if (visitMatch && matchPreviewWebsite(visitMatch[1])) {
             const url = matchPreviewWebsite(visitMatch[1]);
             window.open(url, "_blank", "noopener,noreferrer");
             pushLog("open_website", "ok", "Opened website " + url);
@@ -818,12 +862,12 @@
     };
   }
 
-  function createPythonWebBridge() {
+  function createPythonWebBridge(apiBase = "") {
     let eventSource = null;
 
     function ensureEvents() {
       if (eventSource) return;
-      eventSource = new EventSource("/api/events");
+      eventSource = new EventSource(apiBase + "/api/events");
       eventSource.onmessage = (evt) => {
         if (!evt.data) return;
         try {
@@ -833,7 +877,7 @@
     }
 
     async function callRpc(method, args = []) {
-      const resp = await fetch("/api/call", {
+      const resp = await fetch(apiBase + "/api/call", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ method, args }),
@@ -1316,10 +1360,24 @@
     await api().request_delete_history();
   });
 
+  function updateProviderFieldsVisibility() {
+    const mode = setProvider ? setProvider.value : "mock";
+    if (cloudFieldsGroup) cloudFieldsGroup.classList.toggle("hidden", mode !== "cloud");
+    if (ollamaFieldsGroup) ollamaFieldsGroup.classList.toggle("hidden", mode !== "ollama");
+  }
+
+  if (setProvider) {
+    setProvider.addEventListener("change", updateProviderFieldsVisibility);
+  }
+
   function populateSettingsForm(data) {
     setProvider.value = data.ai_provider || "mock";
     setOllamaModel.value = data.ollama_model || "";
     if (setCloudModel) setCloudModel.value = data.cloud_model || "gemini-flash-lite-latest";
+    if (setCloudApiKey) setCloudApiKey.value = "";
+    if (cloudKeyBadge) {
+      cloudKeyBadge.classList.toggle("hidden", !Boolean(data.cloud_key_configured));
+    }
     setAllowedFolders.value = (data.allowed_folders || []).join("\n");
     setAllowedApps.value = data.allowed_apps_text || "";
     setVoiceSpeed.value = String(data.voice_speed || 185);
@@ -1327,6 +1385,7 @@
     setVoiceMuted.checked = Boolean(data.voice_muted);
     setSaveHistory.checked = Boolean(data.save_history_enabled);
     settingsStatus.textContent = "";
+    updateProviderFieldsVisibility();
   }
 
   setVoiceSpeed.addEventListener("input", () => {
@@ -1345,7 +1404,7 @@
   });
 
   function collectSettingsPayload() {
-    return {
+    const payload = {
       ai_provider: setProvider.value,
       ollama_model: setOllamaModel.value,
       cloud_model: setCloudModel ? setCloudModel.value.trim() || "gemini-flash-lite-latest" : "gemini-flash-lite-latest",
@@ -1355,9 +1414,15 @@
       voice_muted: Boolean(setVoiceMuted.checked),
       save_history_enabled: Boolean(setSaveHistory.checked),
     };
+    const pastedKey = setCloudApiKey ? setCloudApiKey.value.trim() : "";
+    if (pastedKey) {
+      payload.session_api_key = pastedKey;
+    }
+    return payload;
   }
 
   testConnBtn.addEventListener("click", async () => {
+    await ensurePythonWebConnected();
     const res = await api().test_connection(collectSettingsPayload());
     settingsStatus.textContent = res.message || "";
     settingsStatus.style.color = res.ok ? "#6ee7b7" : "#fca5a5";
@@ -1365,12 +1430,14 @@
 
   settingsForm.addEventListener("submit", async (e) => {
     e.preventDefault();
+    await ensurePythonWebConnected();
     const res = await api().save_settings_form(collectSettingsPayload());
     if (!res.ok) {
       settingsStatus.textContent = res.message || "Invalid settings.";
       settingsStatus.style.color = "#fca5a5";
       return;
     }
+    if (setCloudApiKey) setCloudApiKey.value = "";
     settingsModal.classList.add("hidden");
   });
 
@@ -1379,15 +1446,18 @@
 
   async function detectPythonWebBackend() {
     if (hasPyWebView()) return false;
-    try {
-      const resp = await fetch("/api/ping?ts=" + Date.now(), { cache: "no-store" });
-      if (!resp.ok) return false;
-      const data = await resp.json();
-      if (data && data.ok && data.mode === "python_web") {
-        pythonWebBridge = createPythonWebBridge();
-        return true;
-      }
-    } catch (_) {}
+    const candidates = ["", "http://127.0.0.1:8091", "http://localhost:8091"];
+    for (const base of candidates) {
+      try {
+        const resp = await fetch(base + "/api/ping?ts=" + Date.now(), { cache: "no-store" });
+        if (!resp.ok) continue;
+        const data = await resp.json();
+        if (data && data.ok && data.mode === "python_web") {
+          pythonWebBridge = createPythonWebBridge(base);
+          return true;
+        }
+      } catch (_) {}
+    }
     return false;
   }
 

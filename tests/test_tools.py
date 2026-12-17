@@ -61,6 +61,22 @@ class TestTools(unittest.TestCase):
         self.assertEqual(yt_req.name, "open_website")
         self.assertEqual(yt_req.arguments, {"url": "https://www.youtube.com"})
 
+        yt_search_req = match_rule_command("open youtube and search for AI", settings)
+        self.assertIsNotNone(yt_search_req)
+        self.assertEqual(yt_search_req.name, "open_website")
+        self.assertEqual(
+            yt_search_req.arguments,
+            {"url": "https://www.youtube.com/results?search_query=AI"},
+        )
+
+        yt_search_alt = match_rule_command("search AI on youtube", settings)
+        self.assertIsNotNone(yt_search_alt)
+        self.assertEqual(yt_search_alt.name, "open_website")
+        self.assertEqual(
+            yt_search_alt.arguments,
+            {"url": "https://www.youtube.com/results?search_query=AI"},
+        )
+
         gh_req = match_rule_command("visit github.com", settings)
         self.assertIsNotNone(gh_req)
         self.assertEqual(gh_req.name, "open_website")

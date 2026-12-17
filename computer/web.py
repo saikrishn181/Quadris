@@ -139,6 +139,29 @@ def build_search_url(query: str) -> str:
     return f"https://www.google.com/search?{params}"
 
 
+_SITE_SEARCH_ENDPOINTS: dict[str, tuple[str, str]] = {
+    "youtube": ("https://www.youtube.com/results", "search_query"),
+    "google": ("https://www.google.com/search", "q"),
+    "github": ("https://github.com/search", "q"),
+    "wikipedia": ("https://en.wikipedia.org/w/index.php", "search"),
+    "reddit": ("https://www.reddit.com/search/", "q"),
+    "amazon": ("https://www.amazon.in/s", "k"),
+}
+
+
+def build_site_search_url(site: str, query: str) -> str:
+    """Build a validated https search URL for a supported website shortcut."""
+    cleaned_site = site.strip().lower() if isinstance(site, str) else ""
+    cleaned_query = query.strip() if isinstance(query, str) else ""
+    if not cleaned_query:
+        raise ValueError("Search query must be a non-empty string.")
+    target = _SITE_SEARCH_ENDPOINTS.get(cleaned_site)
+    if target is None:
+        raise ValueError(f"Unsupported site search '{site}'.")
+    base_url, param_name = target
+    return f"{base_url}?{urlencode({param_name: cleaned_query})}"
+
+
 def _open_in_browser(
     url: str,
     opener: BrowserOpener | None,

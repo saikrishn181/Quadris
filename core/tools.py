@@ -8,7 +8,13 @@ from typing import Any
 
 from computer.apps import open_application
 from computer.files import create_folder, search_files
-from computer.web import normalize_website_url, open_website, resolve_website_shortcut, web_search
+from computer.web import (
+    build_site_search_url,
+    normalize_website_url,
+    open_website,
+    resolve_website_shortcut,
+    web_search,
+)
 from config.settings import Settings
 from core.ai_connector import ToolRequest
 from safety.action_log import ActionLog, record_action
@@ -184,11 +190,37 @@ def _match_website_target(raw_target: str) -> str | None:
     return None
 
 
+def _match_site_search(cleaned: str) -> str | None:
+    """Match 'open youtube and search for AI', 'search youtube for AI', or 'search AI on youtube'."""
+    patterns = (
+        r"(?:open|launch|go\s+to|visit)\s+(?P<site>[a-z0-9.\s]+?)\s+(?:and|then)\s+(?:search(?:\s+for)?|find|look\s+up)\s+(?P<query>.+?)[.!?]*",
+        r"search\s+(?:on\s+)?(?P<site>youtube|google|github|wikipedia|reddit|amazon)\s+(?:for\s+)?(?P<query>.+?)[.!?]*",
+        r"(?:search(?:\s+for)?|find)\s+(?P<query>.+?)\s+(?:on|in)\s+(?P<site>youtube|google|github|wikipedia|reddit|amazon)[.!?]*",
+    )
+    for pattern in patterns:
+        match = re.fullmatch(pattern, cleaned, re.IGNORECASE)
+        if not match:
+            continue
+        raw_site = re.sub(r"^(?:the\s+)", "", match.group("site").strip(), flags=re.IGNORECASE)
+        raw_site = re.sub(r"\s+(?:website|site|app)$", "", raw_site, flags=re.IGNORECASE).strip()
+        raw_site = raw_site.removesuffix(".com").removesuffix(".org").removesuffix(".in").strip()
+        query = match.group("query").strip()
+        try:
+            return build_site_search_url(raw_site, query)
+        except ValueError:
+            continue
+    return None
+
+
 def match_rule_command(user_text: str, settings: Settings) -> ToolRequest | None:
     """Match direct app, website, search, folder, and webcam commands without calling an AI model."""
     cleaned = _strip_polite_wrappers(user_text)
     if not cleaned:
         return None
+
+    site_search_url = _match_site_search(cleaned)
+    if site_search_url is not None:
+        return ToolRequest(name="open_website", arguments={"url": site_search_url})
 
     visit_match = re.fullmatch(
         r"(?:go\s+to|visit|browse(?:\s+to)?)\s+(.+?)[.!?]*",

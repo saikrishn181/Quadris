@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-eval'; img-src 'self' data:; connect-src 'none';" />
   <title>QUADRIS // OS Assistant</title>
-  <link rel="stylesheet" href="styles.css?v=7" />
+  <link rel="stylesheet" href="styles.css?v=8" />
 </head>
 <body>
   <div class="hud-grid" aria-hidden="true"></div>
@@ -214,61 +214,91 @@
       </div>
 
       <form id="settings-form" class="settings-form">
-        <div class="form-grid">
+        <div class="settings-card">
+          <div class="settings-card-head">
+            <span class="settings-card-title">AI Engine &amp; API</span>
+            <span id="cloud-key-badge" class="key-status-badge hidden">API Key Active (.env)</span>
+          </div>
+
           <label class="form-field">
-            <span>Model Provider</span>
+            <span>Model Mode</span>
             <select id="set-provider">
-              <option value="mock">mock</option>
-              <option value="cloud">cloud (Gemini Cloud - sends data off laptop)</option>
-              <option value="ollama">ollama</option>
+              <option value="cloud">Cloud AI (NVIDIA / Gemini — fast replies)</option>
+              <option value="ollama">Local Ollama (runs offline on your PC)</option>
+              <option value="mock">Offline Rules Only (no AI model)</option>
             </select>
           </label>
 
-          <label class="form-field">
-            <span>Ollama Model</span>
-            <input id="set-ollama-model" type="text" placeholder="e.g. qwen2.5:7b (set after laptop specs)" />
-          </label>
-        </div>
-
-        <label class="form-field">
-          <span>Cloud Model (uses QUADRIS_CLOUD_API_KEY env var only)</span>
-          <input id="set-cloud-model" type="text" placeholder="gemini-flash-lite-latest" />
-        </label>
-
-        <label class="form-field">
-          <span>Allowed Folders (one path per line)</span>
-          <textarea id="set-allowed-folders" rows="3"></textarea>
-        </label>
-
-        <label class="form-field">
-          <span>Allowed Apps (Name=executable, one per line)</span>
-          <textarea id="set-allowed-apps" rows="3"></textarea>
-        </label>
-
-        <div class="form-grid">
-          <label class="form-field">
-            <span>Voice Speed (<strong id="voice-speed-value">185</strong> wpm)</span>
-            <input id="set-voice-speed" type="range" min="80" max="400" step="5" value="185" />
-          </label>
-
-          <div class="form-toggles">
-            <label class="switch-control">
-              <input id="set-voice-muted" type="checkbox" />
-              <span class="switch-track"><span class="switch-thumb"></span></span>
-              <span class="switch-label">Mute Voice</span>
+          <div id="cloud-fields-group" class="settings-subgroup">
+            <label class="form-field">
+              <span>Cloud Model</span>
+              <input id="set-cloud-model" type="text" placeholder="nvidia/nemotron-3.5-lightning-30b-a3b" />
             </label>
-            <label class="switch-control">
-              <input id="set-save-history" type="checkbox" checked />
-              <span class="switch-track"><span class="switch-thumb"></span></span>
-              <span class="switch-label">Save History</span>
+
+            <label class="form-field">
+              <span>API Key (Session override — never saved in database or git)</span>
+              <input
+                id="set-cloud-api-key"
+                type="password"
+                autocomplete="off"
+                placeholder="Already loaded from .env — or paste nvapi-... / Gemini key"
+              />
             </label>
+          </div>
+
+          <div id="ollama-fields-group" class="settings-subgroup hidden">
+            <label class="form-field">
+              <span>Ollama Model (8 GB RAM recommendation: qwen3:1.7b or qwen2.5:3b)</span>
+              <input id="set-ollama-model" type="text" placeholder="qwen3:1.7b" />
+            </label>
+          </div>
+
+          <div class="test-row">
+            <button id="test-conn-btn" class="glass-btn glass-btn-accent" type="button">Test Connection</button>
+            <span id="settings-status" class="settings-status"></span>
           </div>
         </div>
 
-        <div class="test-row">
-          <button id="test-conn-btn" class="glass-btn glass-btn-accent" type="button">Test Connection</button>
-          <span id="settings-status" class="settings-status"></span>
+        <div class="settings-card">
+          <div class="settings-card-head">
+            <span class="settings-card-title">Voice &amp; Memory</span>
+          </div>
+
+          <div class="form-grid">
+            <label class="form-field">
+              <span>Voice Speed (<strong id="voice-speed-value">185</strong> wpm)</span>
+              <input id="set-voice-speed" type="range" min="80" max="400" step="5" value="185" />
+            </label>
+
+            <div class="form-toggles">
+              <label class="switch-control">
+                <input id="set-voice-muted" type="checkbox" />
+                <span class="switch-track"><span class="switch-thumb"></span></span>
+                <span class="switch-label">Mute Voice</span>
+              </label>
+              <label class="switch-control">
+                <input id="set-save-history" type="checkbox" checked />
+                <span class="switch-track"><span class="switch-thumb"></span></span>
+                <span class="switch-label">Save Chat</span>
+              </label>
+            </div>
+          </div>
         </div>
+
+        <details class="settings-drawer">
+          <summary class="settings-drawer-summary">Advanced Device Permissions (Allowed Folders &amp; Apps)</summary>
+          <div class="settings-drawer-body">
+            <label class="form-field">
+              <span>Allowed Folders (one path per line)</span>
+              <textarea id="set-allowed-folders" rows="2"></textarea>
+            </label>
+
+            <label class="form-field">
+              <span>Allowed Apps (Name=executable, one per line)</span>
+              <textarea id="set-allowed-apps" rows="2"></textarea>
+            </label>
+          </div>
+        </details>
 
         <div class="modal-actions">
           <button id="settings-cancel-btn" class="glass-btn" type="button">Cancel</button>
@@ -278,6 +308,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=11"></script>
+  <script src="app.js?v=13"></script>
 </body>
 </html>

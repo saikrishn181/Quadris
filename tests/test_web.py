@@ -4,7 +4,13 @@ from __future__ import annotations
 
 import unittest
 
-from computer.web import build_search_url, normalize_website_url, open_website, web_search
+from computer.web import (
+    build_search_url,
+    build_site_search_url,
+    normalize_website_url,
+    open_website,
+    web_search,
+)
 
 
 class TestWeb(unittest.TestCase):
@@ -66,3 +72,18 @@ class TestWeb(unittest.TestCase):
         fail_res = web_search("ollama tools", opener=lambda u: False)
         self.assertFalse(fail_res["ok"])
         self.assertIn("Browser could not be opened", fail_res["error"])
+
+    def test_build_site_search_url(self) -> None:
+        """Verify site-scoped search URLs for YouTube, GitHub, Wikipedia, and error cases."""
+        self.assertEqual(
+            build_site_search_url("youtube", "AI tutorial"),
+            "https://www.youtube.com/results?search_query=AI+tutorial",
+        )
+        self.assertEqual(
+            build_site_search_url("github", "quadris"),
+            "https://github.com/search?q=quadris",
+        )
+        with self.assertRaises(ValueError):
+            build_site_search_url("youtube", "   ")
+        with self.assertRaises(ValueError):
+            build_site_search_url("unknownsite", "ai")

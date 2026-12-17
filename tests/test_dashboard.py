@@ -329,3 +329,44 @@ class TestDashboard(unittest.TestCase):
             self.assertTrue(webcam.is_active)
             self.assertTrue(any(e.get("type") == "camera" and e.get("active") is True for e in events))
             bridge.stop_all()
+
+    def test_get_settings_exposes_key_flag_without_leaking_secret_and_web_open_url(self) -> None:
+        """Verify get_settings hides raw secrets and --web mode emits open_url cleanly."""
+        import os
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            db_path = Path(tmp_dir) / "quadris.db"
+            settings = Settings(allowed_folders=[tmp_dir], voice_muted=True, device_authorized=True)
+            events: list[dict[str, object]] = []
+            done = threading.Event()
+
+            def on_event(event: dict[str, object]) -> None:
+                events.append(event)
+                if event.get("type") == "chat_message":
+                    done.set()
+
+            bridge = QuadrisBridge(
+                settings=settings,
+                brain=Brain(connector=MockConnector(), settings=settings, db_path=db_path),
+                action_log=ActionLog(db_path=db_path),
+                speaker=_FakeSpeaker(),
+                db_path=db_path,
+                emit_event=on_event,
+            )
+            bridge.set_browser_tts(True)
+
+            with patch.dict(os.environ, {"QUADRIS_CLOUD_API_KEY": "secret-should-not-leak"}, clear=True):
+                form_data = bridge.get_settings()
+            self.assertTrue(form_data["cloud_key_configured"])
+            self.assertNotIn("secret-should-not-leak", str(form_data))
+
+            bridge.send_message("open youtube and search for AI")
+            self.assertTrue(done.wait(timeout=3.0))
+            self.assertTrue(
+                any(
+                    e.get("type") == "open_url"
+                    and e.get("url") == "https://www.youtube.com/results?search_query=AI"
+                    for e in events
+                )
+            )

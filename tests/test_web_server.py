@@ -51,6 +51,25 @@ class TestWebServer(unittest.TestCase):
                 self.assertTrue(ping["ok"])
                 self.assertEqual(ping["mode"], "python_web")
 
+                cors_req = urllib.request.Request(
+                    f"{base_url}/api/ping",
+                    headers={"Origin": "http://localhost:8090"},
+                    method="GET",
+                )
+                with urllib.request.urlopen(cors_req, timeout=3) as cors_resp:
+                    self.assertEqual(
+                        cors_resp.headers.get("Access-Control-Allow-Origin"),
+                        "http://localhost:8090",
+                    )
+
+                evil_req = urllib.request.Request(
+                    f"{base_url}/api/ping",
+                    headers={"Origin": "https://evil.example"},
+                    method="GET",
+                )
+                with urllib.request.urlopen(evil_req, timeout=3) as evil_resp:
+                    self.assertIsNone(evil_resp.headers.get("Access-Control-Allow-Origin"))
+
                 with urllib.request.urlopen(f"{base_url}/", timeout=3) as resp:
                     html = resp.read().decode("utf-8")
                 self.assertIn("QUADRIS", html)
