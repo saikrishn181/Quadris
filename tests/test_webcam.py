@@ -66,6 +66,7 @@ class _FakeCapture:
 
 class _FakeCV2:
     COLOR_BGR2RGB = 4
+    IMWRITE_JPEG_QUALITY = 1
 
     def __init__(self, capture: _FakeCapture) -> None:
         self._capture = capture
@@ -75,6 +76,15 @@ class _FakeCV2:
 
     def cvtColor(self, frame: np.ndarray, code: int) -> np.ndarray:
         return frame[:, :, ::-1]
+
+    def resize(self, frame: np.ndarray, dsize: tuple[int, int]) -> np.ndarray:
+        w, h = dsize
+        return np.zeros((h, w, 3), dtype=np.uint8)
+
+    def imencode(
+        self, ext: str, frame: np.ndarray, params: list[int] | None = None
+    ) -> tuple[bool, np.ndarray]:
+        return True, np.frombuffer(b"fake-jpeg-bytes", dtype=np.uint8)
 
 
 class TestWebcam(unittest.TestCase):
@@ -119,6 +129,23 @@ class TestWebcam(unittest.TestCase):
             controller.stop()
             self.assertFalse(controller.is_active)
             self.assertTrue(cap.released)
+
+    def test_read_preview_jpeg_base64_encodes_in_ram_only(self) -> None:
+        """Verify live preview returns a data:image/jpeg URL without touching disk."""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            cap = _FakeCapture(opened=True, frame_ok=True)
+            controller = WebcamController(
+                model_path=Path(tmp_dir) / "face_landmarker.task",
+                cv2_module=_FakeCV2(cap),
+            )
+            with self.assertRaises(WebcamError):
+                controller.read_preview_jpeg_base64()
+
+            controller.start()
+            data_url = controller.read_preview_jpeg_base64(max_width=320, jpeg_quality=70)
+            self.assertTrue(data_url.startswith("data:image/jpeg;base64,"))
+            self.assertEqual(list(Path(tmp_dir).iterdir()), [])
+            controller.stop()
 
     def test_missing_or_busy_camera_raises_readable_error(self) -> None:
         """Verify unavailable webcam raises WebcamError cleanly."""

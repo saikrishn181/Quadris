@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-eval'; img-src 'self' data:; connect-src 'none';" />
   <title>QUADRIS // OS Assistant</title>
-  <link rel="stylesheet" href="styles.css?v=4" />
+  <link rel="stylesheet" href="styles.css?v=5" />
 </head>
 <body>
   <div class="hud-grid" aria-hidden="true"></div>
@@ -85,7 +85,7 @@
       <section class="chat-panel glass-panel hud-corners">
         <div id="recording-banner" class="recording-banner hidden" role="status">
           <span class="rec-dot"></span>
-          <span>VOICE INPUT ACTIVE — Tap Mic again to transcribe</span>
+          <span id="recording-banner-text">VOICE INPUT ACTIVE — Tap Mic again to transcribe</span>
           <span class="wave-bars" aria-hidden="true">
             <i></i><i></i><i></i><i></i><i></i>
           </span>
@@ -95,6 +95,23 @@
           <span class="cam-dot"></span>
           <span>CAMERA ON — Visible expressions only (nothing recorded)</span>
           <button id="camera-off-btn" class="danger-btn cam-off-btn" type="button">Turn Camera Off</button>
+        </div>
+
+        <div id="camera-stage" class="camera-stage glass-panel hidden" aria-label="Live camera preview">
+          <div class="camera-stage-bar">
+            <span class="cam-dot"></span>
+            <span class="camera-stage-title">LIVE FACE PREVIEW</span>
+            <div class="camera-stage-actions">
+              <button id="camera-inspect-btn" class="glass-btn camera-mini-btn" type="button" title="Describe visible expression now">Check</button>
+              <button id="camera-pip-off-btn" class="danger-btn camera-mini-btn" type="button" title="Turn Camera Off">Off</button>
+            </div>
+          </div>
+          <div class="camera-feed-wrap">
+            <video id="camera-video" class="camera-feed hidden" autoplay playsinline muted></video>
+            <img id="camera-frame-img" class="camera-feed hidden" alt="Live camera preview" />
+            <div id="camera-feed-placeholder" class="camera-feed-placeholder">Starting camera...</div>
+          </div>
+          <div id="camera-cue-label" class="camera-cue-label">RAM preview active — nothing recorded</div>
         </div>
 
         <div id="chat-stream" class="chat-stream" aria-live="polite">
@@ -253,6 +270,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=5"></script>
+  <script src="app.js?v=6"></script>
 </body>
 </html>

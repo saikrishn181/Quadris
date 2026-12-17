@@ -569,11 +569,86 @@ body {
 
 .chat-panel,
 .log-panel {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-height: 0;
   padding: 12px 14px;
   gap: 10px;
+}
+
+.camera-stage {
+  position: absolute;
+  top: 56px;
+  right: 16px;
+  width: 216px;
+  padding: 8px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border: 1px solid rgba(52, 211, 153, 0.42);
+  box-shadow: 0 14px 36px rgba(2, 6, 23, 0.65), 0 0 22px rgba(52, 211, 153, 0.16);
+}
+
+.camera-stage-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.camera-stage-title {
+  font-family: ui-monospace, "Cascadia Code", "Consolas", monospace;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: #6ee7b7;
+}
+
+.camera-stage-actions {
+  margin-left: auto;
+  display: flex;
+  gap: 4px;
+}
+
+.camera-mini-btn {
+  padding: 2px 7px;
+  font-size: 11px;
+  border-radius: 6px;
+}
+
+.camera-feed-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  border-radius: 10px;
+  overflow: hidden;
+  background: rgba(2, 6, 23, 0.85);
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.camera-feed {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transform: scaleX(-1);
+}
+
+.camera-feed-placeholder {
+  font-size: 11px;
+  color: var(--text-secondary);
+  text-align: center;
+  padding: 8px;
+}
+
+.camera-cue-label {
+  font-size: 11px;
+  line-height: 1.3;
+  color: #d1fae5;
+  word-break: break-word;
 }
 
 .recording-banner {
@@ -1039,6 +1114,13 @@ body {
 
   .form-grid {
     grid-template-columns: 1fr;
+  }
+
+  .camera-stage {
+    width: 148px;
+    top: 48px;
+    right: 10px;
+    padding: 6px;
   }
 }
 

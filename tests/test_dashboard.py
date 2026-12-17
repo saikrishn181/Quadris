@@ -104,8 +104,13 @@ class TestDashboard(unittest.TestCase):
         js_text = (WEB_DIR / "app.js").read_text(encoding="utf-8")
         self.assertIn("auth-gate", html_text)
         self.assertIn("reactor-mini", html_text)
+        self.assertIn("camera-stage", html_text)
+        self.assertIn("camera-video", html_text)
+        self.assertIn("camera-frame-img", html_text)
         self.assertIn("100dvh", css_text)
         self.assertIn("createPreviewBridge", js_text)
+        self.assertIn("SpeechRecognition", js_text)
+        self.assertIn("getUserMedia", js_text)
         self.assertIn("sha256Hex", js_text)
         self.assertNotIn("vrhs.sai.ai.2026-2027", js_text)
         self.assertNotIn("https://", html_text)
@@ -263,3 +268,28 @@ class TestDashboard(unittest.TestCase):
             bridge.toggle_camera()
             self.assertFalse(webcam.is_active)
             self.assertTrue(webcam.stopped_called)
+
+    def test_analyze_camera_expression_emits_camera_cue(self) -> None:
+        """Verify analyze_camera_expression updates camera_cue while camera is active."""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            db_path = Path(tmp_dir) / "quadris.db"
+            settings = Settings(allowed_folders=[tmp_dir], voice_muted=True, device_authorized=True)
+            events: list[dict[str, object]] = []
+            webcam = _FakeWebcam()
+            bridge = QuadrisBridge(
+                settings=settings,
+                brain=Brain(connector=MockConnector(), settings=settings, db_path=db_path),
+                action_log=ActionLog(db_path=db_path),
+                speaker=_FakeSpeaker(),
+                webcam=webcam,
+                db_path=db_path,
+                emit_event=events.append,
+            )
+
+            self.assertFalse(bridge.analyze_camera_expression()["ok"])
+            webcam.start()
+            res = bridge.analyze_camera_expression()
+            self.assertTrue(res["ok"])
+            self.assertIn("smiling", res["description"])
+            self.assertTrue(any(e.get("type") == "camera_cue" for e in events))
+            bridge.stop_all()

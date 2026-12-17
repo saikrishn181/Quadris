@@ -25,8 +25,16 @@
   const lockBtn = document.getElementById("lock-btn");
 
   const recordingBanner = document.getElementById("recording-banner");
+  const recordingBannerText = document.getElementById("recording-banner-text");
   const cameraBanner = document.getElementById("camera-banner");
   const cameraOffBtn = document.getElementById("camera-off-btn");
+  const cameraStage = document.getElementById("camera-stage");
+  const cameraVideo = document.getElementById("camera-video");
+  const cameraFrameImg = document.getElementById("camera-frame-img");
+  const cameraFeedPlaceholder = document.getElementById("camera-feed-placeholder");
+  const cameraCueLabel = document.getElementById("camera-cue-label");
+  const cameraInspectBtn = document.getElementById("camera-inspect-btn");
+  const cameraPipOffBtn = document.getElementById("camera-pip-off-btn");
   const chatStream = document.getElementById("chat-stream");
   const emptyState = document.getElementById("empty-state");
   const chatInput = document.getElementById("chat-input");
@@ -183,9 +191,28 @@
     state.unlocked = localStorage.getItem(PREVIEW_UNLOCK_KEY) === "true";
     state.recording = false;
     state.cameraActive = false;
+    state.mediaStream = null;
+    state.recognition = null;
+    state.speechErrorHandled = false;
+    state.speechFinal = "";
+    state.speechInterim = "";
     state.confirmCounter = 0;
     state.pendingConfirms = new Map();
     state.timers = [];
+
+    function stopBrowserCamera() {
+      if (state.mediaStream) {
+        try {
+          for (const track of state.mediaStream.getTracks()) {
+            track.stop();
+          }
+        } catch (_) {}
+        state.mediaStream = null;
+      }
+      state.cameraActive = false;
+      window.quadrisOnEvent({ type: "camera_stream", stream: null });
+      window.quadrisOnEvent({ type: "camera", active: false });
+    }
 
     function persist() {
       try {
@@ -412,30 +439,147 @@
       },
       async toggle_microphone() {
         if (!state.unlocked) return { ok: false, error: "Locked." };
-        state.recording = !state.recording;
-        window.quadrisOnEvent({ type: "recording", active: state.recording });
+
         if (state.recording) {
-          window.quadrisOnEvent({ type: "status", status: "Listening" });
-        } else {
+          state.recording = false;
           window.quadrisOnEvent({ type: "status", status: "Thinking" });
-          const timer = setTimeout(() => {
-            window.quadrisOnEvent({ type: "stt_text", text: "open notepad" });
+          if (state.recognition) {
+            try {
+              state.recognition.stop();
+            } catch (_) {
+              window.quadrisOnEvent({ type: "recording", active: false });
+              window.quadrisOnEvent({ type: "status", status: "Ready" });
+            }
+          } else {
+            window.quadrisOnEvent({ type: "recording", active: false });
             window.quadrisOnEvent({ type: "status", status: "Ready" });
-          }, 240);
-          state.timers.push(timer);
+          }
+          return { ok: true, recording: false };
         }
-        return { ok: true, recording: state.recording };
+
+        const SpeechRecognitionCtor = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!SpeechRecognitionCtor) {
+          const msg =
+            "Speech-to-text is not supported in this browser. Open Quadris desktop (python main.py) for offline faster-whisper voice recognition, or use Chrome/Edge.";
+          window.quadrisOnEvent({ type: "recording", active: false });
+          window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: msg, is_error: true });
+          window.quadrisOnEvent({ type: "status", status: "Error" });
+          return { ok: false, recording: false, error: msg };
+        }
+
+        if (!window.isSecureContext) {
+          const msg =
+            "Browser blocked microphone access because this page is not on localhost or HTTPS. Open http://localhost:8090 or desktop python main.py.";
+          window.quadrisOnEvent({ type: "recording", active: false });
+          window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: msg, is_error: true });
+          window.quadrisOnEvent({ type: "status", status: "Error" });
+          return { ok: false, recording: false, error: msg };
+        }
+
+        const rec = new SpeechRecognitionCtor();
+        rec.lang = "en-US";
+        rec.interimResults = true;
+        rec.continuous = true;
+
+        state.recognition = rec;
+        state.recording = true;
+        state.speechErrorHandled = false;
+        state.speechFinal = "";
+        state.speechInterim = "";
+
+        rec.onresult = (event) => {
+          let finalText = "";
+          let interimText = "";
+          for (let i = 0; i < event.results.length; i++) {
+            const res = event.results[i];
+            const part = (res[0] && res[0].transcript ? res[0].transcript : "").trim();
+            if (!part) continue;
+            if (res.isFinal) {
+              finalText += (finalText ? " " : "") + part;
+            } else {
+              interimText += (interimText ? " " : "") + part;
+            }
+          }
+          state.speechFinal = finalText.trim();
+          state.speechInterim = interimText.trim();
+          const live = [state.speechFinal, state.speechInterim].filter(Boolean).join(" ").trim();
+          if (live) {
+            window.quadrisOnEvent({ type: "recording_text", text: live });
+          }
+        };
+
+        rec.onerror = (event) => {
+          state.speechErrorHandled = true;
+          state.recording = false;
+          state.recognition = null;
+          const code = String(event && event.error ? event.error : "unknown");
+          const errorMap = {
+            "not-allowed": "Microphone permission denied. Allow microphone access in your browser settings.",
+            "service-not-allowed": "Microphone permission was blocked by browser policy.",
+            "no-speech": "No speech detected. Tap Mic and speak closer to the microphone.",
+            "audio-capture": "No working microphone found on this device.",
+            network: "Browser speech recognition requires network access in Chrome; run python main.py for offline Whisper STT.",
+            aborted: "Voice input cancelled.",
+          };
+          const msg = errorMap[code] || "Voice recognition error: " + code;
+          window.quadrisOnEvent({ type: "recording", active: false });
+          if (code !== "aborted") {
+            window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: msg, is_error: true });
+            window.quadrisOnEvent({ type: "status", status: "Error" });
+          } else {
+            window.quadrisOnEvent({ type: "status", status: "Ready" });
+          }
+        };
+
+        rec.onend = () => {
+          const transcript = [state.speechFinal, state.speechInterim].filter(Boolean).join(" ").trim();
+          state.recording = false;
+          state.recognition = null;
+          window.quadrisOnEvent({ type: "recording", active: false });
+          if (state.speechErrorHandled) return;
+          if (transcript) {
+            window.quadrisOnEvent({ type: "stt_text", text: transcript });
+            window.quadrisOnEvent({ type: "status", status: "Ready" });
+          } else {
+            window.quadrisOnEvent({
+              type: "chat_message",
+              sender: "Quadris",
+              text: "No speech was detected. Tap Mic and speak clearly before tapping Mic again.",
+              is_error: true,
+            });
+            window.quadrisOnEvent({ type: "status", status: "Ready" });
+          }
+        };
+
+        try {
+          rec.start();
+        } catch (err) {
+          state.recording = false;
+          state.recognition = null;
+          window.quadrisOnEvent({ type: "recording", active: false });
+          window.quadrisOnEvent({
+            type: "chat_message",
+            sender: "Quadris",
+            text: "Could not start microphone recognition: " + err,
+            is_error: true,
+          });
+          window.quadrisOnEvent({ type: "status", status: "Error" });
+          return { ok: false, recording: false };
+        }
+
+        window.quadrisOnEvent({ type: "recording", active: true });
+        window.quadrisOnEvent({ type: "status", status: "Listening" });
+        return { ok: true, recording: true };
       },
       async toggle_camera() {
         if (!state.unlocked) return { ok: false, error: "Locked." };
         if (state.cameraActive) {
-          state.cameraActive = false;
+          stopBrowserCamera();
           pushLog("webcam_off", "ok", "Turned camera off.");
-          window.quadrisOnEvent({ type: "camera", active: false });
           return { ok: true, camera_active: false };
         }
         const ok = await askConfirm(
-          "Allow Quadris to open your webcam to describe visible expressions only?\n\nNothing is recorded or saved."
+          "Allow Quadris to open your webcam to preview your face and describe visible expressions only?\n\nNothing is recorded or saved."
         );
         if (!ok) {
           pushLog("describe_webcam_expression", "cancelled", "Camera permission denied.");
@@ -448,26 +592,66 @@
           });
           return { ok: false, camera_active: false };
         }
-        state.cameraActive = true;
-        pushLog("describe_webcam_expression", "ok", "Preview visible expression mode active.");
-        window.quadrisOnEvent({ type: "camera", active: true });
-        window.quadrisOnEvent({
-          type: "chat_message",
-          sender: "Quadris",
-          text: "Camera active (preview mode — real OpenCV + MediaPipe runs in python main.py on Windows).",
-          is_error: false,
-        });
-        return { ok: true, camera_active: true };
+        if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          const msg =
+            "Camera preview is unavailable here (requires localhost/HTTPS in browser, or desktop python main.py).";
+          pushLog("describe_webcam_expression", "error", msg);
+          window.quadrisOnEvent({ type: "camera", active: false });
+          window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: msg, is_error: true });
+          return { ok: false, camera_active: false, error: msg };
+        }
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
+            audio: false,
+          });
+          state.mediaStream = stream;
+          state.cameraActive = true;
+          pushLog("describe_webcam_expression", "ok", "Live camera preview started (nothing recorded).");
+          window.quadrisOnEvent({ type: "camera", active: true, mode: "stream" });
+          window.quadrisOnEvent({ type: "camera_stream", stream });
+          window.quadrisOnEvent({
+            type: "camera_cue",
+            text: "Live face preview active (nothing recorded)",
+          });
+          window.quadrisOnEvent({
+            type: "chat_message",
+            sender: "Quadris",
+            text: "Live camera preview started. Visible expressions via MediaPipe run when launching desktop python main.py.",
+            is_error: false,
+          });
+          return { ok: true, camera_active: true };
+        } catch (err) {
+          stopBrowserCamera();
+          const msg = "Could not open browser camera: " + (err && err.message ? err.message : err);
+          pushLog("describe_webcam_expression", "error", msg);
+          window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: msg, is_error: true });
+          return { ok: false, camera_active: false, error: msg };
+        }
+      },
+      async analyze_camera_expression() {
+        if (!state.unlocked) return { ok: false, error: "Locked." };
+        if (!state.cameraActive) return { ok: false, error: "Camera is off." };
+        const msg =
+          "Camera preview is live. MediaPipe expression detection runs in desktop python main.py.";
+        window.quadrisOnEvent({ type: "camera_cue", text: msg });
+        return { ok: true, description: msg };
       },
       async stop_all() {
         for (const t of state.timers) clearTimeout(t);
         state.timers = [];
         for (const resolve of state.pendingConfirms.values()) resolve(false);
         state.pendingConfirms.clear();
+        state.speechErrorHandled = true;
         state.recording = false;
-        state.cameraActive = false;
+        if (state.recognition) {
+          try {
+            state.recognition.abort();
+          } catch (_) {}
+          state.recognition = null;
+        }
+        stopBrowserCamera();
         window.quadrisOnEvent({ type: "recording", active: false });
-        window.quadrisOnEvent({ type: "camera", active: false });
         window.quadrisOnEvent({ type: "confirm_close" });
         window.quadrisOnEvent({ type: "busy", busy: false });
         window.quadrisOnEvent({ type: "status", status: "Ready" });
@@ -695,15 +879,62 @@
         renderActionLog(event.entries || []);
         break;
       case "recording":
+        if (event.active && recordingBannerText) {
+          recordingBannerText.textContent = "VOICE INPUT ACTIVE — Tap Mic again to transcribe";
+        }
         recordingBanner.classList.toggle("hidden", !event.active);
         micBtn.classList.toggle("recording", Boolean(event.active));
         micBtn.setAttribute("aria-pressed", String(Boolean(event.active)));
         break;
-      case "camera":
-        cameraBanner.classList.toggle("hidden", !event.active);
-        camBtn.classList.toggle("active", Boolean(event.active));
-        camBtn.setAttribute("aria-pressed", String(Boolean(event.active)));
-        camBtn.textContent = event.active ? "Cam Off" : "Cam";
+      case "recording_text":
+        if (recordingBannerText) {
+          recordingBannerText.textContent = 'LISTENING — "' + String(event.text || "") + '"';
+        }
+        break;
+      case "camera": {
+        const active = Boolean(event.active);
+        cameraBanner.classList.toggle("hidden", !active);
+        if (cameraStage) cameraStage.classList.toggle("hidden", !active);
+        camBtn.classList.toggle("active", active);
+        camBtn.setAttribute("aria-pressed", String(active));
+        camBtn.textContent = active ? "Cam Off" : "Cam";
+        if (!active) {
+          if (cameraVideo) {
+            cameraVideo.srcObject = null;
+            cameraVideo.classList.add("hidden");
+          }
+          if (cameraFrameImg) {
+            cameraFrameImg.removeAttribute("src");
+            cameraFrameImg.classList.add("hidden");
+          }
+          if (cameraFeedPlaceholder) cameraFeedPlaceholder.classList.remove("hidden");
+          if (cameraCueLabel) cameraCueLabel.textContent = "RAM preview active — nothing recorded";
+        }
+        break;
+      }
+      case "camera_stream":
+        if (cameraVideo) {
+          cameraVideo.srcObject = event.stream || null;
+          if (event.stream) {
+            cameraVideo.classList.remove("hidden");
+            if (cameraFrameImg) cameraFrameImg.classList.add("hidden");
+            if (cameraFeedPlaceholder) cameraFeedPlaceholder.classList.add("hidden");
+            cameraVideo.play().catch(() => {});
+          }
+        }
+        break;
+      case "camera_frame":
+        if (cameraFrameImg && event.data_url) {
+          cameraFrameImg.src = String(event.data_url);
+          cameraFrameImg.classList.remove("hidden");
+          if (cameraVideo) cameraVideo.classList.add("hidden");
+          if (cameraFeedPlaceholder) cameraFeedPlaceholder.classList.add("hidden");
+        }
+        break;
+      case "camera_cue":
+        if (cameraCueLabel && event.text) {
+          cameraCueLabel.textContent = String(event.text);
+        }
         break;
       case "stt_text": {
         const existing = chatInput.value.trim();
@@ -780,6 +1011,18 @@
   cameraOffBtn.addEventListener("click", async () => {
     await api().toggle_camera();
   });
+
+  if (cameraPipOffBtn) {
+    cameraPipOffBtn.addEventListener("click", async () => {
+      await api().toggle_camera();
+    });
+  }
+
+  if (cameraInspectBtn) {
+    cameraInspectBtn.addEventListener("click", async () => {
+      await api().analyze_camera_expression();
+    });
+  }
 
   stopBtn.addEventListener("click", async () => {
     activeConfirmId = null;

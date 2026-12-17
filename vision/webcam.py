@@ -6,6 +6,7 @@ observable facial cues without claiming to know user feelings or emotions.
 
 from __future__ import annotations
 
+import base64
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -253,6 +254,37 @@ class WebcamController:
             return summarize_visible_expression(face_count, scores)
         finally:
             del rgb_frame
+
+    def read_preview_jpeg_base64(self, max_width: int = 320, jpeg_quality: int = 70) -> str:
+        """Read one RAM frame and encode it as a compact JPEG data URL for UI preview only."""
+        cv2 = self._get_cv2()
+        with self._lock:
+            cap = self._capture
+            active = self._active
+        if not active or cap is None:
+            raise WebcamError("Camera is off.")
+
+        ok, bgr_frame = cap.read()
+        if not ok or bgr_frame is None:
+            raise WebcamError("Could not read a frame from the webcam.")
+
+        preview_frame = bgr_frame
+        try:
+            height, width = bgr_frame.shape[:2]
+            if width > max_width > 0 and height > 0:
+                new_height = max(1, int(round(height * (max_width / float(width)))))
+                preview_frame = cv2.resize(bgr_frame, (max_width, new_height))
+            quality_flag = getattr(cv2, "IMWRITE_JPEG_QUALITY", 1)
+            encoded_ok, buffer = cv2.imencode(
+                ".jpg", preview_frame, [int(quality_flag), int(jpeg_quality)]
+            )
+            if not encoded_ok:
+                raise WebcamError("Could not encode webcam preview frame.")
+            payload = base64.b64encode(buffer.tobytes()).decode("ascii")
+            return f"data:image/jpeg;base64,{payload}"
+        finally:
+            del bgr_frame
+            del preview_frame
 
     def capture_once_and_describe(self) -> WebcamObservation:
         """Open camera briefly for one RAM frame, describe visible cues, and release immediately."""
