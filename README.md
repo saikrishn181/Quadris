@@ -53,5 +53,10 @@ The `android/` folder contains the native Android WebView wrapper with `PackageM
 4. Under **Artifacts**, download **Quadris-debug-apk** (zip) and extract `app-debug.apk`.
 5. Transfer `app-debug.apk` to your Android phone, enable **Install unknown apps** when prompted, and install **Quadris**.
 6. Open Quadris, unlock it with your access password, and click **Allow & Check** when asked so Quadris scans your installed Android apps.
-7. To enable Cloud AI inside the Android app, open **Settings** -> **Mobile Apps & Detected Devices**, paste your Vercel domain in **Android Cloud Server URL**, and click **Save**.
-8. To build locally instead of GitHub Actions, open the `android/` directory in Android Studio and run **Build -> Build Bundle(s) / APK(s) -> Build APK(s)**.
+7. To keep the floating bottom search/voice bar active over other apps and enable visible cursor device control:
+   - Open **Settings -> Mobile Apps & Detected Devices** inside Quadris.
+   - Tap **Allow Overlay** and turn on **Display over other apps** for Quadris.
+   - Tap **Cursor Accessibility** and enable **Quadris Cursor Control**. *(On Android 13+, first open Android **Settings -> Apps -> Quadris -> 3-dots menu -> Allow restricted settings**.)*
+   - Tap **Start Bottom Bar** to pin the floating Quadris bar at the bottom of your screen everywhere.
+8. To enable Cloud AI inside the Android app and floating bar, paste your Vercel URL into **Android Cloud Server URL** and click **Save**.
+9. To build locally instead of GitHub Actions, open the `android/` directory in Android Studio and run **Build -> Build Bundle(s) / APK(s) -> Build APK(s)**.

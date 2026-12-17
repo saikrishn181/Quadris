@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
@@ -24,10 +25,9 @@ class MainActivity : Activity() {
     private var pendingWebPermission: PermissionRequest? = null
 
     companion object {
-        private const val PREFS_NAME = "quadris_android_prefs"
-        private const val KEY_SERVER_URL = "server_url"
         private const val LOCAL_ASSET_URL = "file:///android_asset/index.html"
         private const val AUDIO_REQ_CODE = 1001
+        private const val NOTIF_REQ_CODE = 1002
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -53,7 +53,7 @@ class MainActivity : Activity() {
                 if (scheme == "file") {
                     return false
                 }
-                val savedUrl = getSavedServerUrl()
+                val savedUrl = AndroidDeviceControl.getSavedServerUrl(this@MainActivity)
                 val savedHost = if (savedUrl.isNotEmpty()) Uri.parse(savedUrl).host else null
                 if ((scheme == "http" || scheme == "https") && savedHost != null && uri.host == savedHost) {
                     return false
@@ -84,7 +84,7 @@ class MainActivity : Activity() {
             }
         }
 
-        val initialUrl = getSavedServerUrl().ifEmpty { LOCAL_ASSET_URL }
+        val initialUrl = AndroidDeviceControl.getSavedServerUrl(this).ifEmpty { LOCAL_ASSET_URL }
         webView.loadUrl(initialUrl)
     }
 
@@ -115,33 +115,13 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun getSavedServerUrl(): String {
-        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-        return (prefs.getString(KEY_SERVER_URL, "") ?: "").trim()
-    }
-
-    private fun queryLauncherApps(): List<Pair<String, String>> {
-        val intent = Intent(Intent.ACTION_MAIN, null).apply {
-            addCategory(Intent.CATEGORY_LAUNCHER)
-        }
-        val entries = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            packageManager.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0L))
+    private fun startOverlayServiceInternal() {
+        val intent = Intent(this, QuadrisOverlayService::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            startForegroundService(intent)
         } else {
-            @Suppress("DEPRECATION")
-            packageManager.queryIntentActivities(intent, 0)
+            startService(intent)
         }
-        val seenPackages = HashSet<String>()
-        val apps = ArrayList<Pair<String, String>>()
-        for (info in entries) {
-            val pkg = info.activityInfo?.packageName ?: continue
-            if (!seenPackages.add(pkg)) continue
-            val label = info.loadLabel(packageManager)?.toString()?.trim() ?: pkg
-            if (label.isNotEmpty()) {
-                apps.add(Pair(label, pkg))
-            }
-        }
-        apps.sortBy { it.first.lowercase() }
-        return apps
     }
 
     inner class QuadrisAndroidBridge {
@@ -149,7 +129,7 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun scanInstalledApps(): String {
             return try {
-                val apps = queryLauncherApps()
+                val apps = AndroidDeviceControl.queryLauncherApps(this@MainActivity)
                 val arr = JSONArray()
                 for ((name, pkg) in apps) {
                     val obj = JSONObject()
@@ -172,105 +152,22 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun openInstalledApp(appQuery: String): String {
-            val cleaned = appQuery.trim().removeSuffix(" app").removeSuffix(" App").trim()
-            if (cleaned.isEmpty()) {
-                return JSONObject().put("ok", false).put("error", "App name is empty.").toString()
-            }
-            val apps = queryLauncherApps()
-            val targetLower = cleaned.lowercase()
-            val exact = apps.firstOrNull {
-                it.second.equals(cleaned, ignoreCase = true) || it.first.equals(cleaned, ignoreCase = true)
-            }
-            val partial = exact ?: apps.firstOrNull { it.first.lowercase().contains(targetLower) }
-            if (partial == null) {
-                return JSONObject()
-                    .put("ok", false)
-                    .put("error", "No installed app matched '$cleaned'.")
-                    .toString()
-            }
-            val launchIntent = packageManager.getLaunchIntentForPackage(partial.second)
-                ?: return JSONObject()
-                    .put("ok", false)
-                    .put("error", "App '${partial.first}' cannot be launched directly.")
-                    .toString()
-            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            return try {
-                startActivity(launchIntent)
-                JSONObject()
-                    .put("ok", true)
-                    .put("app", partial.first)
-                    .put("packageName", partial.second)
-                    .put("message", "Opened ${partial.first} on your device.")
-                    .toString()
-            } catch (exc: Exception) {
-                JSONObject()
-                    .put("ok", false)
-                    .put("error", exc.message ?: "Could not open ${partial.first}.")
-                    .toString()
-            }
+            return AndroidDeviceControl.openInstalledApp(this@MainActivity, appQuery).toString()
         }
 
         @JavascriptInterface
         fun draftEmailIntent(to: String, subject: String, body: String): String {
-            val intent = Intent(Intent.ACTION_SENDTO).apply {
-                data = Uri.parse("mailto:")
-                if (to.trim().isNotEmpty()) {
-                    putExtra(Intent.EXTRA_EMAIL, arrayOf(to.trim()))
-                }
-                if (subject.trim().isNotEmpty()) {
-                    putExtra(Intent.EXTRA_SUBJECT, subject.trim())
-                }
-                if (body.trim().isNotEmpty()) {
-                    putExtra(Intent.EXTRA_TEXT, body.trim())
-                }
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            return try {
-                startActivity(intent)
-                JSONObject()
-                    .put("ok", true)
-                    .put("message", "Opened email draft in your Android mail app.")
-                    .toString()
-            } catch (exc: Exception) {
-                JSONObject()
-                    .put("ok", false)
-                    .put("error", exc.message ?: "No email app found.")
-                    .toString()
-            }
+            return AndroidDeviceControl.draftEmailIntent(this@MainActivity, to, subject, body).toString()
         }
 
         @JavascriptInterface
         fun createNoteIntent(title: String, content: String): String {
-            val cleanTitle = title.trim().ifEmpty { "Quadris Note" }
-            val cleanContent = content.trim()
-            if (cleanContent.isEmpty()) {
-                return JSONObject().put("ok", false).put("error", "Note content is empty.").toString()
-            }
-            val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(Intent.EXTRA_SUBJECT, cleanTitle)
-                putExtra(Intent.EXTRA_TEXT, "$cleanTitle\n\n$cleanContent")
-            }
-            val chooser = Intent.createChooser(sendIntent, cleanTitle).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            return try {
-                startActivity(chooser)
-                JSONObject()
-                    .put("ok", true)
-                    .put("message", "Opened Android share sheet to save '$cleanTitle' in your Notes app.")
-                    .toString()
-            } catch (exc: Exception) {
-                JSONObject()
-                    .put("ok", false)
-                    .put("error", exc.message ?: "Could not open share sheet.")
-                    .toString()
-            }
+            return AndroidDeviceControl.createNoteIntent(this@MainActivity, title, content).toString()
         }
 
         @JavascriptInterface
         fun getServerUrl(): String {
-            return getSavedServerUrl()
+            return AndroidDeviceControl.getSavedServerUrl(this@MainActivity)
         }
 
         @JavascriptInterface
@@ -282,15 +179,95 @@ class MainActivity : Activity() {
                     .put("error", "Server URL must start with https:// or http:// (or leave blank for built-in offline UI).")
                     .toString()
             }
-            getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-                .edit()
-                .putString(KEY_SERVER_URL, cleaned)
-                .apply()
+            AndroidDeviceControl.setSavedServerUrl(this@MainActivity, cleaned)
             val target = cleaned.ifEmpty { LOCAL_ASSET_URL }
             runOnUiThread {
                 webView.loadUrl(target)
             }
             return JSONObject().put("ok", true).put("url", target).toString()
+        }
+
+        @JavascriptInterface
+        fun setUnlockState(unlocked: Boolean): String {
+            AndroidDeviceControl.setDeviceUnlocked(this@MainActivity, unlocked)
+            if (!unlocked) {
+                stopService(Intent(this@MainActivity, QuadrisOverlayService::class.java))
+            }
+            return JSONObject().put("ok", true).put("unlocked", unlocked).toString()
+        }
+
+        @JavascriptInterface
+        fun getDeviceControlStatus(): String {
+            return JSONObject()
+                .put("ok", true)
+                .put("overlayGranted", Settings.canDrawOverlays(this@MainActivity))
+                .put("accessibilityEnabled", QuadrisAccessibilityService.isReady())
+                .put("overlayRunning", QuadrisOverlayService.isRunning)
+                .put("unlocked", AndroidDeviceControl.isDeviceUnlocked(this@MainActivity))
+                .put("androidApi", Build.VERSION.SDK_INT)
+                .toString()
+        }
+
+        @JavascriptInterface
+        fun requestOverlayPermission(): String {
+            if (Settings.canDrawOverlays(this@MainActivity)) {
+                return JSONObject().put("ok", true).put("message", "Display over other apps is already enabled.").toString()
+            }
+            val intent = Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:$packageName")
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            return try {
+                startActivity(intent)
+                JSONObject().put("ok", true).put("message", "Opened Display Over Other Apps permission screen.").toString()
+            } catch (exc: Exception) {
+                JSONObject().put("ok", false).put("error", exc.message ?: "Could not open overlay settings.").toString()
+            }
+        }
+
+        @JavascriptInterface
+        fun openAccessibilitySettings(): String {
+            val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            return try {
+                startActivity(intent)
+                JSONObject().put("ok", true).put("message", "Opened Android Accessibility Settings.").toString()
+            } catch (exc: Exception) {
+                JSONObject().put("ok", false).put("error", exc.message ?: "Could not open accessibility settings.").toString()
+            }
+        }
+
+        @JavascriptInterface
+        fun startFloatingBar(): String {
+            if (!AndroidDeviceControl.isDeviceUnlocked(this@MainActivity)) {
+                return JSONObject().put("ok", false).put("error", "Unlock Quadris first.").toString()
+            }
+            if (!Settings.canDrawOverlays(this@MainActivity)) {
+                requestOverlayPermission()
+                return JSONObject()
+                    .put("ok", false)
+                    .put("error", "Enable 'Display over other apps' first, then tap Start Floating Bar again.")
+                    .toString()
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIF_REQ_CODE)
+            }
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), AUDIO_REQ_CODE)
+            }
+            startOverlayServiceInternal()
+            return JSONObject().put("ok", true).put("message", "Floating bottom bar started.").toString()
+        }
+
+        @JavascriptInterface
+        fun stopFloatingBar(): String {
+            stopService(Intent(this@MainActivity, QuadrisOverlayService::class.java))
+            return JSONObject().put("ok", true).put("message", "Floating bottom bar stopped.").toString()
         }
     }
 }

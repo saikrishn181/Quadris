@@ -27,7 +27,239 @@ from interface.settings import parse_allowed_apps_text, test_model_connection
 from safety.permissions import verify_access_password
 
 MAX_BODY_BYTES = 131_072
-VERCEL_ALLOWED_METHODS = frozenset({"unlock_app", "test_connection", "send_message"})
+VERCEL_ALLOWED_METHODS = frozenset(
+    {"unlock_app", "test_connection", "send_message", "mobile_control_step"}
+)
+
+MOBILE_CONTROL_TOOLS: list[dict[str, Any]] = [
+    {
+        "name": "open_mobile_app",
+        "description": "Open an installed Android app by name from the user's installed app list.",
+        "parameters": {"name": {"type": "string", "required": True}},
+        "needs_confirmation": False,
+    },
+    {
+        "name": "open_website",
+        "description": "Open a validated http/https URL on the user's phone.",
+        "parameters": {"url": {"type": "string", "required": True}},
+        "needs_confirmation": False,
+    },
+    {
+        "name": "click_text",
+        "description": "Move the cursor and tap an on-screen UI button or label matching the exact visible text or description.",
+        "parameters": {"label": {"type": "string", "required": True}},
+        "needs_confirmation": False,
+    },
+    {
+        "name": "tap_at",
+        "description": "Move the cursor and tap exact pixel coordinates (x, y) from screen elements.",
+        "parameters": {
+            "x": {"type": "integer", "required": True},
+            "y": {"type": "integer", "required": True},
+        },
+        "needs_confirmation": False,
+    },
+    {
+        "name": "type_text",
+        "description": "Type text into a visible input box on the current Android screen.",
+        "parameters": {
+            "text": {"type": "string", "required": True},
+            "field_hint": {"type": "string", "required": False},
+        },
+        "needs_confirmation": False,
+    },
+    {
+        "name": "swipe",
+        "description": "Swipe/scroll the screen in direction: up, down, left, or right.",
+        "parameters": {"direction": {"type": "string", "required": True}},
+        "needs_confirmation": False,
+    },
+    {
+        "name": "press_key",
+        "description": "Press Android system navigation key: back, home, recents, or notifications.",
+        "parameters": {"key": {"type": "string", "required": True}},
+        "needs_confirmation": False,
+    },
+    {
+        "name": "finish_task",
+        "description": "Stop when the user's mobile task is completed or cannot proceed safely.",
+        "parameters": {"summary": {"type": "string", "required": True}},
+        "needs_confirmation": False,
+    },
+]
+
+_SENSITIVE_MOBILE_WORDS = (
+    "pay",
+    "send",
+    "transfer",
+    "delete",
+    "remove",
+    "uninstall",
+    "buy",
+    "purchase",
+    "checkout",
+    "reset",
+    "erase",
+)
+
+
+def _is_sensitive_mobile_action(action: str, arguments: dict[str, Any]) -> bool:
+    if action not in {"click_text", "type_text", "tap_at"}:
+        return False
+    combined = " ".join(str(v) for v in arguments.values()).lower()
+    return any(re.search(rf"\b{re.escape(word)}\b", combined) for word in _SENSITIVE_MOBILE_WORDS)
+
+
+def _validate_mobile_action(
+    action: str,
+    arguments: dict[str, Any],
+    screen_state: dict[str, Any],
+) -> tuple[bool, dict[str, Any], str]:
+    allowed = {item["name"] for item in MOBILE_CONTROL_TOOLS}
+    if action not in allowed:
+        return False, {}, f"Action '{action}' is not allowed."
+
+    if action == "open_mobile_app":
+        name = str(arguments.get("name", "")).strip()
+        return (True, {"name": name}, "") if name else (False, {}, "Missing app name.")
+
+    if action == "open_website":
+        try:
+            url = normalize_website_url(str(arguments.get("url", "")))
+        except ValueError as exc:
+            return False, {}, str(exc)
+        return True, {"url": url}, ""
+
+    if action == "click_text":
+        label = str(arguments.get("label", "")).strip()
+        return (True, {"label": label}, "") if label else (False, {}, "Missing target label.")
+
+    if action == "tap_at":
+        try:
+            x = int(float(arguments.get("x", -1)))
+            y = int(float(arguments.get("y", -1)))
+        except (TypeError, ValueError):
+            return False, {}, "Coordinates x and y must be numbers."
+        max_w = max(1, int(screen_state.get("screenWidth") or 4000))
+        max_h = max(1, int(screen_state.get("screenHeight") or 4000))
+        if x < 0 or y < 0 or x > max_w or y > max_h:
+            return False, {}, f"Coordinates ({x}, {y}) outside screen bounds."
+        return True, {"x": x, "y": y}, ""
+
+    if action == "type_text":
+        text_val = str(arguments.get("text", ""))
+        if not text_val:
+            return False, {}, "Text to type cannot be empty."
+        hint = str(arguments.get("field_hint", "")).strip()
+        return True, {"text": text_val, "field_hint": hint}, ""
+
+    if action == "swipe":
+        direction = str(arguments.get("direction", "")).strip().lower()
+        if direction not in {"up", "down", "left", "right"}:
+            return False, {}, f"Invalid swipe direction '{direction}'."
+        return True, {"direction": direction}, ""
+
+    if action == "press_key":
+        key = str(arguments.get("key", "")).strip().lower()
+        if key not in {"back", "home", "recents", "notifications"}:
+            return False, {}, f"Invalid key '{key}'."
+        return True, {"key": key}, ""
+
+    summary = str(arguments.get("summary", "")).strip()
+    return True, {"summary": summary}, ""
+
+
+def _handle_mobile_control_step(args: list[Any]) -> tuple[HTTPStatus, dict[str, Any]]:
+    goal = str(args[0] if len(args) > 0 else "").strip()
+    screen_state = args[1] if len(args) > 1 and isinstance(args[1], dict) else {}
+    installed_apps = args[2] if len(args) > 2 and isinstance(args[2], list) else []
+    step_history = args[3] if len(args) > 3 and isinstance(args[3], list) else []
+
+    if not goal:
+        return HTTPStatus.OK, {"ok": True, "result": {"ok": False, "error": "Command goal is empty."}}
+
+    settings = _build_runtime_settings(None)
+    try:
+        connector = create_connector(settings)
+    except ConnectorError as exc:
+        return HTTPStatus.OK, {"ok": True, "result": {"ok": False, "error": str(exc)}}
+
+    compact_screen = {
+        "packageName": str(screen_state.get("packageName", "")),
+        "screenWidth": int(screen_state.get("screenWidth") or 1080),
+        "screenHeight": int(screen_state.get("screenHeight") or 2400),
+        "elements": list(screen_state.get("elements") or [])[:45],
+    }
+    compact_apps = [str(item) for item in installed_apps[:80]]
+    compact_history = list(step_history[-6:])
+
+    system_prompt = (
+        "You are Quadris Mobile Control. Choose EXACTLY ONE next tool call to accomplish the user's goal on Android. "
+        "Use open_mobile_app first if the target app is not currently in the foreground. "
+        "Use click_text or tap_at (with cx, cy from elements), type_text, swipe, or press_key. "
+        "Call finish_task once completed or if blocked."
+    )
+    user_payload = json.dumps(
+        {
+            "goal": goal,
+            "current_screen": compact_screen,
+            "installed_apps_sample": compact_apps,
+            "previous_steps": compact_history,
+        },
+        ensure_ascii=False,
+    )
+    try:
+        response = connector.chat(
+            [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_payload},
+            ],
+            tools=MOBILE_CONTROL_TOOLS,
+        )
+    except ConnectorError as exc:
+        return HTTPStatus.OK, {"ok": True, "result": {"ok": False, "error": str(exc)}}
+
+    if response.tool_request is None:
+        return HTTPStatus.OK, {
+            "ok": True,
+            "result": {
+                "ok": True,
+                "action": "finish_task",
+                "arguments": {},
+                "needs_confirmation": False,
+                "reply": response.text or "Done.",
+            },
+        }
+
+    raw_action = response.tool_request.name
+    raw_args = dict(response.tool_request.arguments or {})
+    valid, clean_args, err = _validate_mobile_action(raw_action, raw_args, compact_screen)
+    if not valid:
+        return HTTPStatus.OK, {"ok": True, "result": {"ok": False, "error": err}}
+
+    if raw_action == "finish_task":
+        return HTTPStatus.OK, {
+            "ok": True,
+            "result": {
+                "ok": True,
+                "action": "finish_task",
+                "arguments": clean_args,
+                "needs_confirmation": False,
+                "reply": str(clean_args.get("summary") or "Task completed."),
+            },
+        }
+
+    needs_confirm = _is_sensitive_mobile_action(raw_action, clean_args)
+    return HTTPStatus.OK, {
+        "ok": True,
+        "result": {
+            "ok": True,
+            "action": raw_action,
+            "arguments": clean_args,
+            "needs_confirmation": needs_confirm,
+            "reply": "",
+        },
+    }
 
 VERCEL_TOOLS: list[dict[str, Any]] = [
     item
@@ -106,6 +338,9 @@ def handle_vercel_rpc(method: str, args: list[Any]) -> tuple[HTTPStatus, dict[st
         if not verify_access_password(password):
             return HTTPStatus.OK, {"ok": True, "result": {"ok": False, "message": "Incorrect password."}}
         return HTTPStatus.OK, {"ok": True, "result": {"ok": True, "unlocked": True}}
+
+    if method == "mobile_control_step":
+        return _handle_mobile_control_step(args)
 
     if method == "test_connection":
         payload = args[0] if args and isinstance(args[0], dict) else {}

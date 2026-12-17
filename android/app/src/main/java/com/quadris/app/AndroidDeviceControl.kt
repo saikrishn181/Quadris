@@ -1,0 +1,264 @@
+package com.quadris.app
+
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+
+object AndroidDeviceControl {
+
+    const val PREFS_NAME = "quadris_android_prefs"
+    const val KEY_SERVER_URL = "server_url"
+    const val KEY_UNLOCKED = "app_unlocked"
+
+    private val SENSITIVE_ACTION_WORDS = listOf(
+        "pay",
+        "send",
+        "transfer",
+        "delete",
+        "remove",
+        "uninstall",
+        "buy",
+        "checkout",
+        "confirm payment",
+        "erase",
+        "reset"
+    )
+
+    fun getSavedServerUrl(context: Context): String {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return (prefs.getString(KEY_SERVER_URL, "") ?: "").trim().trimEnd('/')
+    }
+
+    fun setSavedServerUrl(context: Context, url: String) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_SERVER_URL, url.trim().trimEnd('/'))
+            .apply()
+    }
+
+    fun isDeviceUnlocked(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_UNLOCKED, false)
+    }
+
+    fun setDeviceUnlocked(context: Context, unlocked: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_UNLOCKED, unlocked)
+            .apply()
+    }
+
+    fun queryLauncherApps(context: Context): List<Pair<String, String>> {
+        val pm = context.packageManager
+        val intent = Intent(Intent.ACTION_MAIN, null).apply {
+            addCategory(Intent.CATEGORY_LAUNCHER)
+        }
+        val entries = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0L))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.queryIntentActivities(intent, 0)
+        }
+        val seenPackages = HashSet<String>()
+        val apps = ArrayList<Pair<String, String>>()
+        for (info in entries) {
+            val pkg = info.activityInfo?.packageName ?: continue
+            if (!seenPackages.add(pkg)) continue
+            val label = info.loadLabel(pm)?.toString()?.trim() ?: pkg
+            if (label.isNotEmpty()) {
+                apps.add(Pair(label, pkg))
+            }
+        }
+        apps.sortBy { it.first.lowercase() }
+        return apps
+    }
+
+    fun openInstalledApp(context: Context, appQuery: String): JSONObject {
+        val cleaned = appQuery.trim().removeSuffix(" app").removeSuffix(" App").trim()
+        if (cleaned.isEmpty()) {
+            return JSONObject().put("ok", false).put("error", "App name is empty.")
+        }
+        val apps = queryLauncherApps(context)
+        val targetLower = cleaned.lowercase()
+        val exact = apps.firstOrNull {
+            it.second.equals(cleaned, ignoreCase = true) || it.first.equals(cleaned, ignoreCase = true)
+        }
+        val partial = exact ?: apps.firstOrNull { it.first.lowercase().contains(targetLower) }
+        if (partial == null) {
+            return JSONObject()
+                .put("ok", false)
+                .put("error", "No installed app matched '$cleaned'.")
+        }
+        val launchIntent = context.packageManager.getLaunchIntentForPackage(partial.second)
+            ?: return JSONObject()
+                .put("ok", false)
+                .put("error", "App '${partial.first}' cannot be launched directly.")
+        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return try {
+            context.startActivity(launchIntent)
+            JSONObject()
+                .put("ok", true)
+                .put("app", partial.first)
+                .put("packageName", partial.second)
+                .put("message", "Opened ${partial.first} on your device.")
+        } catch (exc: Exception) {
+            JSONObject()
+                .put("ok", false)
+                .put("error", exc.message ?: "Could not open ${partial.first}.")
+        }
+    }
+
+    fun openExternalUrl(context: Context, rawUrl: String): JSONObject {
+        val cleaned = rawUrl.trim()
+        if (cleaned.isEmpty()) {
+            return JSONObject().put("ok", false).put("error", "URL is empty.")
+        }
+        val lower = cleaned.lowercase()
+        if (!lower.startsWith("https://") && !lower.startsWith("http://") && !lower.startsWith("tel:") && !lower.startsWith("sms:") && !lower.startsWith("mailto:")) {
+            return JSONObject().put("ok", false).put("error", "Unsupported URL scheme.")
+        }
+        return try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(cleaned)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            JSONObject().put("ok", true).put("message", "Opened $cleaned.")
+        } catch (exc: Exception) {
+            JSONObject().put("ok", false).put("error", exc.message ?: "Could not open link.")
+        }
+    }
+
+    fun buildSpotifySearchUrl(query: String): String {
+        val encoded = URLEncoder.encode(query.trim(), "UTF-8").replace("+", "%20")
+        return "https://open.spotify.com/search/$encoded"
+    }
+
+    fun buildYouTubeSearchUrl(query: String): String {
+        val encoded = URLEncoder.encode(query.trim(), "UTF-8")
+        return "https://www.youtube.com/results?search_query=$encoded"
+    }
+
+    fun draftEmailIntent(context: Context, to: String, subject: String, body: String): JSONObject {
+        val intent = Intent(Intent.ACTION_SENDTO).apply {
+            data = Uri.parse("mailto:")
+            if (to.trim().isNotEmpty()) {
+                putExtra(Intent.EXTRA_EMAIL, arrayOf(to.trim()))
+            }
+            if (subject.trim().isNotEmpty()) {
+                putExtra(Intent.EXTRA_SUBJECT, subject.trim())
+            }
+            if (body.trim().isNotEmpty()) {
+                putExtra(Intent.EXTRA_TEXT, body.trim())
+            }
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return try {
+            context.startActivity(intent)
+            JSONObject()
+                .put("ok", true)
+                .put("message", "Opened email draft in your Android mail app.")
+        } catch (exc: Exception) {
+            JSONObject()
+                .put("ok", false)
+                .put("error", exc.message ?: "No email app found.")
+        }
+    }
+
+    fun createNoteIntent(context: Context, title: String, content: String): JSONObject {
+        val cleanTitle = title.trim().ifEmpty { "Quadris Note" }
+        val cleanContent = content.trim()
+        if (cleanContent.isEmpty()) {
+            return JSONObject().put("ok", false).put("error", "Note content is empty.")
+        }
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, cleanTitle)
+            putExtra(Intent.EXTRA_TEXT, "$cleanTitle\n\n$cleanContent")
+        }
+        val chooser = Intent.createChooser(sendIntent, cleanTitle).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return try {
+            context.startActivity(chooser)
+            JSONObject()
+                .put("ok", true)
+                .put("message", "Opened Android share sheet to save '$cleanTitle' in your Notes app.")
+        } catch (exc: Exception) {
+            JSONObject()
+                .put("ok", false)
+                .put("error", exc.message ?: "Could not open share sheet.")
+        }
+    }
+
+    fun isSensitiveTextAction(text: String): Boolean {
+        val lower = text.trim().lowercase()
+        if (lower.isEmpty()) return false
+        return SENSITIVE_ACTION_WORDS.any { word ->
+            Regex("\\b" + Regex.escape(word) + "\\b").containsMatchIn(lower)
+        }
+    }
+
+    fun callVercelMobileStep(
+        serverUrl: String,
+        goal: String,
+        screenState: JSONObject,
+        appNames: List<String>,
+        stepHistory: JSONArray
+    ): JSONObject {
+        val base = serverUrl.trim().trimEnd('/')
+        if (base.isEmpty()) {
+            return JSONObject().put("ok", false).put("error", "Server URL is not set.")
+        }
+        var conn: HttpURLConnection? = null
+        return try {
+            val url = URL("$base/api/call")
+            conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 15000
+                readTimeout = 30000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            }
+            val appsJson = JSONArray()
+            for (name in appNames.take(120)) {
+                appsJson.put(name)
+            }
+            val args = JSONArray()
+                .put(goal)
+                .put(screenState)
+                .put(appsJson)
+                .put(stepHistory)
+            val body = JSONObject()
+                .put("method", "mobile_control_step")
+                .put("args", args)
+                .toString()
+            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
+                writer.write(body)
+                writer.flush()
+            }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
+            val rawResponse = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
+            val parsed = JSONObject(rawResponse)
+            if (!parsed.optBoolean("ok", false)) {
+                return JSONObject().put("ok", false).put("error", parsed.optString("error", "Server error (HTTP $code)."))
+            }
+            parsed.optJSONObject("result")
+                ?: JSONObject().put("ok", false).put("error", "Malformed server result.")
+        } catch (exc: Exception) {
+            JSONObject().put("ok", false).put("error", exc.message ?: "Network error contacting Quadris Cloud.")
+        } finally {
+            conn?.disconnect()
+        }
+    }
+}

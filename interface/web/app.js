@@ -63,6 +63,11 @@
   const setMobileApps = document.getElementById("set-mobile-apps");
   const androidServerSection = document.getElementById("android-server-section");
   const setAndroidServerUrl = document.getElementById("set-android-server-url");
+  const androidControlStatus = document.getElementById("android-control-status");
+  const startFloatingBarBtn = document.getElementById("start-floating-bar-btn");
+  const stopFloatingBarBtn = document.getElementById("stop-floating-bar-btn");
+  const androidOverlayPermBtn = document.getElementById("android-overlay-perm-btn");
+  const androidAccSettingsBtn = document.getElementById("android-acc-settings-btn");
   const deviceSummaryBox = document.getElementById("device-summary-box");
   const rescanDevicesBtn = document.getElementById("rescan-devices-btn");
   const deviceCheckModal = document.getElementById("device-check-modal");
@@ -1589,6 +1594,11 @@
   }
 
   function setAuthUnlocked(unlocked) {
+    if (hasAndroidBridge() && typeof window.QuadrisAndroid.setUnlockState === "function") {
+      try {
+        window.QuadrisAndroid.setUnlockState(Boolean(unlocked));
+      } catch (_) {}
+    }
     if (unlocked) {
       authGate.classList.add("hidden");
       appShell.classList.remove("app-locked");
@@ -1994,6 +2004,18 @@
     applyUsageBarStyle(historyUsageBar, historyStats.used_pct);
   }
 
+  function refreshAndroidControlStatus() {
+    if (!androidControlStatus || !hasAndroidBridge() || typeof window.QuadrisAndroid.getDeviceControlStatus !== "function") {
+      return;
+    }
+    const status = parseAndroidJson(window.QuadrisAndroid.getDeviceControlStatus());
+    if (!status || !status.ok) return;
+    androidControlStatus.textContent =
+      `Display Over Apps: ${status.overlayGranted ? "Allowed" : "Needs Permission"}\n` +
+      `Cursor Accessibility: ${status.accessibilityEnabled ? "Enabled" : "Off"}\n` +
+      `Floating Bottom Bar: ${status.overlayRunning ? "Running" : "Stopped"}`;
+  }
+
   function populateSettingsForm(data) {
     setProvider.value = data.ai_provider || "mock";
     setOllamaModel.value = data.ollama_model || "";
@@ -2018,6 +2040,7 @@
       androidServerSection.classList.toggle("hidden", !onAndroid);
       if (onAndroid) {
         setAndroidServerUrl.value = window.QuadrisAndroid.getServerUrl() || "";
+        refreshAndroidControlStatus();
       }
     }
     refreshDeviceSummaryBox();
@@ -2068,6 +2091,52 @@
 
   if (setCloudLimit) setCloudLimit.addEventListener("input", renderUsageLimits);
   if (setHistoryLimit) setHistoryLimit.addEventListener("input", renderUsageLimits);
+
+  if (startFloatingBarBtn) {
+    startFloatingBarBtn.addEventListener("click", () => {
+      if (!hasAndroidBridge() || typeof window.QuadrisAndroid.startFloatingBar !== "function") return;
+      const res = parseAndroidJson(window.QuadrisAndroid.startFloatingBar());
+      setSettingsFeedback(
+        (res && (res.message || res.error)) || "Updated floating bar.",
+        res && res.ok ? "ok" : "error"
+      );
+      setTimeout(refreshAndroidControlStatus, 350);
+    });
+  }
+
+  if (stopFloatingBarBtn) {
+    stopFloatingBarBtn.addEventListener("click", () => {
+      if (!hasAndroidBridge() || typeof window.QuadrisAndroid.stopFloatingBar !== "function") return;
+      const res = parseAndroidJson(window.QuadrisAndroid.stopFloatingBar());
+      setSettingsFeedback(
+        (res && (res.message || res.error)) || "Stopped floating bar.",
+        res && res.ok ? "ok" : "error"
+      );
+      setTimeout(refreshAndroidControlStatus, 250);
+    });
+  }
+
+  if (androidOverlayPermBtn) {
+    androidOverlayPermBtn.addEventListener("click", () => {
+      if (!hasAndroidBridge() || typeof window.QuadrisAndroid.requestOverlayPermission !== "function") return;
+      const res = parseAndroidJson(window.QuadrisAndroid.requestOverlayPermission());
+      setSettingsFeedback(
+        (res && (res.message || res.error)) || "Opened overlay permission screen.",
+        res && res.ok ? "ok" : "error"
+      );
+    });
+  }
+
+  if (androidAccSettingsBtn) {
+    androidAccSettingsBtn.addEventListener("click", () => {
+      if (!hasAndroidBridge() || typeof window.QuadrisAndroid.openAccessibilitySettings !== "function") return;
+      const res = parseAndroidJson(window.QuadrisAndroid.openAccessibilitySettings());
+      setSettingsFeedback(
+        (res && (res.message || res.error)) || "Opened accessibility settings.",
+        res && res.ok ? "ok" : "error"
+      );
+    });
+  }
 
   if (resetCloudUsageBtn) {
     resetCloudUsageBtn.addEventListener("click", async () => {

@@ -74,6 +74,8 @@ class TestDashboard(unittest.TestCase):
         self.assertIn("manifest.webmanifest", html_text)
         self.assertIn("set-mobile-apps", html_text)
         self.assertIn("set-android-server-url", html_text)
+        self.assertIn("start-floating-bar-btn", html_text)
+        self.assertIn("android-control-status", html_text)
         self.assertTrue((WEB_DIR / "manifest.webmanifest").is_file())
         self.assertTrue((WEB_DIR / "icon.svg").is_file())
         self.assertIn("100dvh", css_text)

@@ -1,4 +1,4 @@
-"""Structural unit tests for the native Android APK wrapper and GitHub Actions workflow."""
+"""Structural unit tests for the native Android APK wrapper, overlay bar, and accessibility cursor."""
 
 from __future__ import annotations
 
@@ -8,31 +8,63 @@ import unittest
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 ANDROID_DIR = ROOT_DIR / "android"
+APP_SRC = ANDROID_DIR / "app" / "src" / "main"
+KOTLIN_PKG = APP_SRC / "java" / "com" / "quadris" / "app"
 WORKFLOW_PATH = ROOT_DIR / ".github" / "workflows" / "android-apk.yml"
 WORKFLOW_TEMPLATE_PATH = ANDROID_DIR / "ci-android-apk.yml"
 
 
 class TestAndroidProject(unittest.TestCase):
-    """Verify Android manifest permissions, Gradle assets wiring, Kotlin bridge, and CI workflow."""
+    """Verify Android manifest permissions, overlay service, accessibility cursor, and workflow."""
 
     def test_android_manifest_and_gradle_config(self) -> None:
-        """Verify QUERY_ALL_PACKAGES permission, launcher queries, and interface/web assets dir."""
-        manifest = (ANDROID_DIR / "app" / "src" / "main" / "AndroidManifest.xml").read_text(encoding="utf-8")
+        """Verify overlay, foreground specialUse, accessibility permissions, and assets config."""
+        manifest = (APP_SRC / "AndroidManifest.xml").read_text(encoding="utf-8")
         app_gradle = (ANDROID_DIR / "app" / "build.gradle.kts").read_text(encoding="utf-8")
+        acc_xml = (APP_SRC / "res" / "xml" / "accessibility_service_config.xml").read_text(
+            encoding="utf-8"
+        )
         self.assertIn("android.permission.QUERY_ALL_PACKAGES", manifest)
         self.assertIn("android.permission.RECORD_AUDIO", manifest)
-        self.assertIn("android.intent.action.SENDTO", manifest)
+        self.assertIn("android.permission.SYSTEM_ALERT_WINDOW", manifest)
+        self.assertIn("android.permission.FOREGROUND_SERVICE_SPECIAL_USE", manifest)
+        self.assertIn("android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE", manifest)
+        self.assertIn("android.permission.BIND_ACCESSIBILITY_SERVICE", manifest)
+        self.assertIn(".QuadrisOverlayService", manifest)
+        self.assertIn(".QuadrisAccessibilityService", manifest)
+        self.assertIn("android:canPerformGestures=\"true\"", acc_xml)
+        self.assertIn("android:canRetrieveWindowContent=\"true\"", acc_xml)
         self.assertIn("../../interface/web", app_gradle)
 
-    def test_kotlin_bridge_and_workflow_exist(self) -> None:
-        """Verify Kotlin JavascriptInterface methods and GitHub Actions debug APK build."""
-        kt_path = ANDROID_DIR / "app" / "src" / "main" / "java" / "com" / "quadris" / "app" / "MainActivity.kt"
-        kt_text = kt_path.read_text(encoding="utf-8")
+    def test_kotlin_bridge_services_and_workflow_exist(self) -> None:
+        """Verify Kotlin bridge, overlay bar, accessibility cursor, and GitHub Actions workflow."""
+        main_kt = (KOTLIN_PKG / "MainActivity.kt").read_text(encoding="utf-8")
+        control_kt = (KOTLIN_PKG / "AndroidDeviceControl.kt").read_text(encoding="utf-8")
+        acc_kt = (KOTLIN_PKG / "QuadrisAccessibilityService.kt").read_text(encoding="utf-8")
+        overlay_kt = (KOTLIN_PKG / "QuadrisOverlayService.kt").read_text(encoding="utf-8")
         ci_file = WORKFLOW_PATH if WORKFLOW_PATH.is_file() else WORKFLOW_TEMPLATE_PATH
         workflow_text = ci_file.read_text(encoding="utf-8")
-        self.assertIn("scanInstalledApps", kt_text)
-        self.assertIn("openInstalledApp", kt_text)
-        self.assertIn("draftEmailIntent", kt_text)
-        self.assertIn("createNoteIntent", kt_text)
+
+        for method_name in (
+            "scanInstalledApps",
+            "openInstalledApp",
+            "draftEmailIntent",
+            "createNoteIntent",
+            "startFloatingBar",
+            "stopFloatingBar",
+            "requestOverlayPermission",
+            "openAccessibilitySettings",
+            "setUnlockState",
+        ):
+            self.assertIn(method_name, main_kt)
+
+        self.assertIn("isSensitiveTextAction", control_kt)
+        self.assertIn("callVercelMobileStep", control_kt)
+        self.assertIn("dispatchGesture", acc_kt)
+        self.assertIn("isPassword", acc_kt)
+        self.assertIn("ACTION_SET_TEXT", acc_kt)
+        self.assertIn("performGlobalAction", acc_kt)
+        self.assertIn("startForeground", overlay_kt)
+        self.assertIn("SpeechRecognizer", overlay_kt)
         self.assertIn("Quadris-debug-apk", workflow_text)
         self.assertIn("gradle -p android assembleDebug", workflow_text)

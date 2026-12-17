@@ -246,6 +246,15 @@
             </div>
             <div id="device-summary-box" class="device-summary-box">No device check run yet.</div>
             <div id="android-server-section" class="hidden">
+              <div id="android-control-status" class="device-summary-box">Android Overlay &amp; Cursor status unavailable.</div>
+              <div class="test-row">
+                <button id="start-floating-bar-btn" class="primary-btn mini-btn" type="button">Start Bottom Bar</button>
+                <button id="stop-floating-bar-btn" class="outline-btn mini-btn" type="button">Stop Bar</button>
+              </div>
+              <div class="test-row">
+                <button id="android-overlay-perm-btn" class="outline-btn mini-btn" type="button">Allow Overlay</button>
+                <button id="android-acc-settings-btn" class="outline-btn mini-btn" type="button">Cursor Accessibility</button>
+              </div>
               <label class="form-field">
                 <span>Android Cloud Server URL (your Vercel app)</span>
                 <input id="set-android-server-url" type="text" placeholder="your-quadris-app.vercel.app" autocomplete="off">
@@ -298,6 +307,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=27"></script>
+  <script src="app.js?v=28"></script>
 </body>
 </html>

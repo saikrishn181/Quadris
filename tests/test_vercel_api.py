@@ -89,3 +89,35 @@ class TestVercelAPI(unittest.TestCase):
         self.assertTrue(note_res["result"]["ok"])
         self.assertEqual(len(note_res["result"]["created_notes"]), 1)
         self.assertIn("1 kg brinjal", note_res["result"]["created_notes"][0]["content"])
+
+    def test_mobile_control_step_and_sensitive_confirmation(self) -> None:
+        """Verify mobile_control_step enforces safety bounds, sensitive confirmation, and no terminal."""
+        from api.call import MOBILE_CONTROL_TOOLS
+
+        tool_names = {t["name"] for t in MOBILE_CONTROL_TOOLS}
+        self.assertNotIn("run_command", tool_names)
+        self.assertNotIn("shell", tool_names)
+
+        class _StepConn:
+            def __init__(self, tool_req: ToolRequest) -> None:
+                self._req = tool_req
+
+            def chat(self, messages: list[dict[str, object]], tools: list[dict[str, object]]) -> AIResponse:
+                return AIResponse(tool_request=self._req)
+
+        screen = {"packageName": "com.spotify.music", "screenWidth": 1080, "screenHeight": 2400, "elements": []}
+        with patch("api.call.create_connector", return_value=_StepConn(ToolRequest("click_text", {"label": "Search"}))):
+            _, safe_res = handle_vercel_rpc("mobile_control_step", ["open spotify", screen, ["Spotify"], []])
+        self.assertTrue(safe_res["result"]["ok"])
+        self.assertEqual(safe_res["result"]["action"], "click_text")
+        self.assertFalse(safe_res["result"]["needs_confirmation"])
+
+        with patch("api.call.create_connector", return_value=_StepConn(ToolRequest("click_text", {"label": "Pay Now"}))):
+            _, pay_res = handle_vercel_rpc("mobile_control_step", ["complete order", screen, [], []])
+        self.assertTrue(pay_res["result"]["ok"])
+        self.assertTrue(pay_res["result"]["needs_confirmation"])
+
+        with patch("api.call.create_connector", return_value=_StepConn(ToolRequest("tap_at", {"x": 99999, "y": 500}))):
+            _, bad_res = handle_vercel_rpc("mobile_control_step", ["tap", screen, [], []])
+        self.assertFalse(bad_res["result"]["ok"])
+        self.assertIn("outside screen bounds", bad_res["result"]["error"])

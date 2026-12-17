@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Quadris</string>
+    <string name="accessibility_service_description">Allows Quadris to display its visual cursor dot and perform approved taps, swipes, text entry, and system navigation commands only when requested by you.</string>
 </resources>
