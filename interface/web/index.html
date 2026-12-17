@@ -2,17 +2,44 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-eval'; img-src 'self' data:; connect-src 'none';" />
   <title>QUADRIS // OS Assistant</title>
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="styles.css?v=3" />
 </head>
 <body>
   <div class="hud-grid" aria-hidden="true"></div>
   <div class="ambient-glow ambient-one" aria-hidden="true"></div>
   <div class="ambient-glow ambient-two" aria-hidden="true"></div>
 
-  <div class="app-shell">
+  <!-- First-Launch Security Gate (blocks interface until authorized) -->
+  <div id="auth-gate" class="auth-gate" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+    <div class="auth-card glass-panel hud-corners">
+      <div class="reactor-hero reactor-ready" aria-hidden="true">
+        <span class="ring ring-outer"></span>
+        <span class="ring ring-mid"></span>
+        <span class="ring ring-inner"></span>
+        <span class="core-pupil"></span>
+      </div>
+      <div class="modal-kicker">QUADRIS SECURITY PROTOCOL // NEW SESSION</div>
+      <h2 id="auth-title">Access Verification Required</h2>
+      <p class="auth-sub">Enter your Quadris access password to unlock the assistant.</p>
+      <form id="auth-form" class="auth-form">
+        <input
+          id="auth-password-input"
+          class="auth-input"
+          type="password"
+          placeholder="Enter access password..."
+          autocomplete="current-password"
+          required
+        />
+        <button id="auth-submit-btn" class="primary-btn" type="submit">Unlock Quadris</button>
+      </form>
+      <p id="auth-error" class="auth-error" role="alert"></p>
+    </div>
+  </div>
+
+  <div id="app-shell" class="app-shell app-locked">
     <!-- Top Holographic Glass Command Bar -->
     <header class="top-bar glass-panel hud-corners">
       <div class="brand-group">
@@ -25,7 +52,7 @@
         <div class="brand-meta">
           <div class="title-line">
             <h1 class="brand-title">QUADRIS</h1>
-            <span class="sys-tag">MK-I HUD</span>
+            <span class="sys-tag">MK-I</span>
             <span id="hud-clock" class="hud-clock">00:00:00</span>
           </div>
           <div class="pill-row">
@@ -43,11 +70,13 @@
         <label class="switch-control" title="Save conversation history to SQLite">
           <input id="save-history-toggle" type="checkbox" checked />
           <span class="switch-track"><span class="switch-thumb"></span></span>
-          <span class="switch-label">Save History</span>
+          <span class="switch-label">Save</span>
         </label>
+        <button id="logs-toggle-btn" class="glass-btn logs-toggle-btn" type="button">Logs</button>
         <button id="view-history-btn" class="glass-btn" type="button">History</button>
         <button id="delete-history-btn" class="glass-btn glass-btn-subtle" type="button">Clear</button>
         <button id="settings-btn" class="glass-btn glass-btn-accent" type="button">Settings</button>
+        <button id="lock-btn" class="glass-btn glass-btn-subtle" type="button" title="Lock Quadris">Lock</button>
       </div>
     </header>
 
@@ -82,7 +111,7 @@
           </div>
         </div>
 
-        <!-- Floating Glossy Input Capsule -->
+        <!-- Floating Glossy Input Capsule (always pinned & visible) -->
         <footer class="input-dock glass-inset">
           <span class="prompt-caret" aria-hidden="true">&gt;_</span>
           <input
@@ -100,13 +129,16 @@
         </footer>
       </section>
 
-      <aside class="log-panel glass-panel hud-corners">
+      <aside id="log-panel" class="log-panel glass-panel hud-corners">
         <div class="panel-header">
           <div class="panel-title-wrap">
             <span class="telemetry-dot" aria-hidden="true"></span>
             <h2>ACTION TELEMETRY</h2>
           </div>
-          <span id="log-count" class="count-badge">0</span>
+          <div class="panel-header-right">
+            <span id="log-count" class="count-badge">0</span>
+            <button id="logs-close-btn" class="glass-btn logs-close-btn" type="button">Hide</button>
+          </div>
         </div>
         <div id="action-log-list" class="action-log-list">
           <div class="log-empty">No actions recorded yet.</div>
@@ -212,6 +244,6 @@
     </div>
   </div>
 
-  <script src="app.js"></script>
+  <script src="app.js?v=3"></script>
 </body>
 </html>

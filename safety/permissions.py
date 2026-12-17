@@ -1,7 +1,9 @@
-"""Permission checks, path/app allowlists, argument validation, and confirmation rules."""
+"""Permission checks, path/app allowlists, argument validation, and access auth."""
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import os
 from pathlib import Path, PurePath
 from typing import Any
@@ -25,6 +27,29 @@ APPROVED_TOOL_SCHEMAS: dict[str, dict[str, tuple[type[Any], bool]]] = {
 
 TOOLS_REQUIRING_CONFIRMATION = frozenset({"create_folder"})
 SHORTCUT_EXTENSIONS = frozenset({".lnk", ".url"})
+
+_ACCESS_SALT = b"quadris-v1-access-salt"
+_ACCESS_PBKDF2_ITERATIONS = 200_000
+_DEFAULT_ACCESS_PBKDF2_HEX = "9ba3827c6435719bd2ba0d9a2ca569faa28931ddd4d01b79839c8a6ddf63b1e2"
+
+
+def verify_access_password(password: str) -> bool:
+    """Verify the first-launch access password using salted PBKDF2-HMAC-SHA256."""
+    if not isinstance(password, str) or not password:
+        return False
+
+    env_override = os.environ.get("QUADRIS_ACCESS_PASSWORD")
+    if env_override is not None and env_override != "":
+        return hmac.compare_digest(password.encode("utf-8"), env_override.encode("utf-8"))
+
+    expected_hex = os.environ.get("QUADRIS_ACCESS_PASSWORD_HASH", _DEFAULT_ACCESS_PBKDF2_HEX)
+    derived_hex = hashlib.pbkdf2_hmac(
+        "sha256",
+        password.encode("utf-8"),
+        _ACCESS_SALT,
+        _ACCESS_PBKDF2_ITERATIONS,
+    ).hex()
+    return hmac.compare_digest(derived_hex, expected_hex.strip().lower())
 
 
 def is_tool_allowed(tool_name: str) -> bool:
@@ -64,7 +89,6 @@ def _has_symlink_inside_root(candidate: Path, resolved_root: Path) -> bool:
                 return True
         return False
 
-    # Fallback: check candidate and all parents if lexical root differed (e.g., OS symlinked /tmp).
     if candidate.is_symlink():
         return True
     for parent in candidate.parents:

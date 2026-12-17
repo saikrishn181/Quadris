@@ -66,25 +66,57 @@ class _FakeWhisperModel:
 
 
 class TestDashboard(unittest.TestCase):
-    """Tests for QuadrisBridge events, confirmation flow, Stop, STT, and frontend assets."""
+    """Tests for QuadrisBridge auth lock, events, confirmation flow, Stop, STT, and UI assets."""
 
-    def test_frontend_assets_exist_and_include_jarvis_hud_and_preview_bridge(self) -> None:
-        """Verify JARVIS HUD HTML/CSS/JS assets exist, stay local-only, and include browser preview."""
+    def test_frontend_assets_exist_and_include_auth_gate_and_jarvis_hud(self) -> None:
+        """Verify JARVIS HUD HTML/CSS/JS assets include auth gate, responsive styles, and no plaintext secret."""
         self.assertTrue(INDEX_HTML_PATH.is_file())
         self.assertTrue((WEB_DIR / "styles.css").is_file())
         self.assertTrue((WEB_DIR / "app.js").is_file())
         html_text = INDEX_HTML_PATH.read_text(encoding="utf-8")
+        css_text = (WEB_DIR / "styles.css").read_text(encoding="utf-8")
         js_text = (WEB_DIR / "app.js").read_text(encoding="utf-8")
+        self.assertIn("auth-gate", html_text)
         self.assertIn("reactor-mini", html_text)
-        self.assertIn("reactor-hero", html_text)
+        self.assertIn("100dvh", css_text)
         self.assertIn("createPreviewBridge", js_text)
+        self.assertIn("sha256Hex", js_text)
+        self.assertNotIn("vrhs.sai.ai.2026-2027", js_text)
         self.assertNotIn("https://", html_text)
+
+    def test_first_launch_password_gate_blocks_until_unlocked(self) -> None:
+        """Verify new bridge starts locked and blocks tools/settings/history until password succeeds."""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            db_path = Path(tmp_dir) / "quadris.db"
+            settings = Settings(allowed_folders=[tmp_dir], voice_muted=True, device_authorized=False)
+            bridge = QuadrisBridge(
+                settings=settings,
+                brain=Brain(connector=MockConnector(), settings=settings, db_path=db_path),
+                action_log=ActionLog(db_path=db_path),
+                speaker=_FakeSpeaker(),
+                db_path=db_path,
+                emit_event=lambda e: None,
+            )
+
+            self.assertFalse(bridge.is_unlocked)
+            self.assertFalse(bridge.get_initial_state()["unlocked"])
+            self.assertFalse(bridge.send_message("open notepad")["ok"])
+            self.assertFalse(bridge.get_settings()["ok"])
+            self.assertFalse(bridge.unlock_app("wrong")["ok"])
+            self.assertFalse(bridge.is_unlocked)
+
+            self.assertTrue(bridge.unlock_app("vrhs.sai.ai.2026-2027")["ok"])
+            self.assertTrue(bridge.is_unlocked)
+            self.assertTrue(settings.device_authorized)
+
+            bridge.lock_app()
+            self.assertFalse(bridge.is_unlocked)
 
     def test_send_message_and_empty_ignored_and_confirmation_default_no(self) -> None:
         """Verify bridge ignores blanks, runs Brain in background, and respects confirmation No."""
         with tempfile.TemporaryDirectory() as tmp_dir:
             db_path = Path(tmp_dir) / "quadris.db"
-            settings = Settings(allowed_folders=[tmp_dir], voice_muted=True)
+            settings = Settings(allowed_folders=[tmp_dir], voice_muted=True, device_authorized=True)
             connector = MockConnector()
             action_log = ActionLog(db_path=db_path)
             events: list[dict[str, object]] = []
@@ -138,7 +170,7 @@ class TestDashboard(unittest.TestCase):
         """Verify mic toggle emits stt_text and stop_all halts speaker and recording."""
         with tempfile.TemporaryDirectory() as tmp_dir:
             db_path = Path(tmp_dir) / "quadris.db"
-            settings = Settings(allowed_folders=[tmp_dir], voice_muted=True)
+            settings = Settings(allowed_folders=[tmp_dir], voice_muted=True, device_authorized=True)
             events: list[dict[str, object]] = []
             stt_done = threading.Event()
 

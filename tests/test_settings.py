@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from config.settings import (
     DEFAULT_AI_PROVIDER,
+    DEFAULT_DEVICE_AUTHORIZED,
     DEFAULT_HISTORY_LIMIT,
     DEFAULT_OLLAMA_MODEL,
     DEFAULT_SAVE_HISTORY_ENABLED,
@@ -50,6 +51,8 @@ class TestConfigSettings(unittest.TestCase):
         self.assertEqual(settings.stt_model_size, DEFAULT_STT_MODEL_SIZE)
         self.assertEqual(settings.save_history_enabled, DEFAULT_SAVE_HISTORY_ENABLED)
         self.assertTrue(settings.save_history_enabled)
+        self.assertEqual(settings.device_authorized, DEFAULT_DEVICE_AUTHORIZED)
+        self.assertFalse(settings.device_authorized)
 
     def test_load_and_save_settings(self) -> None:
         """Verify settings round-trip save and load using JSON."""
@@ -64,6 +67,7 @@ class TestConfigSettings(unittest.TestCase):
                 voice_speed=210,
                 voice_muted=True,
                 save_history_enabled=False,
+                device_authorized=True,
             )
             save_settings(custom, config_file)
             with patch.dict(os.environ, {}, clear=True):
@@ -75,6 +79,7 @@ class TestConfigSettings(unittest.TestCase):
             self.assertEqual(loaded.voice_speed, 210)
             self.assertTrue(loaded.voice_muted)
             self.assertFalse(loaded.save_history_enabled)
+            self.assertTrue(loaded.device_authorized)
 
     def test_env_overrides_loaded_settings(self) -> None:
         """Verify environment variables override saved values."""

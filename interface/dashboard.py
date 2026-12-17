@@ -1,4 +1,4 @@
-"""PyWebView Apple-style glossy frontend bridge and window launcher for Quadris."""
+"""PyWebView JARVIS HUD frontend bridge and window launcher for Quadris."""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ from interface.settings import (
     test_model_connection,
 )
 from safety.action_log import ActionLog
+from safety.permissions import verify_access_password
 from voice.recorder import PushToTalkRecorder, RecorderError
 from voice.speech_to_text import SpeechToTextEngine, TranscriptionResult
 from voice.text_to_speech import SpeechSpeaker
@@ -86,6 +87,7 @@ class QuadrisBridge:
 
         self._window: Any | None = None
         self._lock = threading.Lock()
+        self._unlocked = bool(settings.device_authorized)
         self._busy = False
         self._status = AppStatus.READY
         self._request_counter = 0
@@ -93,6 +95,18 @@ class QuadrisBridge:
         self._stt_cancel_event = threading.Event()
         self._confirm_counter = 0
         self._pending_confirms: dict[int, tuple[threading.Event, dict[str, bool]]] = {}
+
+    @property
+    def is_unlocked(self) -> bool:
+        """Return True when the device has passed the access password check."""
+        with self._lock:
+            return self._unlocked
+
+    def _require_unlocked(self) -> dict[str, Any] | None:
+        """Return an error payload if the app is currently locked."""
+        if not self.is_unlocked:
+            return {"ok": False, "error": "Locked. Enter the access password first."}
+        return None
 
     def set_window(self, window: Any) -> None:
         """Attach the pywebview Window instance for pushing UI events."""
@@ -126,13 +140,38 @@ class QuadrisBridge:
         self._emit({"type": "busy", "busy": bool(busy)})
 
     def get_initial_state(self) -> dict[str, Any]:
-        """Return initial UI state once pywebviewready fires."""
+        """Return initial UI state once frontend initializes."""
+        unlocked = self.is_unlocked
         return {
+            "unlocked": unlocked,
             "model_label": format_model_label(self._settings),
             "status": self._status.value,
             "save_history_enabled": self._settings.save_history_enabled,
-            "action_log": self._action_log.recent(limit=50),
+            "action_log": self._action_log.recent(limit=50) if unlocked else [],
         }
+
+    def unlock_app(self, password: str) -> dict[str, Any]:
+        """Verify first-launch password and unlock the interface and tools."""
+        if not verify_access_password(password):
+            return {"ok": False, "message": "Incorrect access password."}
+
+        with self._lock:
+            self._unlocked = True
+        self._settings.device_authorized = True
+        persist_updated_settings(self._settings, self._config_path, self._db_path)
+        self._emit({"type": "auth", "unlocked": True})
+        self._emit({"type": "action_log", "entries": self._action_log.recent(limit=50)})
+        return {"ok": True, "unlocked": True}
+
+    def lock_app(self) -> dict[str, Any]:
+        """Lock the assistant back behind the password gate."""
+        self.stop_all()
+        with self._lock:
+            self._unlocked = False
+        self._settings.device_authorized = False
+        persist_updated_settings(self._settings, self._config_path, self._db_path)
+        self._emit({"type": "auth", "unlocked": False})
+        return {"ok": True, "unlocked": False}
 
     def request_user_confirmation(self, tool_name: str, arguments: dict[str, Any]) -> bool:
         """Ask the frontend confirmation sheet and wait for user approval (default No)."""
@@ -164,6 +203,10 @@ class QuadrisBridge:
 
     def send_message(self, user_text: str) -> dict[str, Any]:
         """Accept a non-empty chat message and run Brain.ask on a background thread."""
+        locked = self._require_unlocked()
+        if locked is not None:
+            return locked
+
         cleaned = user_text.strip() if isinstance(user_text, str) else ""
         if not cleaned:
             return {"ok": False, "error": ""}
@@ -270,6 +313,10 @@ class QuadrisBridge:
 
     def toggle_microphone(self) -> dict[str, Any]:
         """Start push-to-talk recording if off, or stop and transcribe in background if on."""
+        locked = self._require_unlocked()
+        if locked is not None:
+            return locked
+
         if not self._recorder.is_recording:
             try:
                 self._recorder.start()
@@ -367,6 +414,10 @@ class QuadrisBridge:
 
     def set_save_history(self, enabled: bool) -> dict[str, Any]:
         """Toggle whether conversation history is saved to SQLite."""
+        locked = self._require_unlocked()
+        if locked is not None:
+            return locked
+
         flag = bool(enabled)
         self._settings.save_history_enabled = flag
         self._brain.set_save_history_enabled(flag)
@@ -382,10 +433,16 @@ class QuadrisBridge:
 
     def get_saved_history(self) -> list[dict[str, Any]]:
         """Return saved conversation history entries for viewing."""
+        if not self.is_unlocked:
+            return []
         return self._brain.get_saved_history()
 
     def request_delete_history(self) -> dict[str, Any]:
         """Confirm with the user (default No) before deleting saved conversation history."""
+        locked = self._require_unlocked()
+        if locked is not None:
+            return locked
+
         threading.Thread(target=self._delete_history_worker, daemon=True).start()
         return {"ok": True}
 
@@ -406,12 +463,20 @@ class QuadrisBridge:
 
     def get_settings(self) -> dict[str, Any]:
         """Return settings shaped for the Settings form."""
+        locked = self._require_unlocked()
+        if locked is not None:
+            return locked
+
         data = self._settings.to_dict()
         data["allowed_apps_text"] = format_allowed_apps_text(self._settings.allowed_apps)
         return data
 
     def test_connection(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Validate draft settings and test the configured model connector."""
+        locked = self._require_unlocked()
+        if locked is not None:
+            return {"ok": False, "message": str(locked["error"])}
+
         try:
             draft = build_settings_from_payload(self._settings, payload)
         except SettingsError as exc:
@@ -421,6 +486,10 @@ class QuadrisBridge:
 
     def save_settings_form(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Validate, save, and apply updated settings live."""
+        locked = self._require_unlocked()
+        if locked is not None:
+            return {"ok": False, "message": str(locked["error"])}
+
         try:
             updated = build_settings_from_payload(self._settings, payload)
             connector = self._connector_factory(updated)
@@ -459,7 +528,7 @@ def launch_dashboard(bridge: QuadrisBridge) -> int:
         width=1120,
         height=740,
         min_size=(820, 560),
-        background_color="#090D16",
+        background_color="#040811",
     )
     bridge.set_window(window)
     window.events.closing += lambda: bridge.stop_all()

@@ -24,6 +24,7 @@ DEFAULT_VOICE_SPEED = 185
 DEFAULT_VOICE_MUTED = False
 DEFAULT_STT_MODEL_SIZE = "base.en"
 DEFAULT_SAVE_HISTORY_ENABLED = True
+DEFAULT_DEVICE_AUTHORIZED = False
 
 
 class SettingsError(ValueError):
@@ -67,6 +68,7 @@ class Settings:
     voice_muted: bool = DEFAULT_VOICE_MUTED
     stt_model_size: str = DEFAULT_STT_MODEL_SIZE
     save_history_enabled: bool = DEFAULT_SAVE_HISTORY_ENABLED
+    device_authorized: bool = DEFAULT_DEVICE_AUTHORIZED
 
     def __post_init__(self) -> None:
         """Validate core settings fields."""
@@ -130,6 +132,9 @@ class Settings:
         if not isinstance(self.save_history_enabled, bool):
             raise SettingsError("save_history_enabled must be a boolean.")
 
+        if not isinstance(self.device_authorized, bool):
+            raise SettingsError("device_authorized must be a boolean.")
+
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-serializable dictionary of all settings."""
         return asdict(self)
@@ -158,6 +163,7 @@ class Settings:
             save_history_enabled=data.get(
                 "save_history_enabled", defaults.save_history_enabled
             ),
+            device_authorized=data.get("device_authorized", defaults.device_authorized),
         )
 
 
@@ -241,6 +247,11 @@ def _apply_env_overrides(data: dict[str, Any]) -> dict[str, Any]:
     if "QUADRIS_SAVE_HISTORY" in os.environ:
         updated["save_history_enabled"] = _parse_bool_env(
             "QUADRIS_SAVE_HISTORY", os.environ["QUADRIS_SAVE_HISTORY"]
+        )
+
+    if "QUADRIS_DEVICE_AUTHORIZED" in os.environ:
+        updated["device_authorized"] = _parse_bool_env(
+            "QUADRIS_DEVICE_AUTHORIZED", os.environ["QUADRIS_DEVICE_AUTHORIZED"]
         )
 
     return updated

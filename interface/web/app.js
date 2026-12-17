@@ -1,6 +1,12 @@
 (() => {
   "use strict";
 
+  const authGate = document.getElementById("auth-gate");
+  const authForm = document.getElementById("auth-form");
+  const authPasswordInput = document.getElementById("auth-password-input");
+  const authError = document.getElementById("auth-error");
+  const appShell = document.getElementById("app-shell");
+
   const modelPill = document.getElementById("model-pill");
   const linkPill = document.getElementById("link-pill");
   const statusPill = document.getElementById("status-pill");
@@ -10,9 +16,13 @@
   const reactorHero = document.getElementById("reactor-hero");
 
   const saveHistoryToggle = document.getElementById("save-history-toggle");
+  const logsToggleBtn = document.getElementById("logs-toggle-btn");
+  const logsCloseBtn = document.getElementById("logs-close-btn");
+  const logPanel = document.getElementById("log-panel");
   const viewHistoryBtn = document.getElementById("view-history-btn");
   const deleteHistoryBtn = document.getElementById("delete-history-btn");
   const settingsBtn = document.getElementById("settings-btn");
+  const lockBtn = document.getElementById("lock-btn");
 
   const recordingBanner = document.getElementById("recording-banner");
   const chatStream = document.getElementById("chat-stream");
@@ -53,16 +63,91 @@
   let isBusy = false;
   let activeConfirmId = null;
 
+  // Salted SHA-256 hash for browser preview lock screen (never stores plaintext password).
+  const ACCESS_SALT = "quadris-v1-access-salt";
+  const ACCESS_SHA256_HEX = "d4a2b1f9e3b3907d0e947893aad36e4132b2c279e03868fd7989ea08423453fa";
+  const PREVIEW_STORAGE_KEY = "quadris_preview_state_v1";
+  const PREVIEW_UNLOCK_KEY = "quadris_unlocked_v1";
+
   function updateClock() {
     if (!hudClock) return;
-    const now = new Date();
-    hudClock.textContent = now.toTimeString().slice(0, 8);
+    hudClock.textContent = new Date().toTimeString().slice(0, 8);
   }
   updateClock();
   setInterval(updateClock, 1000);
 
+  // Pure-JS SHA-256 so browser verification works over any http://localhost or LAN URL.
+  function sha256Hex(ascii) {
+    function rightRotate(value, amount) {
+      return (value >>> amount) | (value << (32 - amount));
+    }
+    const maxWord = Math.pow(2, 32);
+    const words = [];
+    const asciiBitLength = ascii.length * 8;
+    const hash = [];
+    const k = [];
+    let primeCounter = 0;
+    const isComposite = {};
+    for (let candidate = 2; primeCounter < 64; candidate += 1) {
+      if (!isComposite[candidate]) {
+        for (let i = 0; i < 313; i += candidate) isComposite[i] = candidate;
+        hash[primeCounter] = (Math.pow(candidate, 0.5) * maxWord) | 0;
+        k[primeCounter] = (Math.pow(candidate, 1 / 3) * maxWord) | 0;
+        primeCounter += 1;
+      }
+    }
+    let padded = ascii + "\x80";
+    while ((padded.length % 64) - 56) padded += "\x00";
+    for (let i = 0; i < padded.length; i += 1) {
+      const j = padded.charCodeAt(i);
+      words[i >> 2] |= j << (((3 - i) % 4) * 8);
+    }
+    words[words.length] = (asciiBitLength / maxWord) | 0;
+    words[words.length] = asciiBitLength;
+
+    for (let j = 0; j < words.length; ) {
+      const w = words.slice(j, (j += 16));
+      const oldHash = hash.slice(0);
+      for (let i = 0; i < 64; i += 1) {
+        const w15 = w[i - 15];
+        const w2 = w[i - 2];
+        const a = hash[0];
+        const e = hash[4];
+        const temp1 =
+          hash[7] +
+          (rightRotate(e, 6) ^ rightRotate(e, 11) ^ rightRotate(e, 25)) +
+          ((e & hash[5]) ^ (~e & hash[6])) +
+          k[i] +
+          (w[i] =
+            i < 16
+              ? w[i]
+              : (w[i - 16] +
+                  (rightRotate(w15, 7) ^ rightRotate(w15, 18) ^ (w15 >>> 3)) +
+                  w[i - 7] +
+                  (rightRotate(w2, 17) ^ rightRotate(w2, 19) ^ (w2 >>> 10))) |
+                0);
+        const temp2 =
+          (rightRotate(a, 2) ^ rightRotate(a, 13) ^ rightRotate(a, 22)) +
+          ((a & hash[1]) ^ (a & hash[2]) ^ (hash[1] & hash[2]));
+        hash.unshift((temp1 + temp2) | 0);
+        hash[4] = (hash[4] + temp1) | 0;
+        hash.pop();
+      }
+      for (let i = 0; i < 8; i += 1) hash[i] = (hash[i] + oldHash[i]) | 0;
+    }
+
+    let result = "";
+    for (let i = 0; i < 8; i += 1) {
+      for (let j = 3; j + 1; j -= 1) {
+        const b = (hash[i] >> (j * 8)) & 255;
+        result += (b < 16 ? "0" : "") + b.toString(16);
+      }
+    }
+    return result;
+  }
+
   function createPreviewBridge() {
-    const state = {
+    const defaults = {
       settings: {
         ai_provider: "mock",
         ollama_model: "",
@@ -74,11 +159,42 @@
       },
       history: [],
       actionLog: [],
-      recording: false,
-      confirmCounter: 0,
-      pendingConfirms: new Map(),
-      timers: [],
     };
+
+    function loadStored() {
+      try {
+        const raw = localStorage.getItem(PREVIEW_STORAGE_KEY);
+        if (!raw) return structuredClone(defaults);
+        const parsed = JSON.parse(raw);
+        return {
+          settings: { ...defaults.settings, ...(parsed.settings || {}) },
+          history: Array.isArray(parsed.history) ? parsed.history : [],
+          actionLog: Array.isArray(parsed.actionLog) ? parsed.actionLog : [],
+        };
+      } catch (_) {
+        return structuredClone(defaults);
+      }
+    }
+
+    const state = loadStored();
+    state.unlocked = localStorage.getItem(PREVIEW_UNLOCK_KEY) === "true";
+    state.recording = false;
+    state.confirmCounter = 0;
+    state.pendingConfirms = new Map();
+    state.timers = [];
+
+    function persist() {
+      try {
+        localStorage.setItem(
+          PREVIEW_STORAGE_KEY,
+          JSON.stringify({
+            settings: state.settings,
+            history: state.history,
+            actionLog: state.actionLog,
+          })
+        );
+      } catch (_) {}
+    }
 
     function modelLabel() {
       if (state.settings.ai_provider === "ollama") {
@@ -94,6 +210,7 @@
         status,
         result,
       });
+      persist();
       window.quadrisOnEvent({ type: "action_log", entries: state.actionLog });
     }
 
@@ -109,11 +226,33 @@
     return {
       async get_initial_state() {
         return {
+          unlocked: state.unlocked,
           model_label: modelLabel(),
           status: "Ready",
           save_history_enabled: state.settings.save_history_enabled,
-          action_log: state.actionLog,
+          action_log: state.unlocked ? state.actionLog : [],
         };
+      },
+      async unlock_app(password) {
+        const digest = sha256Hex(ACCESS_SALT + ":" + String(password || ""));
+        if (digest !== ACCESS_SHA256_HEX) {
+          return { ok: false, message: "Incorrect access password." };
+        }
+        state.unlocked = true;
+        try {
+          localStorage.setItem(PREVIEW_UNLOCK_KEY, "true");
+        } catch (_) {}
+        window.quadrisOnEvent({ type: "auth", unlocked: true });
+        window.quadrisOnEvent({ type: "action_log", entries: state.actionLog });
+        return { ok: true, unlocked: true };
+      },
+      async lock_app() {
+        state.unlocked = false;
+        try {
+          localStorage.removeItem(PREVIEW_UNLOCK_KEY);
+        } catch (_) {}
+        window.quadrisOnEvent({ type: "auth", unlocked: false });
+        return { ok: true, unlocked: false };
       },
       async resolve_confirmation(confirmId, approved) {
         const resolver = state.pendingConfirms.get(confirmId);
@@ -124,44 +263,48 @@
         return { ok: true };
       },
       async send_message(text) {
+        if (!state.unlocked) return { ok: false, error: "Locked. Enter access password first." };
         if (state.settings.save_history_enabled) {
           state.history.push({ timestamp: new Date().toISOString(), role: "user", content: text });
+          persist();
         }
         const timer = setTimeout(async () => {
           const lower = text.toLowerCase();
           let reply = "Browser Preview (" + state.settings.ai_provider + "): " + text;
 
           if (lower === "open notepad") {
-            pushLog("open_application", "ok", "Preview simulated opening Notepad.");
-            reply = "Notepad launch checked in preview (real app opens in Python desktop mode).";
+            pushLog("open_application", "ok", "Preview checked Notepad (runs on Windows desktop).");
+            reply = "Notepad command verified (real Notepad launches when running python main.py on Windows).";
           } else if (lower.startsWith("search files")) {
             pushLog("search_files", "ok", "Preview checked allowed folders (max 20 results).");
-            reply = "Preview: searched allowed folders cleanly.";
+            reply = "File search checked inside allowed folders.";
           } else if (lower.startsWith("web search")) {
             pushLog("web_search", "ok", "Preview built safe Google search URL.");
-            reply = "Preview: web search ready for default browser.";
+            reply = "Web search URL built (opens default browser on Windows).";
           } else if (lower.includes("create_folder")) {
-            const ok = await askConfirm("Allow Quadris to create folder in preview?\n\nPath: Documents/QuadrisDemo");
+            const ok = await askConfirm("Allow Quadris to create folder?\n\nPath: Documents/QuadrisDemo");
             if (!ok) {
               pushLog("create_folder", "cancelled", "Cancelled by user.");
               reply = "Cancelled folder creation.";
             } else {
-              pushLog("create_folder", "ok", "Preview confirmed folder action.");
-              reply = "Confirmed folder creation (runs on disk in Python desktop mode).";
+              pushLog("create_folder", "ok", "Confirmed folder action.");
+              reply = "Folder creation confirmed (writes to disk on Windows desktop).";
             }
           }
 
           if (state.settings.save_history_enabled) {
             state.history.push({ timestamp: new Date().toISOString(), role: "assistant", content: reply });
+            persist();
           }
           window.quadrisOnEvent({ type: "busy", busy: false });
           window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: reply, is_error: false });
           window.quadrisOnEvent({ type: "status", status: "Ready" });
-        }, 320);
+        }, 280);
         state.timers.push(timer);
         return { ok: true };
       },
       async toggle_microphone() {
+        if (!state.unlocked) return { ok: false, error: "Locked." };
         state.recording = !state.recording;
         window.quadrisOnEvent({ type: "recording", active: state.recording });
         if (state.recording) {
@@ -171,7 +314,7 @@
           const timer = setTimeout(() => {
             window.quadrisOnEvent({ type: "stt_text", text: "open notepad" });
             window.quadrisOnEvent({ type: "status", status: "Ready" });
-          }, 260);
+          }, 240);
           state.timers.push(timer);
         }
         return { ok: true, recording: state.recording };
@@ -189,7 +332,9 @@
         return { ok: true };
       },
       async set_save_history(enabled) {
+        if (!state.unlocked) return { ok: false };
         state.settings.save_history_enabled = Boolean(enabled);
+        persist();
         window.quadrisOnEvent({
           type: "state",
           model_label: modelLabel(),
@@ -198,13 +343,15 @@
         return { ok: true };
       },
       async get_saved_history() {
-        return state.history;
+        return state.unlocked ? state.history : [];
       },
       async request_delete_history() {
+        if (!state.unlocked) return { ok: false };
         const ok = await askConfirm("Delete all saved conversation history?");
         if (!ok) return { ok: false };
         const count = state.history.length;
         state.history = [];
+        persist();
         window.quadrisOnEvent({
           type: "chat_message",
           sender: "Quadris",
@@ -221,7 +368,7 @@
           return { ok: false, message: "OLLAMA_MODEL is empty. Pick a model after checking laptop specs." };
         }
         if (payload.ai_provider === "mock") {
-          return { ok: true, message: "Mock model connection is working (Preview Mode)." };
+          return { ok: true, message: "Mock model connection is working." };
         }
         return { ok: true, message: "Preview checked settings for " + payload.ollama_model + "." };
       },
@@ -230,6 +377,7 @@
           return { ok: false, message: "Enter at least one allowed folder." };
         }
         Object.assign(state.settings, payload);
+        persist();
         window.quadrisOnEvent({
           type: "state",
           model_label: modelLabel(),
@@ -248,6 +396,20 @@
 
   function api() {
     return hasPyWebView() ? window.pywebview.api : previewBridge;
+  }
+
+  function setAuthUnlocked(unlocked) {
+    if (unlocked) {
+      authGate.classList.add("hidden");
+      appShell.classList.remove("app-locked");
+      authError.textContent = "";
+      authPasswordInput.value = "";
+      chatInput.focus();
+    } else {
+      authGate.classList.remove("hidden");
+      appShell.classList.add("app-locked");
+      authPasswordInput.focus();
+    }
   }
 
   function setStatus(status) {
@@ -375,6 +537,9 @@
   window.quadrisOnEvent = function (event) {
     if (!event || typeof event !== "object") return;
     switch (event.type) {
+      case "auth":
+        setAuthUnlocked(Boolean(event.unlocked));
+        break;
       case "status":
         setStatus(event.status || "Ready");
         break;
@@ -416,6 +581,30 @@
         break;
     }
   };
+
+  authForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const entered = authPasswordInput.value;
+    const res = await api().unlock_app(entered);
+    if (!res || !res.ok) {
+      authError.textContent = (res && res.message) || "Incorrect access password.";
+      authPasswordInput.select();
+      return;
+    }
+    setAuthUnlocked(true);
+  });
+
+  lockBtn.addEventListener("click", async () => {
+    await api().lock_app();
+  });
+
+  logsToggleBtn.addEventListener("click", () => {
+    logPanel.classList.toggle("open");
+  });
+
+  logsCloseBtn.addEventListener("click", () => {
+    logPanel.classList.remove("open");
+  });
 
   sendBtn.addEventListener("click", sendCurrentMessage);
   chatInput.addEventListener("keydown", (e) => {
@@ -492,7 +681,11 @@
 
   settingsBtn.addEventListener("click", async () => {
     const data = await api().get_settings();
-    populateSettingsForm(data);
+    if (data && data.ok === false) {
+      appendMessage("Quadris", data.error || "Cannot open settings right now.", true);
+      return;
+    }
+    populateSettingsForm(data || {});
     settingsModal.classList.remove("hidden");
   });
 
@@ -531,6 +724,7 @@
   async function initFrontend() {
     linkPill.textContent = hasPyWebView() ? "LINK: PYTHON CORE" : "LINK: BROWSER PREVIEW";
     const initial = await api().get_initial_state();
+    setAuthUnlocked(Boolean(initial.unlocked));
     if (initial.model_label) modelPill.textContent = String(initial.model_label).toUpperCase();
     if (typeof initial.save_history_enabled === "boolean") {
       saveHistoryToggle.checked = initial.save_history_enabled;
@@ -540,9 +734,11 @@
   }
 
   window.addEventListener("pywebviewready", initFrontend);
-  window.addEventListener("DOMContentLoaded", () => {
-    if (!hasPyWebView()) {
-      initFrontend();
-    }
-  });
+  if (document.readyState === "loading") {
+    window.addEventListener("DOMContentLoaded", () => {
+      if (!hasPyWebView()) initFrontend();
+    });
+  } else if (!hasPyWebView()) {
+    initFrontend();
+  }
 })();

@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from config.settings import Settings
 from safety.permissions import (
@@ -14,11 +15,23 @@ from safety.permissions import (
     is_tool_allowed,
     requires_confirmation,
     validate_tool_request,
+    verify_access_password,
 )
 
 
 class TestPermissions(unittest.TestCase):
-    """Tests for tool existence, argument types, path/shortcut blocking, and confirmations."""
+    """Tests for tool existence, argument types, path/shortcut blocking, confirmations, and auth."""
+
+    def test_verify_access_password(self) -> None:
+        """Verify first-launch password check without storing plaintext in code."""
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertTrue(verify_access_password("vrhs.sai.ai.2026-2027"))
+            self.assertFalse(verify_access_password("wrong-password"))
+            self.assertFalse(verify_access_password(""))
+
+        with patch.dict(os.environ, {"QUADRIS_ACCESS_PASSWORD": "custom-override"}, clear=True):
+            self.assertTrue(verify_access_password("custom-override"))
+            self.assertFalse(verify_access_password("vrhs.sai.ai.2026-2027"))
 
     def test_only_v1_tools_are_allowed(self) -> None:
         """Verify only the 4 v1 tools are permitted; delete/terminal tools are blocked."""
