@@ -229,7 +229,14 @@ class TestDashboard(unittest.TestCase):
             stop_res = bridge.toggle_microphone()
             self.assertFalse(stop_res["recording"])
             self.assertTrue(stt_done.wait(timeout=3.0))
-            self.assertTrue(any(e.get("type") == "stt_text" and e.get("text") == "open notepad" for e in events))
+            self.assertTrue(
+                any(
+                    e.get("type") == "stt_text"
+                    and e.get("text") == "open notepad"
+                    and e.get("auto_send") is True
+                    for e in events
+                )
+            )
 
             bridge.stop_all()
             self.assertTrue(speaker.stopped)

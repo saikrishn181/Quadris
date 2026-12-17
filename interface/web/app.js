@@ -97,15 +97,24 @@
   }
 
   function createBrowserMediaController() {
+    const SILENCE_AUTO_SEND_MS = 2000;
     const mediaState = {
       recording: false,
       cameraActive: false,
       mediaStream: null,
       recognition: null,
+      silenceTimer: null,
       speechErrorHandled: false,
       speechFinal: "",
       speechInterim: "",
     };
+
+    function clearSilenceTimer() {
+      if (mediaState.silenceTimer) {
+        clearTimeout(mediaState.silenceTimer);
+        mediaState.silenceTimer = null;
+      }
+    }
 
     function stopBrowserCamera() {
       if (mediaState.mediaStream) {
@@ -142,6 +151,7 @@
 
     async function toggleMic() {
       if (mediaState.recording) {
+        clearSilenceTimer();
         mediaState.recording = false;
         window.quadrisOnEvent({ type: "status", status: "Thinking" });
         if (mediaState.recognition) {
@@ -188,6 +198,23 @@
       mediaState.speechFinal = "";
       mediaState.speechInterim = "";
 
+      function scheduleAutoSendOnSilence() {
+        clearSilenceTimer();
+        mediaState.silenceTimer = setTimeout(() => {
+          if (!mediaState.recording) return;
+          const spoken = [mediaState.speechFinal, mediaState.speechInterim].filter(Boolean).join(" ").trim();
+          if (!spoken) return;
+          mediaState.recording = false;
+          window.quadrisOnEvent({ type: "status", status: "Thinking" });
+          try {
+            rec.stop();
+          } catch (_) {
+            window.quadrisOnEvent({ type: "recording", active: false });
+            window.quadrisOnEvent({ type: "stt_text", text: spoken, auto_send: true });
+          }
+        }, SILENCE_AUTO_SEND_MS);
+      }
+
       rec.onresult = (event) => {
         let finalText = "";
         let interimText = "";
@@ -206,10 +233,12 @@
         const live = [mediaState.speechFinal, mediaState.speechInterim].filter(Boolean).join(" ").trim();
         if (live) {
           window.quadrisOnEvent({ type: "recording_text", text: live });
+          scheduleAutoSendOnSilence();
         }
       };
 
       rec.onerror = (event) => {
+        clearSilenceTimer();
         mediaState.speechErrorHandled = true;
         mediaState.recording = false;
         mediaState.recognition = null;
@@ -233,19 +262,19 @@
       };
 
       rec.onend = () => {
+        clearSilenceTimer();
         const transcript = [mediaState.speechFinal, mediaState.speechInterim].filter(Boolean).join(" ").trim();
         mediaState.recording = false;
         mediaState.recognition = null;
         window.quadrisOnEvent({ type: "recording", active: false });
         if (mediaState.speechErrorHandled) return;
         if (transcript) {
-          window.quadrisOnEvent({ type: "stt_text", text: transcript });
-          window.quadrisOnEvent({ type: "status", status: "Ready" });
+          window.quadrisOnEvent({ type: "stt_text", text: transcript, auto_send: true });
         } else {
           window.quadrisOnEvent({
             type: "chat_message",
             sender: "Quadris",
-            text: "No speech was detected. Tap Mic and speak clearly before tapping Mic again.",
+            text: "No speech was detected. Tap Mic and speak clearly.",
             is_error: true,
           });
           window.quadrisOnEvent({ type: "status", status: "Ready" });
@@ -340,6 +369,7 @@
     }
 
     function stopAllMedia() {
+      clearSilenceTimer();
       mediaState.speechErrorHandled = true;
       mediaState.recording = false;
       if (mediaState.recognition) {
@@ -1167,7 +1197,7 @@
         break;
       case "recording":
         if (event.active && recordingBannerText) {
-          recordingBannerText.textContent = "VOICE INPUT ACTIVE — Tap Mic again to transcribe";
+          recordingBannerText.textContent = "VOICE INPUT ACTIVE — Speak now (auto-sends after 2s pause)";
         }
         recordingBanner.classList.toggle("hidden", !event.active);
         micBtn.classList.toggle("recording", Boolean(event.active));
@@ -1175,7 +1205,7 @@
         break;
       case "recording_text":
         if (recordingBannerText) {
-          recordingBannerText.textContent = 'LISTENING — "' + String(event.text || "") + '"';
+          recordingBannerText.textContent = 'LISTENING — "' + String(event.text || "") + '" (auto-sends after 2s pause)';
         }
         break;
       case "camera": {
@@ -1251,6 +1281,9 @@
         const incoming = String(event.text || "").trim();
         chatInput.value = existing ? existing + " " + incoming : incoming;
         chatInput.focus();
+        if (event.auto_send && chatInput.value.trim() && !isBusy) {
+          sendCurrentMessage();
+        }
         break;
       }
       case "confirm_request":

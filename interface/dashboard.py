@@ -431,6 +431,8 @@ class QuadrisBridge:
             return locked
 
         if not self._recorder.is_recording:
+            if hasattr(self._recorder, "set_on_auto_stop"):
+                self._recorder.set_on_auto_stop(self._handle_recorder_auto_stop)
             try:
                 self._recorder.start()
             except RecorderError as exc:
@@ -450,6 +452,17 @@ class QuadrisBridge:
             self._set_status(AppStatus.LISTENING)
             return {"ok": True, "recording": True}
 
+        return self._finish_microphone_capture()
+
+    def _handle_recorder_auto_stop(self) -> None:
+        """Stop recording and auto-send transcription after 2s trailing silence."""
+        if self._recorder.is_recording:
+            self._finish_microphone_capture()
+
+    def _finish_microphone_capture(self) -> dict[str, Any]:
+        """Stop recording and transcribe captured RAM audio asynchronously."""
+        if hasattr(self._recorder, "set_on_auto_stop"):
+            self._recorder.set_on_auto_stop(None)
         self._emit({"type": "recording", "active": False})
         audio_array = self._recorder.stop_array()
         self._stt_cancel_event.clear()
@@ -467,7 +480,7 @@ class QuadrisBridge:
         return {"ok": True, "recording": False, "request_id": req_id}
 
     def _on_stt_result(self, request_id: int, result: TranscriptionResult) -> None:
-        """Send transcribed text into the input box so the user can edit before sending."""
+        """Send transcribed text into the input box and auto-submit on completion."""
         if request_id in self._cancelled_requests:
             self._set_status(AppStatus.READY)
             return
@@ -483,7 +496,7 @@ class QuadrisBridge:
             self._set_status(AppStatus.ERROR)
             return
 
-        self._emit({"type": "stt_text", "text": result.text})
+        self._emit({"type": "stt_text", "text": result.text, "auto_send": True})
         self._set_status(AppStatus.READY)
 
     def _on_stt_error(self, request_id: int, error_text: str) -> None:

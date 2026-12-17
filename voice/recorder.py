@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 import threading
 from typing import Any
@@ -13,6 +14,7 @@ CHANNELS = 1
 MIN_DURATION_SECONDS = 0.25
 MAX_DURATION_SECONDS = 60.0
 SILENCE_RMS_THRESHOLD = 0.008
+SILENCE_AUTO_STOP_SECONDS = 2.0
 
 
 class RecorderError(RuntimeError):
@@ -113,18 +115,29 @@ class PushToTalkRecorder:
         sample_rate: int = SAMPLE_RATE_HZ,
         channels: int = CHANNELS,
         max_duration_seconds: float = MAX_DURATION_SECONDS,
+        silence_auto_stop_seconds: float | None = SILENCE_AUTO_STOP_SECONDS,
         sd_module: Any | None = None,
     ) -> None:
         """Initialize the in-memory push-to-talk recorder."""
         self.sample_rate = sample_rate
         self.channels = channels
         self.max_duration_seconds = max_duration_seconds
+        self.silence_auto_stop_seconds = silence_auto_stop_seconds
         self._sd_module = sd_module
         self._lock = threading.Lock()
         self._chunks: list[np.ndarray] = []
         self._stream: Any | None = None
         self._recording = False
         self._captured_frames = 0
+        self._heard_speech = False
+        self._trailing_silence_frames = 0
+        self._auto_stop_triggered = False
+        self._on_auto_stop: Callable[[], None] | None = None
+
+    def set_on_auto_stop(self, callback: Callable[[], None] | None) -> None:
+        """Set or clear the callback invoked when speech is followed by silence timeout."""
+        with self._lock:
+            self._on_auto_stop = callback
 
     @property
     def is_recording(self) -> bool:
@@ -143,7 +156,8 @@ class PushToTalkRecorder:
         time_info: Any,
         status: Any,
     ) -> None:
-        """Append incoming microphone frames into memory until stopped or capped."""
+        """Append incoming microphone frames into memory until stopped or 2s silence elapses."""
+        trigger_callback: Callable[[], None] | None = None
         with self._lock:
             if not self._recording:
                 return
@@ -151,8 +165,27 @@ class PushToTalkRecorder:
             if self._captured_frames >= max_frames:
                 return
             mono = indata[:, 0] if indata.ndim > 1 else indata
-            self._chunks.append(np.array(mono, dtype=np.float32, copy=True))
-            self._captured_frames += int(mono.shape[0])
+            chunk = np.array(mono, dtype=np.float32, copy=True)
+            self._chunks.append(chunk)
+            self._captured_frames += int(chunk.shape[0])
+
+            if (
+                self.silence_auto_stop_seconds is not None
+                and self._on_auto_stop is not None
+                and not self._auto_stop_triggered
+            ):
+                if compute_rms(chunk) >= SILENCE_RMS_THRESHOLD:
+                    self._heard_speech = True
+                    self._trailing_silence_frames = 0
+                elif self._heard_speech:
+                    self._trailing_silence_frames += int(chunk.shape[0])
+                    needed_frames = int(self.sample_rate * self.silence_auto_stop_seconds)
+                    if self._trailing_silence_frames >= needed_frames:
+                        self._auto_stop_triggered = True
+                        trigger_callback = self._on_auto_stop
+
+        if trigger_callback is not None:
+            threading.Thread(target=trigger_callback, daemon=True).start()
 
     def start(self) -> None:
         """Start capturing microphone audio in memory (never saves files to disk)."""
@@ -168,6 +201,9 @@ class PushToTalkRecorder:
                 return
             self._chunks = []
             self._captured_frames = 0
+            self._heard_speech = False
+            self._trailing_silence_frames = 0
+            self._auto_stop_triggered = False
             try:
                 stream = sd.InputStream(
                     samplerate=self.sample_rate,

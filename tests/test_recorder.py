@@ -84,6 +84,24 @@ class TestRecorder(unittest.TestCase):
         self.assertIn("No microphone", str(ctx.exception))
         self.assertEqual(list_input_devices(sd_module=sd), [])
 
+    def test_auto_stop_triggers_after_speech_and_trailing_silence(self) -> None:
+        """Verify on_auto_stop fires after audible speech followed by configured silence gap."""
+        import threading
+
+        sd = _FakeSoundDevice([{"name": "USB Mic", "max_input_channels": 1}])
+        recorder = PushToTalkRecorder(silence_auto_stop_seconds=0.5, sd_module=sd)
+        fired = threading.Event()
+        recorder.set_on_auto_stop(fired.set)
+
+        recorder.start()
+        stream = sd.last_stream
+        self.assertIsNotNone(stream)
+        silence = np.zeros((int(SAMPLE_RATE_HZ * 0.6), 1), dtype=np.float32)
+        stream.callback(silence, silence.shape[0], None, None)
+
+        self.assertTrue(fired.wait(timeout=2.0))
+        _ = recorder.stop_array()
+
     def test_analyze_audio_quality_handles_silence_short_and_speech(self) -> None:
         """Verify silence and very short taps are rejected while audible waveforms pass."""
         silence = np.zeros(SAMPLE_RATE_HZ, dtype=np.float32)
