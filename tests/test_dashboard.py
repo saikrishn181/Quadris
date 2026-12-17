@@ -68,14 +68,16 @@ class _FakeWhisperModel:
 class TestDashboard(unittest.TestCase):
     """Tests for QuadrisBridge events, confirmation flow, Stop, STT, and frontend assets."""
 
-    def test_frontend_assets_exist_and_have_no_external_cdns(self) -> None:
-        """Verify glossy HTML/CSS/JS frontend files exist and stay local-only."""
+    def test_frontend_assets_exist_and_include_jarvis_hud_and_preview_bridge(self) -> None:
+        """Verify JARVIS HUD HTML/CSS/JS assets exist, stay local-only, and include browser preview."""
         self.assertTrue(INDEX_HTML_PATH.is_file())
         self.assertTrue((WEB_DIR / "styles.css").is_file())
         self.assertTrue((WEB_DIR / "app.js").is_file())
         html_text = INDEX_HTML_PATH.read_text(encoding="utf-8")
-        self.assertIn("styles.css", html_text)
-        self.assertIn("app.js", html_text)
+        js_text = (WEB_DIR / "app.js").read_text(encoding="utf-8")
+        self.assertIn("reactor-mini", html_text)
+        self.assertIn("reactor-hero", html_text)
+        self.assertIn("createPreviewBridge", js_text)
         self.assertNotIn("https://", html_text)
 
     def test_send_message_and_empty_ignored_and_confirmation_default_no(self) -> None:
@@ -113,10 +115,8 @@ class TestDashboard(unittest.TestCase):
             )
             holder["bridge"] = bridge
 
-            # Blank message ignored
             self.assertFalse(bridge.send_message("   ")["ok"])
 
-            # Sensitive create_folder asks confirmation; deny it via resolve_confirmation(..., False)
             target = Path(tmp_dir) / "ShouldNotExist"
             connector.queue_tool_request("create_folder", {"path": str(target)})
             connector.queue_text("Cancelled folder creation.")

@@ -2,8 +2,13 @@
   "use strict";
 
   const modelPill = document.getElementById("model-pill");
+  const linkPill = document.getElementById("link-pill");
   const statusPill = document.getElementById("status-pill");
   const statusText = document.getElementById("status-text");
+  const hudClock = document.getElementById("hud-clock");
+  const reactorMini = document.getElementById("reactor-mini");
+  const reactorHero = document.getElementById("reactor-hero");
+
   const saveHistoryToggle = document.getElementById("save-history-toggle");
   const viewHistoryBtn = document.getElementById("view-history-btn");
   const deleteHistoryBtn = document.getElementById("delete-history-btn");
@@ -48,13 +53,209 @@
   let isBusy = false;
   let activeConfirmId = null;
 
+  function updateClock() {
+    if (!hudClock) return;
+    const now = new Date();
+    hudClock.textContent = now.toTimeString().slice(0, 8);
+  }
+  updateClock();
+  setInterval(updateClock, 1000);
+
+  function createPreviewBridge() {
+    const state = {
+      settings: {
+        ai_provider: "mock",
+        ollama_model: "",
+        allowed_folders: ["~/Desktop", "~/Documents", "~/Downloads"],
+        allowed_apps_text: "Notepad=notepad.exe\nCalculator=calc.exe\nChrome=chrome.exe",
+        voice_speed: 185,
+        voice_muted: false,
+        save_history_enabled: true,
+      },
+      history: [],
+      actionLog: [],
+      recording: false,
+      confirmCounter: 0,
+      pendingConfirms: new Map(),
+      timers: [],
+    };
+
+    function modelLabel() {
+      if (state.settings.ai_provider === "ollama") {
+        return "MODEL: ollama (" + (state.settings.ollama_model || "not set") + ")";
+      }
+      return "MODEL: " + state.settings.ai_provider;
+    }
+
+    function pushLog(tool, status, result) {
+      state.actionLog.push({
+        timestamp: new Date().toISOString(),
+        tool,
+        status,
+        result,
+      });
+      window.quadrisOnEvent({ type: "action_log", entries: state.actionLog });
+    }
+
+    function askConfirm(summary) {
+      return new Promise((resolve) => {
+        state.confirmCounter += 1;
+        const id = state.confirmCounter;
+        state.pendingConfirms.set(id, resolve);
+        window.quadrisOnEvent({ type: "confirm_request", confirm_id: id, summary });
+      });
+    }
+
+    return {
+      async get_initial_state() {
+        return {
+          model_label: modelLabel(),
+          status: "Ready",
+          save_history_enabled: state.settings.save_history_enabled,
+          action_log: state.actionLog,
+        };
+      },
+      async resolve_confirmation(confirmId, approved) {
+        const resolver = state.pendingConfirms.get(confirmId);
+        if (resolver) {
+          state.pendingConfirms.delete(confirmId);
+          resolver(Boolean(approved));
+        }
+        return { ok: true };
+      },
+      async send_message(text) {
+        if (state.settings.save_history_enabled) {
+          state.history.push({ timestamp: new Date().toISOString(), role: "user", content: text });
+        }
+        const timer = setTimeout(async () => {
+          const lower = text.toLowerCase();
+          let reply = "Browser Preview (" + state.settings.ai_provider + "): " + text;
+
+          if (lower === "open notepad") {
+            pushLog("open_application", "ok", "Preview simulated opening Notepad.");
+            reply = "Notepad launch checked in preview (real app opens in Python desktop mode).";
+          } else if (lower.startsWith("search files")) {
+            pushLog("search_files", "ok", "Preview checked allowed folders (max 20 results).");
+            reply = "Preview: searched allowed folders cleanly.";
+          } else if (lower.startsWith("web search")) {
+            pushLog("web_search", "ok", "Preview built safe Google search URL.");
+            reply = "Preview: web search ready for default browser.";
+          } else if (lower.includes("create_folder")) {
+            const ok = await askConfirm("Allow Quadris to create folder in preview?\n\nPath: Documents/QuadrisDemo");
+            if (!ok) {
+              pushLog("create_folder", "cancelled", "Cancelled by user.");
+              reply = "Cancelled folder creation.";
+            } else {
+              pushLog("create_folder", "ok", "Preview confirmed folder action.");
+              reply = "Confirmed folder creation (runs on disk in Python desktop mode).";
+            }
+          }
+
+          if (state.settings.save_history_enabled) {
+            state.history.push({ timestamp: new Date().toISOString(), role: "assistant", content: reply });
+          }
+          window.quadrisOnEvent({ type: "busy", busy: false });
+          window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: reply, is_error: false });
+          window.quadrisOnEvent({ type: "status", status: "Ready" });
+        }, 320);
+        state.timers.push(timer);
+        return { ok: true };
+      },
+      async toggle_microphone() {
+        state.recording = !state.recording;
+        window.quadrisOnEvent({ type: "recording", active: state.recording });
+        if (state.recording) {
+          window.quadrisOnEvent({ type: "status", status: "Listening" });
+        } else {
+          window.quadrisOnEvent({ type: "status", status: "Thinking" });
+          const timer = setTimeout(() => {
+            window.quadrisOnEvent({ type: "stt_text", text: "open notepad" });
+            window.quadrisOnEvent({ type: "status", status: "Ready" });
+          }, 260);
+          state.timers.push(timer);
+        }
+        return { ok: true, recording: state.recording };
+      },
+      async stop_all() {
+        for (const t of state.timers) clearTimeout(t);
+        state.timers = [];
+        for (const resolve of state.pendingConfirms.values()) resolve(false);
+        state.pendingConfirms.clear();
+        state.recording = false;
+        window.quadrisOnEvent({ type: "recording", active: false });
+        window.quadrisOnEvent({ type: "confirm_close" });
+        window.quadrisOnEvent({ type: "busy", busy: false });
+        window.quadrisOnEvent({ type: "status", status: "Ready" });
+        return { ok: true };
+      },
+      async set_save_history(enabled) {
+        state.settings.save_history_enabled = Boolean(enabled);
+        window.quadrisOnEvent({
+          type: "state",
+          model_label: modelLabel(),
+          save_history_enabled: state.settings.save_history_enabled,
+        });
+        return { ok: true };
+      },
+      async get_saved_history() {
+        return state.history;
+      },
+      async request_delete_history() {
+        const ok = await askConfirm("Delete all saved conversation history?");
+        if (!ok) return { ok: false };
+        const count = state.history.length;
+        state.history = [];
+        window.quadrisOnEvent({
+          type: "chat_message",
+          sender: "Quadris",
+          text: "Deleted " + count + " saved history message(s).",
+          is_error: false,
+        });
+        return { ok: true };
+      },
+      async get_settings() {
+        return { ...state.settings };
+      },
+      async test_connection(payload) {
+        if (payload.ai_provider === "ollama" && !String(payload.ollama_model || "").trim()) {
+          return { ok: false, message: "OLLAMA_MODEL is empty. Pick a model after checking laptop specs." };
+        }
+        if (payload.ai_provider === "mock") {
+          return { ok: true, message: "Mock model connection is working (Preview Mode)." };
+        }
+        return { ok: true, message: "Preview checked settings for " + payload.ollama_model + "." };
+      },
+      async save_settings_form(payload) {
+        if (!Array.isArray(payload.allowed_folders) || payload.allowed_folders.length === 0) {
+          return { ok: false, message: "Enter at least one allowed folder." };
+        }
+        Object.assign(state.settings, payload);
+        window.quadrisOnEvent({
+          type: "state",
+          model_label: modelLabel(),
+          save_history_enabled: state.settings.save_history_enabled,
+        });
+        return { ok: true };
+      },
+    };
+  }
+
+  const previewBridge = createPreviewBridge();
+
+  function hasPyWebView() {
+    return Boolean(window.pywebview && window.pywebview.api);
+  }
+
   function api() {
-    return window.pywebview && window.pywebview.api ? window.pywebview.api : null;
+    return hasPyWebView() ? window.pywebview.api : previewBridge;
   }
 
   function setStatus(status) {
+    const normalized = String(status || "Ready").toLowerCase();
     statusText.textContent = status;
-    statusPill.className = "status-pill status-" + String(status).toLowerCase();
+    statusPill.className = "status-pill status-" + normalized;
+    if (reactorMini) reactorMini.className = "reactor-core reactor-" + normalized;
+    if (reactorHero) reactorHero.className = "reactor-hero reactor-" + normalized;
   }
 
   function setBusy(busy) {
@@ -72,7 +273,7 @@
 
     const label = document.createElement("div");
     label.className = "msg-sender";
-    label.textContent = sender;
+    label.textContent = sender === "You" ? "OPERATOR" : "QUADRIS";
 
     const bubble = document.createElement("div");
     bubble.className = "msg-bubble";
@@ -135,8 +336,6 @@
     if (isBusy) return;
     const text = chatInput.value.trim();
     if (!text) return;
-    const bridge = api();
-    if (!bridge) return;
 
     chatInput.value = "";
     appendMessage("You", text);
@@ -144,7 +343,7 @@
     setStatus("Thinking");
 
     try {
-      const result = await bridge.send_message(text);
+      const result = await api().send_message(text);
       if (result && result.ok === false && result.error) {
         appendMessage("Quadris", result.error, true);
         setBusy(false);
@@ -168,9 +367,8 @@
     const confirmId = activeConfirmId;
     activeConfirmId = null;
     confirmModal.classList.add("hidden");
-    const bridge = api();
-    if (bridge && confirmId !== null) {
-      await bridge.resolve_confirmation(confirmId, Boolean(approved));
+    if (confirmId !== null) {
+      await api().resolve_confirmation(confirmId, Boolean(approved));
     }
   }
 
@@ -209,7 +407,7 @@
         confirmModal.classList.add("hidden");
         break;
       case "state":
-        if (event.model_label) modelPill.textContent = event.model_label;
+        if (event.model_label) modelPill.textContent = String(event.model_label).toUpperCase();
         if (typeof event.save_history_enabled === "boolean") {
           saveHistoryToggle.checked = event.save_history_enabled;
         }
@@ -235,32 +433,24 @@
   });
 
   micBtn.addEventListener("click", async () => {
-    const bridge = api();
-    if (!bridge) return;
-    await bridge.toggle_microphone();
+    await api().toggle_microphone();
   });
 
   stopBtn.addEventListener("click", async () => {
-    const bridge = api();
-    if (!bridge) return;
     activeConfirmId = null;
     confirmModal.classList.add("hidden");
-    await bridge.stop_all();
+    await api().stop_all();
   });
 
   confirmNoBtn.addEventListener("click", () => resolveConfirm(false));
   confirmYesBtn.addEventListener("click", () => resolveConfirm(true));
 
   saveHistoryToggle.addEventListener("change", async () => {
-    const bridge = api();
-    if (!bridge) return;
-    await bridge.set_save_history(saveHistoryToggle.checked);
+    await api().set_save_history(saveHistoryToggle.checked);
   });
 
   viewHistoryBtn.addEventListener("click", async () => {
-    const bridge = api();
-    if (!bridge) return;
-    const entries = await bridge.get_saved_history();
+    const entries = await api().get_saved_history();
     historyList.textContent = "";
     if (!entries || entries.length === 0) {
       const empty = document.createElement("div");
@@ -281,9 +471,7 @@
   historyCloseBtn.addEventListener("click", () => historyModal.classList.add("hidden"));
 
   deleteHistoryBtn.addEventListener("click", async () => {
-    const bridge = api();
-    if (!bridge) return;
-    await bridge.request_delete_history();
+    await api().request_delete_history();
   });
 
   function populateSettingsForm(data) {
@@ -303,9 +491,7 @@
   });
 
   settingsBtn.addEventListener("click", async () => {
-    const bridge = api();
-    if (!bridge) return;
-    const data = await bridge.get_settings();
+    const data = await api().get_settings();
     populateSettingsForm(data);
     settingsModal.classList.remove("hidden");
   });
@@ -323,18 +509,14 @@
   }
 
   testConnBtn.addEventListener("click", async () => {
-    const bridge = api();
-    if (!bridge) return;
-    const res = await bridge.test_connection(collectSettingsPayload());
+    const res = await api().test_connection(collectSettingsPayload());
     settingsStatus.textContent = res.message || "";
     settingsStatus.style.color = res.ok ? "#6ee7b7" : "#fca5a5";
   });
 
   settingsForm.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const bridge = api();
-    if (!bridge) return;
-    const res = await bridge.save_settings_form(collectSettingsPayload());
+    const res = await api().save_settings_form(collectSettingsPayload());
     if (!res.ok) {
       settingsStatus.textContent = res.message || "Invalid settings.";
       settingsStatus.style.color = "#fca5a5";
@@ -346,15 +528,21 @@
   settingsCloseBtn.addEventListener("click", () => settingsModal.classList.add("hidden"));
   settingsCancelBtn.addEventListener("click", () => settingsModal.classList.add("hidden"));
 
-  window.addEventListener("pywebviewready", async () => {
-    const bridge = api();
-    if (!bridge) return;
-    const initial = await bridge.get_initial_state();
-    if (initial.model_label) modelPill.textContent = initial.model_label;
+  async function initFrontend() {
+    linkPill.textContent = hasPyWebView() ? "LINK: PYTHON CORE" : "LINK: BROWSER PREVIEW";
+    const initial = await api().get_initial_state();
+    if (initial.model_label) modelPill.textContent = String(initial.model_label).toUpperCase();
     if (typeof initial.save_history_enabled === "boolean") {
       saveHistoryToggle.checked = initial.save_history_enabled;
     }
     renderActionLog(initial.action_log || []);
     setStatus(initial.status || "Ready");
+  }
+
+  window.addEventListener("pywebviewready", initFrontend);
+  window.addEventListener("DOMContentLoaded", () => {
+    if (!hasPyWebView()) {
+      initFrontend();
+    }
   });
 })();
