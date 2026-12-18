@@ -77,6 +77,9 @@ class TestDashboard(unittest.TestCase):
         self.assertIn("start-floating-bar-btn", html_text)
         self.assertIn("android-control-status", html_text)
         self.assertIn("wake-btn", html_text)
+        self.assertIn("steps-btn", html_text)
+        self.assertIn("steps-modal", html_text)
+        self.assertIn("planStepsForCommand", js_text)
         self.assertTrue((WEB_DIR / "manifest.webmanifest").is_file())
         self.assertTrue((WEB_DIR / "icon.svg").is_file())
         self.assertIn("100dvh", css_text)
@@ -176,6 +179,10 @@ class TestDashboard(unittest.TestCase):
             self.assertTrue(
                 any(e.get("type") == "chat_message" and "Cancelled" in str(e.get("text")) for e in events)
             )
+            step_events = [e for e in events if e.get("type") == "task_steps"]
+            self.assertTrue(step_events)
+            self.assertEqual(len(step_events[-1]["steps"]), 1)
+            self.assertEqual(step_events[-1]["steps"][0]["status"], "cancelled")
 
     def test_push_to_talk_stt_and_stop_all(self) -> None:
         """Verify mic toggle emits stt_text and stop_all cancels active recording."""

@@ -14,6 +14,7 @@
   const statusText = document.getElementById("status-text");
 
   const saveHistoryToggle = document.getElementById("save-history-toggle");
+  const stepsBtn = document.getElementById("steps-btn");
   const logsToggleBtn = document.getElementById("logs-toggle-btn");
   const logsCloseBtn = document.getElementById("logs-close-btn");
   const logPanel = document.getElementById("log-panel");
@@ -44,6 +45,11 @@
   const historyModal = document.getElementById("history-modal");
   const historyList = document.getElementById("history-list");
   const historyCloseBtn = document.getElementById("history-close-btn");
+
+  const stepsModal = document.getElementById("steps-modal");
+  const stepsSummary = document.getElementById("steps-summary");
+  const stepsList = document.getElementById("steps-list");
+  const stepsCloseBtn = document.getElementById("steps-close-btn");
 
   const settingsModal = document.getElementById("settings-modal");
   const settingsForm = document.getElementById("settings-form");
@@ -1155,19 +1161,32 @@
               pushLog("draft_email", "ok", "Opened Gmail compose link.");
               reply = "Opened pre-filled email draft in Gmail.";
             }
+            setTaskSteps(text, [
+              { label: "Step 1: Parse email recipient, subject, and body", status: isError ? "error" : "done", detail: text },
+              { label: "Step 2: Open Gmail / mail draft", status: isError ? "error" : "done", detail: reply },
+            ]);
           } else if (createNoteReq) {
             shareOrDownloadNote(createNoteReq.title, createNoteReq.content);
             pushLog("create_note", "ok", "Created note '" + createNoteReq.title + "'");
             reply = "Created note '" + createNoteReq.title + "':\n\n" + createNoteReq.content;
+            setTaskSteps(text, [
+              { label: "Step 1: Extract note title and items", status: "done", detail: createNoteReq.title },
+              { label: "Step 2: Save or share note", status: "done", detail: createNoteReq.content },
+            ]);
           } else if (siteSearchUrl) {
             openMobileOrWebTarget(siteSearchUrl);
             pushLog("open_website", "ok", "Opened " + siteSearchUrl);
             reply = "Opened " + siteSearchUrl + ".";
+            setTaskSteps(text, [
+              { label: "Step 1: Build site search URL", status: "done", detail: siteSearchUrl },
+              { label: "Step 2: Open target in app/browser", status: "done", detail: reply },
+            ]);
           } else if (visitMatch && matchPreviewWebsite(visitMatch[1])) {
             const url = matchPreviewWebsite(visitMatch[1]);
             openMobileOrWebTarget(url);
             pushLog("open_website", "ok", "Opened " + url);
             reply = "Opened " + url + ".";
+            setTaskSteps(text, [{ label: "Step 1: Open website", status: "done", detail: url }]);
           } else if (openMatch) {
             const target = openMatch[1].trim();
             const androidApp = tryOpenAndroidApp(target);
@@ -1176,6 +1195,7 @@
             const siteUrl = androidApp || mobileApp || appName ? null : matchPreviewWebsite(target);
             if (androidApp) {
               pushLog("open_mobile_app", "ok", "Opened " + androidApp.app + " (" + androidApp.packageName + ")");
+              setTaskSteps(text, [{ label: "Step 1: Launch Android app " + androidApp.app, status: "done", detail: androidApp.packageName }]);
               reply = "Opened " + androidApp.app + " on your device.";
             } else if (mobileApp && openMobileOrWebTarget(mobileApp.url)) {
               pushLog("open_mobile_app", "ok", "Opened " + mobileApp.name + " (" + mobileApp.url + ")");
@@ -1191,6 +1211,7 @@
               reply = "'" + target + "' is not configured in Mobile App Links, desktop apps, or valid websites.";
               isError = true;
             }
+            setTaskSteps(text, [{ label: "Step 1: Open " + target, status: isError ? "error" : "done", detail: reply }]);
           } else if (webMatch) {
             const q = webMatch[1].trim();
             const url = "https://www.google.com/search?q=" + encodeURIComponent(q);
@@ -1227,6 +1248,14 @@
                 ". Start python3 main.py --web --port 8091 and reload.";
             }
             isError = true;
+          }
+
+          if (!siteSearchUrl && !draftEmailReq && !createNoteReq && !(visitMatch && matchPreviewWebsite(visitMatch[1])) && !openMatch) {
+            setTaskSteps(text, [{
+              label: "Step 1: " + (isError ? "Command blocked or backend disconnected" : "Complete request"),
+              status: isError ? "error" : "done",
+              detail: reply,
+            }]);
           }
 
           if (state.settings.save_history_enabled) {
@@ -1627,7 +1656,15 @@
         if (hasAndroidBridge()) {
           if (isScanAppsCommand(rawTrimmed)) {
             const scanResult = await runMobileDeviceCheck(pushLog);
-            if (state.settings.save_history_enabled) {
+            if (!siteSearchUrl && !draftEmailReq && !createNoteReq && !(visitMatch && matchPreviewWebsite(visitMatch[1])) && !openMatch) {
+            setTaskSteps(text, [{
+              label: "Step 1: " + (isError ? "Command blocked or backend disconnected" : "Complete request"),
+              status: isError ? "error" : "done",
+              detail: reply,
+            }]);
+          }
+
+          if (state.settings.save_history_enabled) {
               state.history.push({ timestamp: new Date().toISOString(), role: "user", content: text });
               state.history.push({ timestamp: new Date().toISOString(), role: "assistant", content: scanResult.summaryLine });
             }
@@ -1643,7 +1680,16 @@
             if (androidApp) {
               const openedReply = "Opened " + androidApp.app + " on your device.";
               pushLog("open_mobile_app", "ok", "Opened " + androidApp.app + " (" + androidApp.packageName + ")");
-              if (state.settings.save_history_enabled) {
+              setTaskSteps(text, [{ label: "Step 1: Launch Android app " + androidApp.app, status: "done", detail: androidApp.packageName }]);
+              if (!siteSearchUrl && !draftEmailReq && !createNoteReq && !(visitMatch && matchPreviewWebsite(visitMatch[1])) && !openMatch) {
+            setTaskSteps(text, [{
+              label: "Step 1: " + (isError ? "Command blocked or backend disconnected" : "Complete request"),
+              status: isError ? "error" : "done",
+              detail: reply,
+            }]);
+          }
+
+          if (state.settings.save_history_enabled) {
                 state.history.push({ timestamp: new Date().toISOString(), role: "user", content: text });
                 state.history.push({ timestamp: new Date().toISOString(), role: "assistant", content: openedReply });
               }
@@ -1664,11 +1710,22 @@
 
         if (!res || !res.ok) {
           const errText = (res && (res.error || res.message)) || "Request failed.";
+          setTaskSteps(text, [{ label: "Step 1: Cloud request failed", status: "error", detail: errText }]);
           window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: errText, is_error: true });
           window.quadrisOnEvent({ type: "status", status: "Error" });
           return { ok: true };
         }
 
+        if (Array.isArray(res.tool_events) && res.tool_events.length > 0) {
+          const steps = res.tool_events.map((evt, idx) => ({
+            label: "Step " + (idx + 1) + ": " + (evt.tool || "action"),
+            status: evt.status === "blocked" ? "blocked" : evt.status === "error" ? "error" : "done",
+            detail: evt.detail || "",
+          }));
+          setTaskSteps(text, steps);
+        } else {
+          setTaskSteps(text, [{ label: "Step 1: Respond to request", status: "done", detail: String(res.reply || "").slice(0, 140) }]);
+        }
         if (Array.isArray(res.tool_events)) {
           for (const evt of res.tool_events) {
             pushLog(evt.tool || "tool", evt.status || "ok", evt.detail || "");
@@ -1880,6 +1937,95 @@
     }
   }
 
+  let latestTaskGoal = "";
+  let latestTaskSteps = [];
+
+  function planStepsForCommand(rawText) {
+    const cleaned = String(rawText || "").trim();
+    if (!cleaned) return [];
+    if (parseOfflineDraftEmailCommand(cleaned)) {
+      return [
+        { label: "Step 1: Extract email recipient, subject, and body", status: "running", detail: cleaned },
+        { label: "Step 2: Open pre-filled Gmail / email compose", status: "pending", detail: "Waiting for step 1" },
+      ];
+    }
+    if (parseOfflineCreateNoteCommand(cleaned)) {
+      return [
+        { label: "Step 1: Parse note title and content", status: "running", detail: cleaned },
+        { label: "Step 2: Save or share note", status: "pending", detail: "Waiting for step 1" },
+      ];
+    }
+    if (/^(?:open|launch|go\s+to)\s+.+?\s+(?:and|then)\s+(?:play|search|find|listen)/i.test(cleaned)) {
+      return [
+        { label: "Step 1: Resolve target app or site search URL", status: "running", detail: cleaned },
+        { label: "Step 2: Launch target query cleanly", status: "pending", detail: "Waiting for step 1" },
+      ];
+    }
+    if (/^(?:open|launch|start)(?:\s+up)?\s+(.+)$/i.test(cleaned) && !/\s+(?:and|then)\s+/i.test(cleaned)) {
+      return [
+        { label: "Step 1: Validate and open requested app or website", status: "running", detail: cleaned },
+      ];
+    }
+    return [
+      { label: "Step 1: Analyze command", status: "running", detail: cleaned },
+      { label: "Step 2: Execute approved action or reply", status: "pending", detail: "Pending completion" },
+    ];
+  }
+
+  function renderStepsModalContent() {
+    if (!stepsSummary || !stepsList) return;
+    const count = latestTaskSteps.length;
+    stepsSummary.textContent = count > 0
+      ? `Command: ${latestTaskGoal || "(current)"}\nTotal Steps: ${count}`
+      : "No task steps recorded yet. Run a command first.";
+    stepsList.textContent = "";
+    if (count === 0) {
+      const empty = document.createElement("div");
+      empty.className = "log-empty";
+      empty.textContent = "Run any command and click Steps to inspect exact steps.";
+      stepsList.appendChild(empty);
+      return;
+    }
+    for (const step of latestTaskSteps) {
+      const row = document.createElement("div");
+      row.className = "step-row";
+
+      const top = document.createElement("div");
+      top.className = "step-row-top";
+
+      const title = document.createElement("span");
+      title.textContent = String(step.label || "Step");
+
+      const badge = document.createElement("span");
+      const st = String(step.status || "pending").toLowerCase();
+      badge.className = "log-badge log-" + (st === "done" ? "ok" : st === "error" ? "error" : st === "blocked" ? "blocked" : "info");
+      badge.textContent = st;
+
+      top.appendChild(title);
+      top.appendChild(badge);
+      row.appendChild(top);
+
+      if (step.detail) {
+        const detail = document.createElement("div");
+        detail.className = "step-row-detail";
+        detail.textContent = String(step.detail);
+        row.appendChild(detail);
+      }
+      stepsList.appendChild(row);
+    }
+  }
+
+  function setTaskSteps(goal, steps) {
+    latestTaskGoal = String(goal || "");
+    latestTaskSteps = Array.isArray(steps) ? steps : [];
+    if (stepsBtn) {
+      stepsBtn.textContent = "Steps (" + latestTaskSteps.length + ")";
+    }
+    if (stepsModal && !stepsModal.classList.contains("hidden")) {
+      renderStepsModalContent();
+    }
+  }
+
   async function sendCurrentMessage() {
     if (isBusy) return;
     const text = chatInput.value.trim();
@@ -1888,6 +2034,7 @@
     await ensurePythonWebConnected();
     chatInput.value = "";
     appendMessage("You", text);
+    setTaskSteps(text, planStepsForCommand(text));
     setBusy(true);
     setStatus("Thinking");
 
@@ -1952,6 +2099,9 @@
         break;
       case "action_log":
         renderActionLog(event.entries || []);
+        break;
+      case "task_steps":
+        setTaskSteps(event.goal || latestTaskGoal, event.steps || []);
         break;
       case "recording":
         if (event.active && recordingBannerText) {
@@ -2115,6 +2265,17 @@
   });
 
   historyCloseBtn.addEventListener("click", () => historyModal.classList.add("hidden"));
+
+  if (stepsBtn && stepsModal) {
+    stepsBtn.addEventListener("click", () => {
+      renderStepsModalContent();
+      stepsModal.classList.remove("hidden");
+    });
+  }
+
+  if (stepsCloseBtn && stepsModal) {
+    stepsCloseBtn.addEventListener("click", () => stepsModal.classList.add("hidden"));
+  }
 
   deleteHistoryBtn.addEventListener("click", async () => {
     try {
@@ -2448,6 +2609,8 @@
       settingsModal.classList.add("hidden");
     } else if (!historyModal.classList.contains("hidden")) {
       historyModal.classList.add("hidden");
+    } else if (stepsModal && !stepsModal.classList.contains("hidden")) {
+      stepsModal.classList.add("hidden");
     }
   });
 

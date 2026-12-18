@@ -83,8 +83,13 @@ class QuadrisOverlayService : Service() {
     private var hideBarBtn: Button? = null
     private var closeBarBtn: Button? = null
     private var commandInput: EditText? = null
+    private var stepsBtn: Button? = null
     private var micBtn: Button? = null
     private var goStopBtn: Button? = null
+
+    private var stepsDrawerOpen = false
+    private var latestGoalText = ""
+    private val latestStepsList = ArrayList<String>()
 
     private var speechRecognizer: SpeechRecognizer? = null
     private var isManualListening = false
@@ -372,6 +377,11 @@ class QuadrisOverlayService : Service() {
             toggleSettingsMenu(!settingsMenuOpen)
         }
 
+        val stBtn = makePillButton("Steps(0)", "#222429", "#FFFFFF")
+        stBtn.setOnClickListener {
+            toggleStepsDrawer(!stepsDrawerOpen)
+        }
+
         val input = EditText(this).apply {
             hint = "Say 'Quadris' or type..."
             setHintTextColor(Color.parseColor("#8E929B"))
@@ -428,10 +438,11 @@ class QuadrisOverlayService : Service() {
             }
         }
 
-        bar.addView(dotsBtn, LinearLayout.LayoutParams(dp(34), dp(36)).apply { marginEnd = dp(4) })
+        bar.addView(dotsBtn, LinearLayout.LayoutParams(dp(32), dp(36)).apply { marginEnd = dp(4) })
         bar.addView(input, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        bar.addView(mic, LinearLayout.LayoutParams(dp(46), dp(36)).apply { marginStart = dp(4) })
-        bar.addView(goBtn, LinearLayout.LayoutParams(dp(48), dp(36)).apply { marginStart = dp(4) })
+        bar.addView(stBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(36)).apply { marginStart = dp(4) })
+        bar.addView(mic, LinearLayout.LayoutParams(dp(44), dp(36)).apply { marginStart = dp(4) })
+        bar.addView(goBtn, LinearLayout.LayoutParams(dp(46), dp(36)).apply { marginStart = dp(4) })
 
         val miniBtn = makePillButton("Open Quadris", "#F5111214", "#FFFFFF").apply {
             visibility = View.GONE
@@ -543,6 +554,7 @@ class QuadrisOverlayService : Service() {
             hideBarBtn = hdBtn
             closeBarBtn = clBtn
             commandInput = input
+            stepsBtn = stBtn
             micBtn = mic
             goStopBtn = goBtn
             applyScaleLayout()
@@ -585,6 +597,68 @@ class QuadrisOverlayService : Service() {
     private fun toggleSettingsMenu(open: Boolean) {
         settingsMenuOpen = open
         settingsMenuRow?.visibility = if (open) View.VISIBLE else View.GONE
+    }
+
+    private fun toggleStepsDrawer(open: Boolean) {
+        stepsDrawerOpen = open
+        if (!open) {
+            if (!taskRunning && confirmBtnRow?.visibility != View.VISIBLE) {
+                statusRow?.visibility = View.GONE
+            }
+            return
+        }
+        val text = if (latestStepsList.isEmpty()) {
+            "No steps planned yet. Run a command first."
+        } else {
+            val body = latestStepsList.mapIndexed { idx, s -> "${idx + 1}. $s" }.joinToString("\n")
+            "Task: $latestGoalText\nTotal Steps: ${latestStepsList.size}\n$body"
+        }
+        mainHandler.post {
+            statusLabel?.text = text
+            confirmBtnRow?.visibility = View.GONE
+            statusRow?.visibility = View.VISIBLE
+        }
+    }
+
+    private fun updateOverlaySteps(goal: String, steps: List<String>) {
+        synchronized(latestStepsList) {
+            latestGoalText = goal
+            latestStepsList.clear()
+            latestStepsList.addAll(steps)
+        }
+        val count = steps.size
+        mainHandler.post {
+            stepsBtn?.text = "Steps($count)"
+            if (stepsDrawerOpen) {
+                toggleStepsDrawer(true)
+            }
+        }
+    }
+
+    private fun calculateInitialSteps(cleaned: String): MutableList<String> {
+        val lower = cleaned.lowercase()
+        return when {
+            Regex("^(?:(?:open|launch)\\s+(?:gmail|mail|email)\\s+(?:and\\s+)?)?(?:draft|write|compose)\\s+(?:an?\\s+)?(?:e?mail|mail|message)").containsMatchIn(lower) -> mutableListOf(
+                "Extract recipient, subject, and email body",
+                "Open Gmail compose screen with draft pre-filled"
+            )
+            Regex("^(?:(?:open|launch)\\s+(?:notepad|notes?(?:\\s+app)?)\\s+(?:and\\s+)?)?(?:create|make|write)\\s+(?:a\\s+)?note").containsMatchIn(lower) -> mutableListOf(
+                "Parse note title and items",
+                "Open Android share sheet for Notes app"
+            )
+            Regex("spotify|youtube").containsMatchIn(lower) && Regex("\\b(?:play|search|find|listen)\\b").containsMatchIn(lower) -> mutableListOf(
+                "Build media search query",
+                "Open requested app/page cleanly"
+            )
+            Regex("^(?:open|launch|start)(?:\\s+up)?\\s+").containsMatchIn(lower) && !Regex("\\b(?:and|then)\\b").containsMatchIn(lower) -> mutableListOf(
+                "Find installed app on device",
+                "Launch requested app only"
+            )
+            else -> mutableListOf(
+                "Inspect active screen and installed apps",
+                "Plan next approved device step"
+            )
+        }
     }
 
     private fun makePillButton(label: String, bgHex: String, textHex: String): Button {
@@ -948,7 +1022,9 @@ class QuadrisOverlayService : Service() {
 
         taskRunning = true
         cancelRequested = false
+        stepsDrawerOpen = false
         goStopBtn?.text = "Stop"
+        updateOverlaySteps(rawText, calculateInitialSteps(rawText))
         showStatus("Executing: $rawText", false)
 
         workerExecutor.execute {
@@ -973,6 +1049,7 @@ class QuadrisOverlayService : Service() {
             val apps = AndroidDeviceControl.queryLauncherApps(this)
             val preview = apps.take(12).joinToString(", ") { it.first }
             val extra = if (apps.size > 12) " (+${apps.size - 12} more)" else ""
+            updateOverlaySteps(cleaned, listOf("✓ Query launcher PackageManager apps", "✓ Found ${apps.size} installed apps"))
             showStatus("Total ${apps.size} installed apps: $preview$extra", true)
             return
         }
@@ -1068,6 +1145,8 @@ class QuadrisOverlayService : Service() {
             val query = spotifyMatch.groupValues[1].trim()
             val url = AndroidDeviceControl.buildSpotifySearchUrl(query)
             val res = AndroidDeviceControl.openExternalUrl(this, url)
+            val mark = if (res.optBoolean("ok")) "✓" else "✕"
+            updateOverlaySteps(cleaned, listOf("✓ Build Spotify search link for '$query'", "$mark Open Spotify search"))
             showStatus(if (res.optBoolean("ok")) "Opened Spotify for '$query'." else res.optString("error"), true)
             return
         }
@@ -1097,6 +1176,8 @@ class QuadrisOverlayService : Service() {
                 val emailTo = if (Regex("^[^\\s,;]+@[^\\s,;]+$").matches(rawTo)) rawTo else ""
                 val subj = if (sep == "about" || sep == "regarding") rawBody.take(60).trimEnd('.') else "Draft"
                 val res = AndroidDeviceControl.draftEmailIntent(this, emailTo, subj.ifEmpty { "Draft" }, rawBody)
+                val mark = if (res.optBoolean("ok")) "✓" else "✕"
+                updateOverlaySteps(cleaned, listOf("✓ Extract recipient, subject, and body", "$mark Open Gmail compose draft"))
                 showStatus(if (res.optBoolean("ok")) "Opened Gmail compose draft." else res.optString("error"), true)
                 return
             }
@@ -1116,6 +1197,8 @@ class QuadrisOverlayService : Service() {
                     noteContent = titled.groupValues[2].trim()
                 }
                 val res = AndroidDeviceControl.createNoteIntent(this, noteTitle, noteContent)
+                val mark = if (res.optBoolean("ok")) "✓" else "✕"
+                updateOverlaySteps(cleaned, listOf("✓ Parse note '$noteTitle'", "$mark Open share sheet for Notes"))
                 showStatus(res.optString("message", res.optString("error", "Done.")), true)
                 return
             }
@@ -1126,8 +1209,10 @@ class QuadrisOverlayService : Service() {
             val target = directOpen.groupValues[1].trim()
             val opened = AndroidDeviceControl.openInstalledApp(this, target)
             if (opened.optBoolean("ok")) {
+                updateOverlaySteps(cleaned, listOf("✓ Find '$target' app", "✓ Launched ${opened.optString("app")}"))
                 showStatus(opened.optString("message"), true)
             } else {
+                updateOverlaySteps(cleaned, listOf("✕ Find '$target' app"))
                 showStatus(opened.optString("error", "No installed app matched '$target'."), true)
             }
             return
@@ -1161,6 +1246,7 @@ class QuadrisOverlayService : Service() {
         val appNames = AndroidDeviceControl.queryLauncherApps(this).map { it.first }
         val stepHistory = JSONArray()
         val goalLower = goal.lowercase()
+        val recordedSteps = ArrayList<String>()
 
         for (stepIdx in 1..MAX_AGENT_STEPS) {
             if (cancelRequested) {
@@ -1297,6 +1383,8 @@ class QuadrisOverlayService : Service() {
                     .put("ok", stepOk)
                     .put("result", stepMsg)
             )
+            recordedSteps.add("${if (stepOk) "✓" else "✕"} $action: ${stepMsg.ifEmpty { summaryText }}")
+            updateOverlaySteps(goal, recordedSteps.toList())
             showStatus(stepMsg.ifEmpty { "Step $stepIdx finished." }, false)
             try {
                 Thread.sleep(900L)

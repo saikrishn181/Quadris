@@ -313,6 +313,23 @@ class QuadrisBridge:
             return
 
         self._emit({"type": "action_log", "entries": self._action_log.recent(limit=50)})
+        executed_steps: list[dict[str, str]] = []
+        for idx, rec in enumerate(reply.tool_results, 1):
+            arg_str = ", ".join(f"{k}={v}" for k, v in rec.arguments.items())
+            step_title = f"Step {idx}: {rec.tool_name}({arg_str})" if arg_str else f"Step {idx}: {rec.tool_name}"
+            step_status = "done" if rec.ok else ("cancelled" if not rec.approved else "error")
+            executed_steps.append(
+                {"label": step_title, "status": step_status, "detail": rec.output}
+            )
+        if not executed_steps:
+            executed_steps.append(
+                {
+                    "label": "Step 1: Generate reply",
+                    "status": "done" if reply.ok else "error",
+                    "detail": reply.text,
+                }
+            )
+        self._emit({"type": "task_steps", "goal": user_text, "steps": executed_steps})
         if request_id in self._cancelled_requests:
             self._set_busy(False)
             self._set_status(AppStatus.READY)

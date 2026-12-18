@@ -9,7 +9,7 @@
   <title>Quadris</title>
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="styles.css?v=14" />
+  <link rel="stylesheet" href="styles.css?v=15" />
 </head>
 <body>
   <div id="auth-gate" class="auth-gate" role="dialog" aria-modal="true" aria-labelledby="auth-title">
@@ -58,6 +58,7 @@
           <span class="switch-track"><span class="switch-thumb"></span></span>
           <span class="switch-label">Save</span>
         </label>
+        <button id="steps-btn" class="outline-btn" type="button" title="View calculated steps">Steps (0)</button>
         <button id="logs-toggle-btn" class="outline-btn logs-toggle-btn" type="button">Activity</button>
         <button id="devices-btn" class="outline-btn" type="button">Devices</button>
         <button id="view-history-btn" class="outline-btn" type="button">History</button>
@@ -135,6 +136,17 @@
         <button id="history-close-btn" class="outline-btn" type="button">Close</button>
       </div>
       <div id="history-list" class="history-list"></div>
+    </div>
+  </div>
+
+  <div id="steps-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="steps-title">
+    <div class="modal-sheet modal-wide surface-card">
+      <div class="modal-header">
+        <h3 id="steps-title">Task Steps</h3>
+        <button id="steps-close-btn" class="outline-btn" type="button">Close</button>
+      </div>
+      <div id="steps-summary" class="device-summary-box">No task run yet.</div>
+      <div id="steps-list" class="history-list"></div>
     </div>
   </div>
 
@@ -308,6 +320,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=30"></script>
+  <script src="app.js?v=31"></script>
 </body>
 </html>
