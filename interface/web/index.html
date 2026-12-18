@@ -9,7 +9,7 @@
   <title>Quadris</title>
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="styles.css?v=18" />
+  <link rel="stylesheet" href="styles.css?v=19" />
 </head>
 <body>
   <div id="auth-gate" class="auth-gate" role="dialog" aria-modal="true" aria-labelledby="auth-title">
@@ -52,21 +52,32 @@
         </div>
       </div>
 
-      <div class="top-actions">
-        <label class="switch-control" title="Save chat history locally">
-          <input id="save-history-toggle" type="checkbox" checked />
-          <span class="switch-track"><span class="switch-thumb"></span></span>
-          <span class="switch-label">Save</span>
-        </label>
-        <button id="steps-btn" class="outline-btn" type="button" title="View calculated steps">Steps (0)</button>
-        <button id="logs-toggle-btn" class="outline-btn logs-toggle-btn" type="button">Activity</button>
-        <button id="devices-btn" class="outline-btn" type="button">Devices</button>
-        <button id="new-chat-btn" class="outline-btn" type="button" title="Start a new chat">+ New Chat</button>
-        <button id="view-history-btn" class="outline-btn" type="button">History</button>
-        <button id="delete-history-btn" class="outline-btn" type="button">Clear</button>
-        <a id="download-app-btn" class="outline-btn" href="/download" title="Download Android APK">App</a>
-        <button id="settings-btn" class="outline-btn" type="button">Settings</button>
-        <button id="lock-btn" class="outline-btn" type="button" title="Lock Quadris">Lock</button>
+      <div class="top-actions top-menu-wrap">
+        <button
+          id="top-more-btn"
+          class="outline-btn top-more-btn"
+          type="button"
+          title="Menu"
+          aria-label="Open menu"
+          aria-haspopup="menu"
+          aria-expanded="false"
+        >⋮</button>
+        <div id="top-more-menu" class="top-more-menu hidden" role="menu">
+          <label class="switch-control menu-switch-row" title="Save chat history locally">
+            <input id="save-history-toggle" type="checkbox" checked />
+            <span class="switch-track"><span class="switch-thumb"></span></span>
+            <span class="switch-label">Save Chat History</span>
+          </label>
+          <button id="new-chat-btn" class="menu-item-btn" type="button" role="menuitem" title="Start a new chat">+ New Chat</button>
+          <button id="steps-btn" class="menu-item-btn" type="button" role="menuitem" title="View calculated steps">Steps (0)</button>
+          <button id="view-history-btn" class="menu-item-btn" type="button" role="menuitem">History</button>
+          <button id="logs-toggle-btn" class="menu-item-btn logs-toggle-btn" type="button" role="menuitem">Activity</button>
+          <button id="devices-btn" class="menu-item-btn" type="button" role="menuitem">Devices</button>
+          <a id="download-app-btn" class="menu-item-btn" href="/download" role="menuitem" title="Download Android APK">App Download</a>
+          <button id="settings-btn" class="menu-item-btn" type="button" role="menuitem">Settings</button>
+          <button id="delete-history-btn" class="menu-item-btn" type="button" role="menuitem">Clear Chat</button>
+          <button id="lock-btn" class="menu-item-btn menu-item-danger" type="button" role="menuitem" title="Lock Quadris">Lock</button>
+        </div>
       </div>
     </header>
 

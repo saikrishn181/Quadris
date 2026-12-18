@@ -13,6 +13,8 @@
   const statusPill = document.getElementById("status-pill");
   const statusText = document.getElementById("status-text");
 
+  const topMoreBtn = document.getElementById("top-more-btn");
+  const topMoreMenu = document.getElementById("top-more-menu");
   const saveHistoryToggle = document.getElementById("save-history-toggle");
   const stepsBtn = document.getElementById("steps-btn");
   const logsToggleBtn = document.getElementById("logs-toggle-btn");
@@ -22,6 +24,7 @@
   const newChatBtn = document.getElementById("new-chat-btn");
   const viewHistoryBtn = document.getElementById("view-history-btn");
   const deleteHistoryBtn = document.getElementById("delete-history-btn");
+  const downloadAppBtn = document.getElementById("download-app-btn");
   const settingsBtn = document.getElementById("settings-btn");
   const lockBtn = document.getElementById("lock-btn");
 
@@ -106,6 +109,59 @@
       localPendingConfirms.set(id, resolve);
       window.quadrisOnEvent({ type: "confirm_request", confirm_id: id, summary });
     });
+  }
+
+  function closeTopMenu() {
+    if (topMoreMenu) topMoreMenu.classList.add("hidden");
+    if (topMoreBtn) topMoreBtn.setAttribute("aria-expanded", "false");
+  }
+
+  function isRetryCommandJs(rawText) {
+    const cleaned = String(rawText || "").trim();
+    return /^(?:hey\s+(?:quadris|qadris)\s*[,:-]?\s*)?(?:please\s+|can\s+you\s+|bro\s+)?(?:do\s+it\s+again|try\s+(?:it\s+)?again|retry(?:\s+(?:it|that|last\s+task|the\s+task))?|run\s+(?:it|that)\s+again|repeat(?:\s+(?:it|that|last\s+command))?|once\s+more|malli\s+cheyyi|phir\s+se\s+karo|dobara\s+karo)(?:\s+(?:please|bro))?[.!?]*$/i.test(
+      cleaned
+    );
+  }
+
+  function resolveRetryCommandJs(rawText, historyMsgs, fallbackCommand = "") {
+    if (!isRetryCommandJs(rawText)) return null;
+    if (Array.isArray(historyMsgs)) {
+      for (let i = historyMsgs.length - 1; i >= 0; i -= 1) {
+        const msg = historyMsgs[i];
+        if (!msg || msg.role !== "user") continue;
+        const candidate = String(msg.content || "").trim();
+        if (candidate && !isRetryCommandJs(candidate)) return candidate;
+      }
+    }
+    const cleanFallback = String(fallbackCommand || "").trim();
+    return cleanFallback && !isRetryCommandJs(cleanFallback) ? cleanFallback : null;
+  }
+
+  function answerQuadrisQuestionOfflineJs(rawText) {
+    const cleaned = String(rawText || "").trim();
+    if (!cleaned) return null;
+    if (
+      /(?:\b(?:what\s+is\s+quadris|who\s+is\s+quadris|about\s+quadris|explain\s+quadris|quadris\s+purpose|purpose\s+of\s+quadris|what\s+(?:can|does)\s+quadris\s+do|how\s+does\s+quadris\s+work|script\s+of\s+quadris|quadris\s+script|your\s+purpose|about\s+yourself|what\s+are\s+you\s+built\s+with)\b|\bpin\s+to\s+pin\b.*\bquadris\b)/i.test(
+        cleaned
+      )
+    ) {
+      return (
+        "Quadris is a personal cross-platform AI assistant built for real device execution—not just chat—across Windows Desktop (python main.py), Web/Vercel (api/call.py + interface/web), and Android (Quadris-latest.apk).\n\n" +
+        "Core Architecture:\n" +
+        "- AI Connectors (core/ai_connector.py): MockConnector, local OllamaConnector, and CloudConnector (NVIDIA NIM / Gemini).\n" +
+        "- Safety & Memory (safety/permissions.py, core/memory.py, database/database.py): Strict no-terminal rule, allowlists, confirmations, and cross-chat memory.\n" +
+        "- Multilingual Voice & Automation (core/multilingual.py, QuadrisOverlayService.kt, QuadrisAccessibilityService.kt): English/Telugu/Hindi mixed speech, wake word 'quadris'/'qadris', smooth accessibility cursor, and outside floating bottom bar."
+      );
+    }
+    return null;
+  }
+
+  function isMultiStepAndroidTaskJs(rawText) {
+    const cleaned = String(rawText || "").trim();
+    if (!cleaned) return false;
+    return /^(?:please\s+|can\s+you\s+)?(?:(?:open|launch|start)\s+.+?\s+(?:and|then)\s+(?:create|write|make|type|click|tap|press|scroll|swipe|open|edit|save)|(?:click|tap|press|type|scroll|swipe|move\s+cursor)\b)/i.test(
+      cleaned
+    );
   }
 
   function clearLocalConfirms() {
@@ -1346,8 +1402,27 @@
       },
       async send_message(text) {
         if (!state.unlocked) return { ok: false, error: "Locked. Enter your password first." };
-        const learnedNow = store.learnFromText(text);
-        store.appendMessages([{ timestamp: new Date().toISOString(), role: "user", content: text }]);
+        const rawInput = String(text || "").trim();
+        const priorMessages = (store.activeSession().messages || []).slice();
+        const retryResolved = resolveRetryCommandJs(rawInput, priorMessages, state.lastCommand);
+        if (isRetryCommandJs(rawInput) && !retryResolved) {
+          const noTaskMsg = "There is no previous failed or recent command to repeat yet. Tell me what task to run.";
+          store.appendMessages([
+            { timestamp: new Date().toISOString(), role: "user", content: rawInput },
+            { timestamp: new Date().toISOString(), role: "assistant", content: noTaskMsg },
+          ]);
+          setTaskSteps(rawInput, [{ label: "Step 1: Check previous command", status: "error", detail: noTaskMsg }]);
+          window.quadrisOnEvent({ type: "busy", busy: false });
+          window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: noTaskMsg, is_error: true });
+          window.quadrisOnEvent({ type: "status", status: "Ready" });
+          return { ok: true };
+        }
+        const effectiveInput = retryResolved || rawInput;
+        if (!isRetryCommandJs(effectiveInput)) {
+          state.lastCommand = effectiveInput;
+        }
+        const learnedNow = store.learnFromText(effectiveInput);
+        store.appendMessages([{ timestamp: new Date().toISOString(), role: "user", content: rawInput }]);
         const previewSites = {
           google: "https://www.google.com",
           youtube: "https://www.youtube.com",
@@ -1482,8 +1557,9 @@
         }
 
         const timer = setTimeout(async () => {
-          const cleaned = stripPolite(normalizeMultilingualCommandJs(text));
+          const cleaned = stripPolite(normalizeMultilingualCommandJs(effectiveInput));
           const lower = cleaned.toLowerCase();
+          const offlineKnowledge = answerQuadrisQuestionOfflineJs(cleaned);
           let reply = "";
           let isError = false;
 
@@ -1508,6 +1584,18 @@
             reply = "I can answer questions, open apps and websites, draft emails, create notes, search the web, and manage device tasks.";
           } else if (/^(?:thanks|thank\s+you|thx)[!.,?\s]*$/i.test(cleaned)) {
             reply = "You are welcome.";
+          } else if (offlineKnowledge) {
+            reply = offlineKnowledge;
+          } else if (hasAndroidBridge() && isMultiStepAndroidTaskJs(cleaned) && typeof window.QuadrisAndroid.runMobileTask === "function") {
+            const androidRun = parseAndroidJson(window.QuadrisAndroid.runMobileTask(effectiveInput));
+            if (androidRun && androidRun.ok) {
+              pushLog("mobile_task", "ok", androidRun.message || "Started Android task: " + effectiveInput);
+              reply = androidRun.message || "Running task on your Android screen: " + effectiveInput;
+            } else {
+              pushLog("mobile_task", "error", (androidRun && androidRun.error) || "Could not start Android task.");
+              reply = (androidRun && androidRun.error) || "Could not start Android task.";
+              isError = true;
+            }
           } else if (isScanAppsCommand(cleaned)) {
             const scanResult = await runMobileDeviceCheck(pushLog);
             reply = scanResult.summaryLine;
@@ -2105,14 +2193,33 @@
       },
       async send_message(text) {
         if (!state.unlocked) return { ok: false, error: "Locked. Enter your password first." };
-        const rawTrimmed = normalizeMultilingualCommandJs(text);
-        store.learnFromText(String(text || "").trim());
+        const rawInput = String(text || "").trim();
+        const priorMessages = (store.activeSession().messages || []).slice();
+        const retryResolved = resolveRetryCommandJs(rawInput, priorMessages, state.lastCommand);
+        if (isRetryCommandJs(rawInput) && !retryResolved) {
+          const noTaskMsg = "There is no previous command in this chat yet. Tell me what task you want me to run.";
+          store.appendMessages([
+            { timestamp: new Date().toISOString(), role: "user", content: rawInput },
+            { timestamp: new Date().toISOString(), role: "assistant", content: noTaskMsg },
+          ]);
+          setTaskSteps(rawInput, [{ label: "Step 1: Check previous task", status: "error", detail: noTaskMsg }]);
+          window.quadrisOnEvent({ type: "busy", busy: false });
+          window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: noTaskMsg, is_error: true });
+          window.quadrisOnEvent({ type: "status", status: "Ready" });
+          return { ok: true };
+        }
+        const effectiveText = retryResolved || rawInput;
+        if (!isRetryCommandJs(effectiveText)) {
+          state.lastCommand = effectiveText;
+        }
+        const rawTrimmed = normalizeMultilingualCommandJs(effectiveText);
+        store.learnFromText(effectiveText);
         if (hasAndroidBridge()) {
           if (isScanAppsCommand(rawTrimmed)) {
             const scanResult = await runMobileDeviceCheck(pushLog);
-            setTaskSteps(text, [{ label: "Step 1: Scan installed device apps", status: "done", detail: scanResult.summaryLine }]);
+            setTaskSteps(effectiveText, [{ label: "Step 1: Scan installed device apps", status: "done", detail: scanResult.summaryLine }]);
             store.appendMessages([
-              { timestamp: new Date().toISOString(), role: "user", content: text },
+              { timestamp: new Date().toISOString(), role: "user", content: rawInput },
               { timestamp: new Date().toISOString(), role: "assistant", content: scanResult.summaryLine },
             ]);
             window.quadrisOnEvent({ type: "busy", busy: false });
@@ -2120,15 +2227,30 @@
             window.quadrisOnEvent({ type: "status", status: "Ready" });
             return { ok: true };
           }
+          if (isMultiStepAndroidTaskJs(rawTrimmed) && typeof window.QuadrisAndroid.runMobileTask === "function") {
+            const runRes = parseAndroidJson(window.QuadrisAndroid.runMobileTask(effectiveText));
+            const okRun = Boolean(runRes && runRes.ok);
+            const runReply = (runRes && (runRes.message || runRes.error)) || (okRun ? "Running Android task." : "Android task failed.");
+            pushLog("mobile_task", okRun ? "ok" : "error", runReply);
+            setTaskSteps(effectiveText, [{ label: "Step 1: Run Android app task", status: okRun ? "done" : "error", detail: runReply }]);
+            store.appendMessages([
+              { timestamp: new Date().toISOString(), role: "user", content: rawInput },
+              { timestamp: new Date().toISOString(), role: "assistant", content: runReply },
+            ]);
+            window.quadrisOnEvent({ type: "busy", busy: false });
+            window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: runReply, is_error: !okRun });
+            window.quadrisOnEvent({ type: "status", status: okRun ? "Ready" : "Error" });
+            return { ok: true };
+          }
           const directOpenMatch = rawTrimmed.match(/^(?:open|launch|start)(?:\s+up)?\s+(.+?)[.!?]*$/i);
-          if (directOpenMatch && !/\s+(?:and|then)\s+(?:search|find|play|listen|draft|compose|write|create|make)\b/i.test(rawTrimmed)) {
+          if (directOpenMatch && !/\s+(?:and|then)\s+(?:search|find|play|listen|draft|compose|write|create|make|click|tap|type|edit)\b/i.test(rawTrimmed)) {
             const androidApp = tryOpenAndroidApp(directOpenMatch[1].trim());
             if (androidApp) {
               const openedReply = "Opened " + androidApp.app + " on your device.";
               pushLog("open_mobile_app", "ok", "Opened " + androidApp.app + " (" + androidApp.packageName + ")");
-              setTaskSteps(text, [{ label: "Step 1: Launch Android app " + androidApp.app, status: "done", detail: androidApp.packageName }]);
+              setTaskSteps(effectiveText, [{ label: "Step 1: Launch Android app " + androidApp.app, status: "done", detail: androidApp.packageName }]);
               store.appendMessages([
-                { timestamp: new Date().toISOString(), role: "user", content: text },
+                { timestamp: new Date().toISOString(), role: "user", content: rawInput },
                 { timestamp: new Date().toISOString(), role: "assistant", content: openedReply },
               ]);
               window.quadrisOnEvent({ type: "busy", busy: false });
@@ -2139,11 +2261,11 @@
           }
         }
         const hLimit = Math.max(1, Number(state.settings.history_limit || 20));
-        const recentHistory = (store.activeSession().messages || [])
+        const recentHistory = priorMessages
           .slice(-hLimit)
           .map((item) => ({ role: item.role, content: item.content }));
         const res = await callVercelRpc("send_message", [
-          text,
+          effectiveText,
           recentHistory,
           state.settings,
           state.memoryFacts || [],
@@ -2153,7 +2275,11 @@
 
         if (!res || !res.ok) {
           const errText = (res && (res.error || res.message)) || "Request failed.";
-          setTaskSteps(text, [{ label: "Step 1: Cloud request failed", status: "error", detail: errText }]);
+          store.appendMessages([
+            { timestamp: new Date().toISOString(), role: "user", content: rawInput },
+            { timestamp: new Date().toISOString(), role: "assistant", content: errText },
+          ]);
+          setTaskSteps(effectiveText, [{ label: "Step 1: Cloud request failed", status: "error", detail: errText }]);
           window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: errText, is_error: true });
           window.quadrisOnEvent({ type: "status", status: "Error" });
           return { ok: true };
@@ -2796,7 +2922,30 @@
     }
   });
 
+  if (topMoreBtn && topMoreMenu) {
+    topMoreBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const willOpen = topMoreMenu.classList.contains("hidden");
+      topMoreMenu.classList.toggle("hidden", !willOpen);
+      topMoreBtn.setAttribute("aria-expanded", String(willOpen));
+    });
+
+    document.addEventListener("click", (e) => {
+      if (topMoreMenu.classList.contains("hidden")) return;
+      if (!topMoreMenu.contains(e.target) && e.target !== topMoreBtn) {
+        closeTopMenu();
+      }
+    });
+  }
+
+  if (downloadAppBtn) {
+    downloadAppBtn.addEventListener("click", () => {
+      closeTopMenu();
+    });
+  }
+
   lockBtn.addEventListener("click", async () => {
+    closeTopMenu();
     try {
       await api().lock_app();
     } catch (_) {
@@ -2805,6 +2954,7 @@
   });
 
   logsToggleBtn.addEventListener("click", () => {
+    closeTopMenu();
     logPanel.classList.toggle("open");
   });
 
@@ -3131,6 +3281,7 @@
 
   if (newChatBtn) {
     newChatBtn.addEventListener("click", async () => {
+      closeTopMenu();
       await handleCreateNewChat(true);
     });
   }
@@ -3142,6 +3293,7 @@
   }
 
   viewHistoryBtn.addEventListener("click", async () => {
+    closeTopMenu();
     try {
       await renderHistoryModalContent();
       historyModal.classList.remove("hidden");
@@ -3154,6 +3306,7 @@
 
   if (stepsBtn && stepsModal) {
     stepsBtn.addEventListener("click", () => {
+      closeTopMenu();
       renderStepsModalContent();
       stepsModal.classList.remove("hidden");
     });
@@ -3164,6 +3317,7 @@
   }
 
   deleteHistoryBtn.addEventListener("click", async () => {
+    closeTopMenu();
     try {
       const res = await api().request_delete_history();
       if (res && res.ok) {
@@ -3300,6 +3454,7 @@
 
   if (devicesBtn) {
     devicesBtn.addEventListener("click", () => {
+      closeTopMenu();
       if (deviceCheckModal) deviceCheckModal.classList.remove("hidden");
     });
   }
@@ -3407,6 +3562,7 @@
   }
 
   settingsBtn.addEventListener("click", async () => {
+    closeTopMenu();
     await ensurePythonWebConnected();
     try {
       const data = await api().get_settings();
@@ -3505,6 +3661,7 @@
 
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
+    closeTopMenu();
     if (!confirmModal.classList.contains("hidden")) {
       resolveConfirm(false);
     } else if (!settingsModal.classList.contains("hidden")) {
