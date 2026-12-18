@@ -8,18 +8,26 @@ import unittest
 
 from database.database import (
     DatabaseSecurityError,
+    create_chat_session,
+    delete_chat_session,
     delete_conversation_history,
+    delete_memory_fact,
     fetch_action_records,
     fetch_all_conversation,
+    fetch_all_memory_facts,
     fetch_cloud_usage,
+    fetch_past_chat_summaries,
     fetch_recent_conversation,
     initialize_database,
+    list_chat_sessions,
     load_settings_from_db,
     record_cloud_usage,
+    rename_chat_session,
     reset_cloud_usage,
     save_action_record,
     save_conversation_message,
     save_settings_to_db,
+    upsert_memory_facts,
 )
 from safety.action_log import ActionLog
 
@@ -120,3 +128,30 @@ class TestDatabase(unittest.TestCase):
             self.assertIsNone(reset["rate_limit"])
             with self.assertRaises(DatabaseSecurityError):
                 save_conversation_message(db_path, "user", b"\x00\x01")  # type: ignore[arg-type]
+
+    def test_chat_sessions_and_cross_chat_memory_facts(self) -> None:
+        """Verify multi-chat session creation, rename, switching, deletion, and memory_facts CRUD."""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            db_path = Path(tmp_dir) / "test_quadris.db"
+            c1 = create_chat_session(db_path, title="Project Alpha")
+            c2 = create_chat_session(db_path, title="Daily Notes")
+            save_conversation_message(db_path, "user", "Alpha hello", session_id=c1["id"])
+            save_conversation_message(db_path, "user", "Notes hello", session_id=c2["id"])
+
+            self.assertEqual([r["content"] for r in fetch_all_conversation(db_path, session_id=c1["id"])], ["Alpha hello"])
+            self.assertTrue(rename_chat_session(db_path, c1["id"], "Alpha Renamed"))
+            sessions = list_chat_sessions(db_path)
+            self.assertTrue(any(s["title"] == "Alpha Renamed" and s["message_count"] == 1 for s in sessions))
+
+            past = fetch_past_chat_summaries(db_path, exclude_session_id=c2["id"])
+            self.assertEqual(len(past), 1)
+            self.assertEqual(past[0]["title"], "Alpha Renamed")
+
+            upsert_memory_facts(db_path, [{"key": "contact:my friend", "label": "My Friend", "value": "pal@example.com"}])
+            facts = fetch_all_memory_facts(db_path)
+            self.assertEqual(len(facts), 1)
+            self.assertEqual(facts[0]["value"], "pal@example.com")
+            self.assertTrue(delete_memory_fact(db_path, "contact:my friend"))
+            self.assertEqual(fetch_all_memory_facts(db_path), [])
+            self.assertTrue(delete_chat_session(db_path, c1["id"]))
+            self.assertEqual(len(list_chat_sessions(db_path)), 1)

@@ -19,6 +19,7 @@
   const logsCloseBtn = document.getElementById("logs-close-btn");
   const logPanel = document.getElementById("log-panel");
   const devicesBtn = document.getElementById("devices-btn");
+  const newChatBtn = document.getElementById("new-chat-btn");
   const viewHistoryBtn = document.getElementById("view-history-btn");
   const deleteHistoryBtn = document.getElementById("delete-history-btn");
   const settingsBtn = document.getElementById("settings-btn");
@@ -44,6 +45,8 @@
 
   const historyModal = document.getElementById("history-modal");
   const historyList = document.getElementById("history-list");
+  const historyNewChatBtn = document.getElementById("history-new-chat-btn");
+  const memoryFactsList = document.getElementById("memory-facts-list");
   const historyCloseBtn = document.getElementById("history-close-btn");
 
   const stepsModal = document.getElementById("steps-modal");
@@ -183,7 +186,7 @@
           if (part) combined += (combined ? " " : "") + part;
         }
         if (!combined) return;
-        const m = combined.match(/\b(?:hey\s+|ok(?:ay)?\s+)?quadris\b[\s,:-]*(.*)$/i);
+        const m = combined.match(/\b(?:hey\s+|ok(?:ay)?\s+)?(?:qadris|quadris|quadrus|kwadris|quadress)\b[\s,:-]*(.*)$/i);
         let cmd = "";
         if (m) {
           mediaState.wakeAwaitingCmd = true;
@@ -563,15 +566,260 @@
     return res && res.ok ? res : null;
   }
 
-  function parseOfflineDraftEmailCommand(cleaned) {
+  function extractMemoryFactsJs(rawText) {
+    const cleaned = String(rawText || "").trim();
+    if (!cleaned || /\b(password|passwd|api[_-]?key|secret|token|pin|otp|cvv)\b/i.test(cleaned)) {
+      return [];
+    }
+    const stopNames = new Set([
+      "this", "that", "my", "the", "and", "here", "is", "are", "mail", "email",
+      "send", "draft", "write", "open", "gmail", "to", "about", "for", "with", "his", "her", "their", "id"
+    ]);
+    const facts = new Map();
+    const emailRe = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+    const relRe = /\bmy\s+(friend|best\s+friend|boss|manager|mom|mother|dad|father|brother|sister|wife|husband|partner|teacher|sir|madam|colleague|client)\b(?:\s+([A-Za-z]{2,24}))?/gi;
+    let m;
+    while ((m = emailRe.exec(cleaned)) !== null) {
+      const email = m[0].trim();
+      const prefix = cleaned.slice(Math.max(0, m.index - 70), m.index).trim();
+      let matchedRel = null;
+      let rm;
+      relRe.lastIndex = 0;
+      while ((rm = relRe.exec(prefix)) !== null) matchedRel = rm;
+      if (matchedRel) {
+        const rel = matchedRel[1].trim().toLowerCase().replace(/\s+/g, " ");
+        let personName = (matchedRel[2] || "").trim();
+        if (stopNames.has(personName.toLowerCase())) personName = "";
+        const relKey = "contact:my " + rel;
+        const relLabel = "My " + rel.charAt(0).toUpperCase() + rel.slice(1) + (personName ? " (" + personName + ")" : "");
+        facts.set(relKey, { key: relKey, label: relLabel, value: email });
+        if (personName) {
+          const nk = "contact:" + personName.toLowerCase();
+          facts.set(nk, { key: nk, label: personName, value: email });
+        }
+        continue;
+      }
+      if (/(?:this\s+is\s+my|my\s+own|my)\s+(?:e?mail|mail)(?:\s+id)?(?:\s+is|:)?\s*$/i.test(prefix)) {
+        facts.set("my_email", { key: "my_email", label: "My Email", value: email });
+        continue;
+      }
+      const named = prefix.match(/\b([A-Za-z]{2,24})(?:'s)?\s+(?:e?mail|mail)(?:\s+id)?(?:\s+is|:)?\s*$/i);
+      if (named && !stopNames.has(named[1].toLowerCase())) {
+        const person = named[1].trim();
+        facts.set("contact:" + person.toLowerCase(), { key: "contact:" + person.toLowerCase(), label: person, value: email });
+      }
+    }
+    const nameMatch = cleaned.match(/\bmy\s+name\s+is\s+([A-Za-z][A-Za-z\s]{1,30}?)(?:[.!,\n]|$)/i);
+    if (nameMatch) {
+      const uname = nameMatch[1].replace(/\s+/g, " ").trim();
+      if (uname && !stopNames.has(uname.toLowerCase())) {
+        facts.set("user_name", { key: "user_name", label: "User Name", value: uname });
+      }
+    }
+    const remMatch = cleaned.match(/^(?:hey\s+(?:qadris|quadris)|qadris|quadris|please)?[\s,]*(?:remember|note\s+down|keep\s+in\s+mind|from\s+now\s+on|next\s+time)(?:\s+that)?[\s,:]*(.+)$/i);
+    if (remMatch && remMatch[1] && remMatch[1].trim()) {
+      const val = remMatch[1].trim().slice(0, 220);
+      const slug = val.slice(0, 40).toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || "note";
+      facts.set("fact:" + slug, { key: "fact:" + slug, label: "Remembered", value: val });
+    }
+    const lessonMatch = cleaned.match(/\b(?:you\s+made\s+a\s+mistake|that\s+was\s+(?:wrong|a\s+mistake)|learn\s+from\s+(?:this|your\s+mistake)|don't\s+do|do\s+not\s+do|never\s+do|instead\s+of)\b(.+)$/i);
+    if (lessonMatch && cleaned.length <= 260) {
+      const lval = cleaned.slice(0, 220);
+      const lslug = lval.slice(0, 40).toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || "lesson";
+      facts.set("lesson:" + lslug, { key: "lesson:" + lslug, label: "Lesson Learned", value: lval });
+    }
+    return Array.from(facts.values());
+  }
+
+  function mergeMemoryFactsJs(existingList, newFacts) {
+    const map = new Map();
+    for (const item of Array.isArray(existingList) ? existingList : []) {
+      if (item && item.key && item.value) map.set(String(item.key), { ...item });
+    }
+    for (const item of Array.isArray(newFacts) ? newFacts : []) {
+      if (item && item.key && item.value) {
+        map.set(String(item.key), { key: String(item.key), label: String(item.label || item.key), value: String(item.value), updated_at: new Date().toISOString() });
+      }
+    }
+    return Array.from(map.values());
+  }
+
+  function resolveRecipientFromMemoryJs(hint, facts) {
+    const clean = String(hint || "").trim().toLowerCase().replace(/[.,!?"']+$/g, "");
+    if (!clean) return "";
+    if (/^[^\s,;]+@[^\s,;]+\.[^\s,;]{2,}$/.test(clean)) return clean;
+    const emailFacts = (Array.isArray(facts) ? facts : []).filter(
+      (item) => item && /^[^\s,;]+@[^\s,;]+\.[^\s,;]{2,}$/.test(String(item.value || "").trim())
+    );
+    if (emailFacts.length === 0) return "";
+    if (clean === "me" || clean === "myself" || clean === "my mail" || clean === "my email") {
+      const mine = emailFacts.find((item) => item.key === "my_email");
+      if (mine) return String(mine.value).trim();
+    }
+    const stripped = clean.startsWith("my ") ? clean.slice(3).trim() : clean;
+    const directKeys = new Set(["contact:" + clean, "contact:my " + stripped, "contact:" + stripped]);
+    for (const item of emailFacts) {
+      if (directKeys.has(String(item.key || "").toLowerCase())) return String(item.value).trim();
+    }
+    for (const item of emailFacts) {
+      const lbl = String(item.label || "").toLowerCase();
+      const k = String(item.key || "").toLowerCase();
+      if (stripped && (lbl.includes(stripped) || k.includes(stripped))) return String(item.value).trim();
+    }
+    return "";
+  }
+
+  function createSessionStoreHelpers(state, persistFn) {
+    function ensureInitialized() {
+      if (!Array.isArray(state.memoryFacts)) state.memoryFacts = [];
+      if (!Array.isArray(state.sessions) || state.sessions.length === 0) {
+        const now = new Date().toISOString();
+        const legacyMsgs = Array.isArray(state.history) ? state.history : [];
+        const firstUser = legacyMsgs.find((m) => m && m.role === "user");
+        const autoTitle = firstUser ? String(firstUser.content || "").trim().split(/\s+/).slice(0, 6).join(" ").slice(0, 48) || "New Chat" : "New Chat";
+        const id = "chat-" + Date.now().toString(36);
+        state.sessions = [{ id, title: autoTitle, created_at: now, updated_at: now, messages: legacyMsgs }];
+        state.activeSessionId = id;
+      }
+      if (!state.activeSessionId || !state.sessions.some((s) => s.id === state.activeSessionId)) {
+        state.activeSessionId = state.sessions[0].id;
+      }
+    }
+
+    function activeSession() {
+      ensureInitialized();
+      return state.sessions.find((s) => s.id === state.activeSessionId) || state.sessions[0];
+    }
+
+    function appendMessages(msgs) {
+      ensureInitialized();
+      const session = activeSession();
+      const now = new Date().toISOString();
+      if (state.settings.save_history_enabled) {
+        for (const msg of msgs) {
+          session.messages.push(msg);
+          if (msg.role === "user" && session.title === "New Chat") {
+            session.title = String(msg.content || "").trim().split(/\s+/).slice(0, 6).join(" ").slice(0, 48) || "New Chat";
+          }
+        }
+        session.updated_at = now;
+      }
+      persistFn();
+    }
+
+    function learnFromText(rawText) {
+      const learned = extractMemoryFactsJs(rawText);
+      if (learned.length > 0 && state.settings.save_history_enabled) {
+        state.memoryFacts = mergeMemoryFactsJs(state.memoryFacts, learned);
+        persistFn();
+      }
+      return learned;
+    }
+
+    function buildPastChatSummaries() {
+      ensureInitialized();
+      return state.sessions
+        .filter((s) => s.id !== state.activeSessionId && Array.isArray(s.messages) && s.messages.length > 0)
+        .slice(0, 6)
+        .map((s) => ({
+          id: s.id,
+          title: s.title,
+          summary: s.messages
+            .slice(-4)
+            .map((m) => `${m.role}: ${String(m.content || "").trim().slice(0, 90)}`)
+            .join(" | "),
+        }));
+    }
+
+    return {
+      ensureInitialized,
+      activeSession,
+      appendMessages,
+      learnFromText,
+      buildPastChatSummaries,
+      listChats() {
+        ensureInitialized();
+        return state.sessions
+          .slice()
+          .sort((a, b) => String(b.updated_at || "").localeCompare(String(a.updated_at || "")))
+          .map((s) => ({
+            id: s.id,
+            title: s.title,
+            created_at: s.created_at,
+            updated_at: s.updated_at,
+            message_count: Array.isArray(s.messages) ? s.messages.length : 0,
+          }));
+      },
+      createNewChat(title = "New Chat") {
+        ensureInitialized();
+        const now = new Date().toISOString();
+        const id = "chat-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 6);
+        const cleanTitle = String(title || "New Chat").trim().slice(0, 80) || "New Chat";
+        const entry = { id, title: cleanTitle, created_at: now, updated_at: now, messages: [] };
+        state.sessions.unshift(entry);
+        state.activeSessionId = id;
+        persistFn();
+        return { ok: true, session_id: id, title: cleanTitle, messages: [] };
+      },
+      switchChat(sessionId) {
+        ensureInitialized();
+        const found = state.sessions.find((s) => s.id === sessionId);
+        if (!found) return { ok: false, error: "Chat session not found." };
+        state.activeSessionId = found.id;
+        persistFn();
+        return { ok: true, session_id: found.id, title: found.title, messages: found.messages || [] };
+      },
+      renameChat(sessionId, newTitle) {
+        ensureInitialized();
+        const clean = String(newTitle || "").trim().slice(0, 80);
+        if (!clean) return { ok: false, error: "Chat title cannot be empty." };
+        const found = state.sessions.find((s) => s.id === sessionId);
+        if (!found) return { ok: false, error: "Chat session not found." };
+        found.title = clean;
+        found.updated_at = new Date().toISOString();
+        persistFn();
+        return { ok: true };
+      },
+      deleteChat(sessionId) {
+        ensureInitialized();
+        const idx = state.sessions.findIndex((s) => s.id === sessionId);
+        if (idx < 0) return { ok: false, error: "Chat session not found." };
+        state.sessions.splice(idx, 1);
+        let switchedMsgs = null;
+        if (state.activeSessionId === sessionId) {
+          if (state.sessions.length > 0) {
+            state.activeSessionId = state.sessions[0].id;
+            switchedMsgs = state.sessions[0].messages || [];
+          } else {
+            const now = new Date().toISOString();
+            const id = "chat-" + Date.now().toString(36);
+            state.sessions = [{ id, title: "New Chat", created_at: now, updated_at: now, messages: [] }];
+            state.activeSessionId = id;
+            switchedMsgs = [];
+          }
+        }
+        persistFn();
+        return { ok: true, active_session_id: state.activeSessionId, messages: switchedMsgs };
+      },
+    };
+  }
+
+  function parseOfflineDraftEmailCommand(cleaned, memoryFacts = []) {
     const m = String(cleaned || "").match(
-      /^(?:open\s+(?:gmail|mail|email)\s+(?:and\s+)?)?(?:draft|compose|write|send)\s+(?:an?\s+)?(?:e?mail|mail)(?:\s+(?:to|for)\s+([^\s,;]+@[^\s,;]+))?(?:\s+(?:about|subject|regarding)\s+(.+?))?(?:\s+(?:saying|body|message|content|text|with(?:\s+text)?)\s+(.+))?[.!?]*$/i
+      /^(?:open\s+(?:gmail|mail|email)\s+(?:and\s+)?)?(?:draft|compose|write|send)\s+(?:an?\s+)?(?:e?mail|mail|message)(?:\s+(?:to|for)\s+(.+?))?(?:\s+(about|subject|regarding|saying|body|message|content|text|with(?:\s+text)?|:)\s+(.+))?[.!?]*$/i
     );
     if (!m) return null;
-    const to = (m[1] || "").trim();
-    const subject = (m[2] || "").trim() || "Draft";
-    const body = (m[3] || "").trim();
-    if (!to && !body && !m[2]) {
+    const rawRec = (m[1] || "").trim().replace(/[.,]+$/, "");
+    const sep = (m[2] || "").trim().toLowerCase();
+    let body = (m[3] || "").trim();
+    if ((sep === "about" || sep === "regarding") && /^that\s+/i.test(body)) {
+      body = body.slice(5).trim();
+    }
+    const to = /^[^\s,;]+@[^\s,;]+$/.test(rawRec)
+      ? rawRec
+      : resolveRecipientFromMemoryJs(rawRec, memoryFacts);
+    const subject = (sep === "about" || sep === "regarding") && body ? body.slice(0, 60).replace(/\.$/, "") : "Draft";
+    if (!to && !body && !rawRec) {
       return { to: "", subject: "Draft", body: "" };
     }
     return { to, subject, body };
@@ -872,7 +1120,9 @@
         cloud_request_limit: 1000,
         save_history_enabled: true,
       },
-      history: [],
+      sessions: [],
+      activeSessionId: null,
+      memoryFacts: [],
       actionLog: [],
     };
 
@@ -884,6 +1134,9 @@
         return {
           settings: { ...defaults.settings, ...(parsed.settings || {}) },
           history: Array.isArray(parsed.history) ? parsed.history : [],
+          sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
+          activeSessionId: parsed.activeSessionId || null,
+          memoryFacts: Array.isArray(parsed.memoryFacts) ? parsed.memoryFacts : [],
           actionLog: Array.isArray(parsed.actionLog) ? parsed.actionLog : [],
         };
       } catch (_) {
@@ -901,12 +1154,17 @@
           PREVIEW_STORAGE_KEY,
           JSON.stringify({
             settings: state.settings,
-            history: state.history,
+            sessions: state.sessions,
+            activeSessionId: state.activeSessionId,
+            memoryFacts: state.memoryFacts,
             actionLog: state.actionLog,
           })
         );
       } catch (_) {}
     }
+
+    const store = createSessionStoreHelpers(state, persist);
+    store.ensureInitialized();
 
     function modelLabel() {
       if (state.settings.ai_provider === "ollama") {
@@ -931,6 +1189,7 @@
 
     return {
       async get_initial_state() {
+        const active = store.activeSession();
         return {
           unlocked: state.unlocked,
           model_label: modelLabel(),
@@ -938,6 +1197,8 @@
           status: "Ready",
           save_history_enabled: state.settings.save_history_enabled,
           action_log: state.unlocked ? state.actionLog : [],
+          active_session_id: state.unlocked ? active.id : null,
+          active_messages: state.unlocked ? active.messages || [] : [],
         };
       },
       async unlock_app(password) {
@@ -966,10 +1227,8 @@
       },
       async send_message(text) {
         if (!state.unlocked) return { ok: false, error: "Locked. Enter your password first." };
-        if (state.settings.save_history_enabled) {
-          state.history.push({ timestamp: new Date().toISOString(), role: "user", content: text });
-          persist();
-        }
+        const learnedNow = store.learnFromText(text);
+        store.appendMessages([{ timestamp: new Date().toISOString(), role: "user", content: text }]);
         const previewSites = {
           google: "https://www.google.com",
           youtube: "https://www.youtube.com",
@@ -1109,7 +1368,7 @@
           let isError = false;
 
           const siteSearchUrl = matchPreviewSiteSearch(cleaned);
-          const draftEmailReq = parseOfflineDraftEmailCommand(cleaned);
+          const draftEmailReq = parseOfflineDraftEmailCommand(cleaned, state.memoryFacts);
           const createNoteReq = parseOfflineCreateNoteCommand(cleaned);
           const visitMatch = cleaned.match(/^(?:go\s+to|visit|browse(?:\s+to)?)\s+(.+?)[.!?]*$/i);
           const openMatch = cleaned.match(/^(?:open|launch|start)(?:\s+up)?\s+(.+?)[.!?]*$/i);
@@ -1231,6 +1490,10 @@
               pushLog("create_folder", "ok", "Confirmed folder action for " + folderPath);
               reply = "Confirmed folder '" + folderPath + "' (disk writes run in desktop mode).";
             }
+          } else if (learnedNow.length > 0) {
+            const summary = learnedNow.map((f) => `${f.label}: ${f.value}`).join(", ");
+            pushLog("memory_save", "ok", "Remembered: " + summary);
+            reply = "Remembered across chats: " + summary + ".";
           } else {
             const reason = lastPingError ? " (" + lastPingError + ")" : "";
             if (hasAndroidBridge()) {
@@ -1258,10 +1521,7 @@
             }]);
           }
 
-          if (state.settings.save_history_enabled) {
-            state.history.push({ timestamp: new Date().toISOString(), role: "assistant", content: reply });
-            persist();
-          }
+          store.appendMessages([{ timestamp: new Date().toISOString(), role: "assistant", content: reply }]);
           window.quadrisOnEvent({ type: "busy", busy: false });
           window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: reply, is_error: isError });
           window.quadrisOnEvent({ type: "status", status: isError ? "Error" : "Ready" });
@@ -1295,14 +1555,43 @@
         return { ok: true };
       },
       async get_saved_history() {
-        return state.unlocked ? state.history : [];
+        return state.unlocked ? store.activeSession().messages || [] : [];
+      },
+      async list_chats() {
+        return state.unlocked ? store.listChats() : [];
+      },
+      async create_new_chat(title = "New Chat") {
+        if (!state.unlocked) return { ok: false, error: "Locked." };
+        return store.createNewChat(title);
+      },
+      async switch_chat(sessionId) {
+        if (!state.unlocked) return { ok: false, error: "Locked." };
+        return store.switchChat(sessionId);
+      },
+      async rename_chat(sessionId, newTitle) {
+        if (!state.unlocked) return { ok: false, error: "Locked." };
+        return store.renameChat(sessionId, newTitle);
+      },
+      async delete_chat(sessionId) {
+        if (!state.unlocked) return { ok: false, error: "Locked." };
+        return store.deleteChat(sessionId);
+      },
+      async get_memories() {
+        return state.unlocked ? state.memoryFacts || [] : [];
+      },
+      async delete_memory(key) {
+        if (!state.unlocked) return { ok: false };
+        state.memoryFacts = (state.memoryFacts || []).filter((item) => item.key !== key);
+        persist();
+        return { ok: true };
       },
       async request_delete_history() {
         if (!state.unlocked) return { ok: false };
-        const ok = await askLocalConfirm("Delete all saved conversation history?");
+        const ok = await askLocalConfirm("Delete all messages in current chat?");
         if (!ok) return { ok: false };
-        const count = state.history.length;
-        state.history = [];
+        const active = store.activeSession();
+        const count = (active.messages || []).length;
+        active.messages = [];
         persist();
         window.quadrisOnEvent({
           type: "chat_message",
@@ -1313,7 +1602,7 @@
         return { ok: true };
       },
       async get_settings() {
-        const used = state.history.length;
+        const used = (store.activeSession().messages || []).length;
         const hLimit = Math.max(1, Number(state.settings.history_limit || 20));
         const hUsedPct = Math.min(100, Number(((used / hLimit) * 100).toFixed(1)));
         const hRemPct = Number(Math.max(0, 100 - hUsedPct).toFixed(1));
@@ -1474,6 +1763,27 @@
       async get_saved_history() {
         return callRpc("get_saved_history");
       },
+      async list_chats() {
+        return callRpc("list_chats");
+      },
+      async create_new_chat(title = "New Chat") {
+        return callRpc("create_new_chat", [title]);
+      },
+      async switch_chat(sessionId) {
+        return callRpc("switch_chat", [sessionId]);
+      },
+      async rename_chat(sessionId, newTitle) {
+        return callRpc("rename_chat", [sessionId, newTitle]);
+      },
+      async delete_chat(sessionId) {
+        return callRpc("delete_chat", [sessionId]);
+      },
+      async get_memories() {
+        return callRpc("get_memories");
+      },
+      async delete_memory(key) {
+        return callRpc("delete_memory", [key]);
+      },
       async request_delete_history() {
         return callRpc("request_delete_history");
       },
@@ -1506,6 +1816,9 @@
         save_history_enabled: true,
       },
       history: [],
+      sessions: [],
+      activeSessionId: null,
+      memoryFacts: [],
       actionLog: [],
       cloudUsage: { requests_used: 0, total_units: 0 },
     };
@@ -1518,6 +1831,9 @@
         return {
           settings: { ...defaults.settings, ...(parsed.settings || {}) },
           history: Array.isArray(parsed.history) ? parsed.history : [],
+          sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
+          activeSessionId: parsed.activeSessionId || null,
+          memoryFacts: Array.isArray(parsed.memoryFacts) ? parsed.memoryFacts : [],
           actionLog: Array.isArray(parsed.actionLog) ? parsed.actionLog : [],
           cloudUsage: { ...defaults.cloudUsage, ...(parsed.cloudUsage || {}) },
         };
@@ -1535,13 +1851,18 @@
           VERCEL_STORAGE_KEY,
           JSON.stringify({
             settings: state.settings,
-            history: state.history,
+            sessions: state.sessions,
+            activeSessionId: state.activeSessionId,
+            memoryFacts: state.memoryFacts,
             actionLog: state.actionLog,
             cloudUsage: state.cloudUsage,
           })
         );
       } catch (_) {}
     }
+
+    const store = createSessionStoreHelpers(state, persist);
+    store.ensureInitialized();
 
     function modelLabel() {
       if (state.settings.ai_provider === "cloud") {
@@ -1588,7 +1909,7 @@
 
     function buildUsageLimits() {
       const hLimit = Math.max(1, Number(state.settings.history_limit || 20));
-      const hUsed = Math.min(hLimit, state.history.length);
+      const hUsed = Math.min(hLimit, (store.activeSession().messages || []).length);
       const hUsedPct = Math.min(100, Number(((hUsed / hLimit) * 100).toFixed(1)));
       const hRemPct = Number(Math.max(0, 100 - hUsedPct).toFixed(1));
       const cLimit = Math.max(1, Number(state.settings.cloud_request_limit || 1000));
@@ -1617,6 +1938,7 @@
 
     return {
       async get_initial_state() {
+        const active = store.activeSession();
         return {
           unlocked: state.unlocked,
           model_label: modelLabel(),
@@ -1624,6 +1946,8 @@
           status: "Ready",
           save_history_enabled: state.settings.save_history_enabled,
           action_log: state.unlocked ? state.actionLog : [],
+          active_session_id: state.unlocked ? active.id : null,
+          active_messages: state.unlocked ? active.messages || [] : [],
         };
       },
       async unlock_app(password) {
@@ -1653,22 +1977,15 @@
       async send_message(text) {
         if (!state.unlocked) return { ok: false, error: "Locked. Enter your password first." };
         const rawTrimmed = String(text || "").trim();
+        store.learnFromText(rawTrimmed);
         if (hasAndroidBridge()) {
           if (isScanAppsCommand(rawTrimmed)) {
             const scanResult = await runMobileDeviceCheck(pushLog);
-            if (!siteSearchUrl && !draftEmailReq && !createNoteReq && !(visitMatch && matchPreviewWebsite(visitMatch[1])) && !openMatch) {
-            setTaskSteps(text, [{
-              label: "Step 1: " + (isError ? "Command blocked or backend disconnected" : "Complete request"),
-              status: isError ? "error" : "done",
-              detail: reply,
-            }]);
-          }
-
-          if (state.settings.save_history_enabled) {
-              state.history.push({ timestamp: new Date().toISOString(), role: "user", content: text });
-              state.history.push({ timestamp: new Date().toISOString(), role: "assistant", content: scanResult.summaryLine });
-            }
-            persist();
+            setTaskSteps(text, [{ label: "Step 1: Scan installed device apps", status: "done", detail: scanResult.summaryLine }]);
+            store.appendMessages([
+              { timestamp: new Date().toISOString(), role: "user", content: text },
+              { timestamp: new Date().toISOString(), role: "assistant", content: scanResult.summaryLine },
+            ]);
             window.quadrisOnEvent({ type: "busy", busy: false });
             window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: scanResult.summaryLine, is_error: false });
             window.quadrisOnEvent({ type: "status", status: "Ready" });
@@ -1681,19 +1998,10 @@
               const openedReply = "Opened " + androidApp.app + " on your device.";
               pushLog("open_mobile_app", "ok", "Opened " + androidApp.app + " (" + androidApp.packageName + ")");
               setTaskSteps(text, [{ label: "Step 1: Launch Android app " + androidApp.app, status: "done", detail: androidApp.packageName }]);
-              if (!siteSearchUrl && !draftEmailReq && !createNoteReq && !(visitMatch && matchPreviewWebsite(visitMatch[1])) && !openMatch) {
-            setTaskSteps(text, [{
-              label: "Step 1: " + (isError ? "Command blocked or backend disconnected" : "Complete request"),
-              status: isError ? "error" : "done",
-              detail: reply,
-            }]);
-          }
-
-          if (state.settings.save_history_enabled) {
-                state.history.push({ timestamp: new Date().toISOString(), role: "user", content: text });
-                state.history.push({ timestamp: new Date().toISOString(), role: "assistant", content: openedReply });
-              }
-              persist();
+              store.appendMessages([
+                { timestamp: new Date().toISOString(), role: "user", content: text },
+                { timestamp: new Date().toISOString(), role: "assistant", content: openedReply },
+              ]);
               window.quadrisOnEvent({ type: "busy", busy: false });
               window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: openedReply, is_error: false });
               window.quadrisOnEvent({ type: "status", status: "Ready" });
@@ -1702,10 +2010,16 @@
           }
         }
         const hLimit = Math.max(1, Number(state.settings.history_limit || 20));
-        const recentHistory = state.history
+        const recentHistory = (store.activeSession().messages || [])
           .slice(-hLimit)
           .map((item) => ({ role: item.role, content: item.content }));
-        const res = await callVercelRpc("send_message", [text, recentHistory, state.settings]);
+        const res = await callVercelRpc("send_message", [
+          text,
+          recentHistory,
+          state.settings,
+          state.memoryFacts || [],
+          store.buildPastChatSummaries(),
+        ]);
         window.quadrisOnEvent({ type: "busy", busy: false });
 
         if (!res || !res.ok) {
@@ -1714,6 +2028,10 @@
           window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: errText, is_error: true });
           window.quadrisOnEvent({ type: "status", status: "Error" });
           return { ok: true };
+        }
+
+        if (Array.isArray(res.learned_facts) && res.learned_facts.length > 0 && state.settings.save_history_enabled) {
+          state.memoryFacts = mergeMemoryFactsJs(state.memoryFacts, res.learned_facts);
         }
 
         if (Array.isArray(res.tool_events) && res.tool_events.length > 0) {
@@ -1746,13 +2064,10 @@
           }
         }
         const replyText = String(res.reply || "");
-        if (state.settings.save_history_enabled) {
-          state.history.push({ timestamp: new Date().toISOString(), role: "user", content: text });
-          state.history.push({ timestamp: new Date().toISOString(), role: "assistant", content: replyText });
-          persist();
-        } else {
-          persist();
-        }
+        store.appendMessages([
+          { timestamp: new Date().toISOString(), role: "user", content: text },
+          { timestamp: new Date().toISOString(), role: "assistant", content: replyText },
+        ]);
         window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: replyText, is_error: false });
         window.quadrisOnEvent({ type: "status", status: "Ready" });
         return { ok: true };
@@ -1774,13 +2089,42 @@
         return { ok: true };
       },
       async get_saved_history() {
-        return state.unlocked ? state.history : [];
+        return state.unlocked ? store.activeSession().messages || [] : [];
+      },
+      async list_chats() {
+        return state.unlocked ? store.listChats() : [];
+      },
+      async create_new_chat(title = "New Chat") {
+        if (!state.unlocked) return { ok: false, error: "Locked." };
+        return store.createNewChat(title);
+      },
+      async switch_chat(sessionId) {
+        if (!state.unlocked) return { ok: false, error: "Locked." };
+        return store.switchChat(sessionId);
+      },
+      async rename_chat(sessionId, newTitle) {
+        if (!state.unlocked) return { ok: false, error: "Locked." };
+        return store.renameChat(sessionId, newTitle);
+      },
+      async delete_chat(sessionId) {
+        if (!state.unlocked) return { ok: false, error: "Locked." };
+        return store.deleteChat(sessionId);
+      },
+      async get_memories() {
+        return state.unlocked ? state.memoryFacts || [] : [];
+      },
+      async delete_memory(key) {
+        if (!state.unlocked) return { ok: false };
+        state.memoryFacts = (state.memoryFacts || []).filter((item) => item.key !== key);
+        persist();
+        return { ok: true };
       },
       async request_delete_history() {
-        const ok = await askLocalConfirm("Delete all saved conversation history?");
+        const ok = await askLocalConfirm("Delete all messages in current chat?");
         if (!ok) return { ok: false };
-        const count = state.history.length;
-        state.history = [];
+        const active = store.activeSession();
+        const count = (active.messages || []).length;
+        active.messages = [];
         persist();
         window.quadrisOnEvent({
           type: "chat_message",
@@ -1888,6 +2232,23 @@
     row.appendChild(bubble);
     chatStream.appendChild(row);
     chatStream.scrollTop = chatStream.scrollHeight;
+  }
+
+  function replaceChatStreamMessages(messages) {
+    Array.from(chatStream.querySelectorAll(".msg-row")).forEach((node) => node.remove());
+    const list = Array.isArray(messages) ? messages : [];
+    if (list.length === 0) {
+      if (emptyState) emptyState.classList.remove("hidden");
+      return;
+    }
+    if (emptyState) emptyState.classList.add("hidden");
+    for (const item of list) {
+      if (!item || typeof item !== "object") continue;
+      const role = String(item.role || "").toLowerCase();
+      if (role === "tool" || role === "system") continue;
+      const sender = role === "user" ? "You" : "Quadris";
+      appendMessage(sender, String(item.content || ""), false);
+    }
   }
 
   function renderActionLog(entries) {
@@ -2236,28 +2597,259 @@
     } catch (_) {}
   });
 
-  viewHistoryBtn.addEventListener("click", async () => {
+  let activeHistorySessionId = null;
+
+  async function handleCreateNewChat(closeModalAfter = false) {
     await ensurePythonWebConnected();
     try {
-      const entries = await api().get_saved_history();
-      if (entries && entries.ok === false) {
-        appendMessage("Quadris", entries.error || "Could not load history.", true);
+      const res = await api().create_new_chat("New Chat");
+      if (res && res.ok === false) {
+        appendMessage("Quadris", res.error || "Could not create new chat.", true);
         return;
       }
-      historyList.textContent = "";
-      if (!Array.isArray(entries) || entries.length === 0) {
-        const empty = document.createElement("div");
-        empty.className = "log-empty";
-        empty.textContent = "No saved conversation history.";
-        historyList.appendChild(empty);
+      activeHistorySessionId = (res && res.session_id) || activeHistorySessionId;
+      replaceChatStreamMessages((res && res.messages) || []);
+      setStatus("Ready");
+      if (closeModalAfter) {
+        historyModal.classList.add("hidden");
       } else {
-        for (const item of entries) {
-          const card = document.createElement("div");
-          card.className = "history-item";
-          card.textContent = `[${String(item.timestamp || "").slice(0, 19).replace("T", " ")}] ${String(item.role || "").toUpperCase()}: ${item.content || ""}`;
-          historyList.appendChild(card);
+        await renderHistoryModalContent();
+      }
+      chatInput.focus();
+    } catch (err) {
+      appendMessage("Quadris", "Could not create new chat: " + (err && err.message ? err.message : err), true);
+    }
+  }
+
+  async function renderHistoryModalContent() {
+    await ensurePythonWebConnected();
+    const initial = await api().get_initial_state();
+    if (initial && initial.active_session_id) {
+      activeHistorySessionId = initial.active_session_id;
+    }
+    const sessions = await api().list_chats();
+    const memories = await api().get_memories();
+    if (sessions && sessions.ok === false) {
+      appendMessage("Quadris", sessions.error || "Could not load history.", true);
+      return;
+    }
+    historyList.textContent = "";
+    const sessionItems = Array.isArray(sessions) ? sessions : [];
+    if (sessionItems.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "log-empty";
+      empty.textContent = "No chats yet. Tap '+ Add a New Chat' to start.";
+      historyList.appendChild(empty);
+    } else {
+      for (const session of sessionItems) {
+        const card = document.createElement("div");
+        const isActive = activeHistorySessionId && session.id === activeHistorySessionId;
+        card.className = "history-session-card" + (isActive ? " history-session-active" : "");
+
+        const topRow = document.createElement("div");
+        topRow.className = "history-session-top";
+
+        const titleEl = document.createElement("div");
+        titleEl.className = "history-session-title";
+        titleEl.textContent = String(session.title || "New Chat");
+
+        const menuBtn = document.createElement("button");
+        menuBtn.type = "button";
+        menuBtn.className = "outline-btn mini-btn";
+        menuBtn.textContent = "...";
+        menuBtn.setAttribute("aria-label", "Chat options");
+
+        topRow.appendChild(titleEl);
+        topRow.appendChild(menuBtn);
+
+        const metaEl = document.createElement("div");
+        metaEl.className = "history-session-meta";
+        const count = Number(session.message_count || 0);
+        const stamp = String(session.updated_at || session.created_at || "").slice(0, 16).replace("T", " ");
+        metaEl.textContent = `${count} message(s)${stamp ? " | " + stamp : ""}${isActive ? " | Active" : ""}`;
+
+        const actionBar = document.createElement("div");
+        actionBar.className = "history-action-toggle hidden";
+
+        const editBtn = document.createElement("button");
+        editBtn.type = "button";
+        editBtn.className = "outline-btn mini-btn";
+        editBtn.textContent = "Edit Name";
+
+        const deleteBtn = document.createElement("button");
+        deleteBtn.type = "button";
+        deleteBtn.className = "outline-btn mini-btn";
+        deleteBtn.textContent = "Delete";
+
+        const addNewBtn = document.createElement("button");
+        addNewBtn.type = "button";
+        addNewBtn.className = "outline-btn mini-btn";
+        addNewBtn.textContent = "Add a New Chat";
+
+        actionBar.appendChild(editBtn);
+        actionBar.appendChild(deleteBtn);
+        actionBar.appendChild(addNewBtn);
+
+        const renameRow = document.createElement("div");
+        renameRow.className = "history-rename-row hidden";
+        const renameInput = document.createElement("input");
+        renameInput.type = "text";
+        renameInput.className = "history-rename-input";
+        renameInput.value = String(session.title || "New Chat");
+        const saveNameBtn = document.createElement("button");
+        saveNameBtn.type = "button";
+        saveNameBtn.className = "primary-btn mini-btn";
+        saveNameBtn.textContent = "Save";
+        renameRow.appendChild(renameInput);
+        renameRow.appendChild(saveNameBtn);
+
+        let pressTimer = null;
+        let longPressed = false;
+        const toggleActions = () => {
+          actionBar.classList.toggle("hidden");
+        };
+
+        card.addEventListener("pointerdown", (e) => {
+          if (e.target.closest("button") || e.target.closest("input")) return;
+          longPressed = false;
+          if (pressTimer) clearTimeout(pressTimer);
+          pressTimer = setTimeout(() => {
+            longPressed = true;
+            actionBar.classList.remove("hidden");
+          }, 520);
+        });
+        card.addEventListener("pointerup", () => {
+          if (pressTimer) {
+            clearTimeout(pressTimer);
+            pressTimer = null;
+          }
+        });
+        card.addEventListener("pointercancel", () => {
+          if (pressTimer) {
+            clearTimeout(pressTimer);
+            pressTimer = null;
+          }
+        });
+        card.addEventListener("contextmenu", (e) => {
+          e.preventDefault();
+          longPressed = true;
+          actionBar.classList.remove("hidden");
+        });
+
+        menuBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          toggleActions();
+        });
+
+        card.addEventListener("click", async (e) => {
+          if (longPressed || e.target.closest("button") || e.target.closest("input")) {
+            longPressed = false;
+            return;
+          }
+          const switched = await api().switch_chat(session.id);
+          if (switched && switched.ok) {
+            activeHistorySessionId = switched.session_id || session.id;
+            replaceChatStreamMessages(switched.messages || []);
+            historyModal.classList.add("hidden");
+          }
+        });
+
+        editBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          renameRow.classList.toggle("hidden");
+          if (!renameRow.classList.contains("hidden")) {
+            renameInput.focus();
+            renameInput.select();
+          }
+        });
+
+        saveNameBtn.addEventListener("click", async (e) => {
+          e.stopPropagation();
+          const newTitle = renameInput.value.trim();
+          if (!newTitle) return;
+          const res = await api().rename_chat(session.id, newTitle);
+          if (res && res.ok) {
+            await renderHistoryModalContent();
+          }
+        });
+
+        renameInput.addEventListener("keydown", async (e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            saveNameBtn.click();
+          }
+        });
+
+        deleteBtn.addEventListener("click", async (e) => {
+          e.stopPropagation();
+          const res = await api().delete_chat(session.id);
+          if (res && res.ok) {
+            if (Array.isArray(res.messages)) {
+              activeHistorySessionId = res.active_session_id || null;
+              replaceChatStreamMessages(res.messages);
+            }
+            await renderHistoryModalContent();
+          }
+        });
+
+        addNewBtn.addEventListener("click", async (e) => {
+          e.stopPropagation();
+          await handleCreateNewChat(true);
+        });
+
+        card.appendChild(topRow);
+        card.appendChild(metaEl);
+        card.appendChild(actionBar);
+        card.appendChild(renameRow);
+        historyList.appendChild(card);
+      }
+    }
+
+    if (memoryFactsList) {
+      memoryFactsList.textContent = "";
+      const factItems = Array.isArray(memories) ? memories : [];
+      if (factItems.length === 0) {
+        const emptyMem = document.createElement("div");
+        emptyMem.className = "log-empty";
+        emptyMem.textContent = "No saved cross-chat facts yet. Tell Quadris your email, friend's email, or a rule to remember.";
+        memoryFactsList.appendChild(emptyMem);
+      } else {
+        for (const fact of factItems) {
+          const row = document.createElement("div");
+          row.className = "memory-row";
+          const txt = document.createElement("span");
+          txt.textContent = `${fact.label || fact.key}: ${fact.value || ""}`;
+          const delMemBtn = document.createElement("button");
+          delMemBtn.type = "button";
+          delMemBtn.className = "outline-btn mini-btn";
+          delMemBtn.textContent = "Forget";
+          delMemBtn.addEventListener("click", async () => {
+            await api().delete_memory(fact.key);
+            await renderHistoryModalContent();
+          });
+          row.appendChild(txt);
+          row.appendChild(delMemBtn);
+          memoryFactsList.appendChild(row);
         }
       }
+    }
+  }
+
+  if (newChatBtn) {
+    newChatBtn.addEventListener("click", async () => {
+      await handleCreateNewChat(true);
+    });
+  }
+
+  if (historyNewChatBtn) {
+    historyNewChatBtn.addEventListener("click", async () => {
+      await handleCreateNewChat(true);
+    });
+  }
+
+  viewHistoryBtn.addEventListener("click", async () => {
+    try {
+      await renderHistoryModalContent();
       historyModal.classList.remove("hidden");
     } catch (err) {
       appendMessage("Quadris", "Could not load history: " + (err && err.message ? err.message : err), true);
@@ -2279,7 +2871,10 @@
 
   deleteHistoryBtn.addEventListener("click", async () => {
     try {
-      await api().request_delete_history();
+      const res = await api().request_delete_history();
+      if (res && res.ok) {
+        replaceChatStreamMessages([]);
+      }
     } catch (err) {
       appendMessage("Quadris", "Could not clear history: " + (err && err.message ? err.message : err), true);
     }
@@ -2680,6 +3275,14 @@
       }
       if (typeof initial.save_history_enabled === "boolean") {
         saveHistoryToggle.checked = initial.save_history_enabled;
+      }
+      if (initial.active_session_id) {
+        activeHistorySessionId = initial.active_session_id;
+      }
+      if (initial.unlocked && Array.isArray(initial.active_messages)) {
+        replaceChatStreamMessages(initial.active_messages);
+      } else {
+        replaceChatStreamMessages([]);
       }
       renderActionLog(initial.action_log || []);
       setStatus(initial.status || "Ready");

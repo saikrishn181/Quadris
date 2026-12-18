@@ -942,7 +942,7 @@ class QuadrisOverlayService : Service() {
             setWakeWordInternal(false, true)
             return
         }
-        val wakeRegex = Regex("^(?:hey\\s+|ok(?:ay)?\\s+)?quadris\\b[\\s,:-]*(.*)$", RegexOption.IGNORE_CASE)
+        val wakeRegex = Regex("^(?:hey\\s+|ok(?:ay)?\\s+)?(?:qadris|quadris|quadrus|kwadris|quadress)\\b[\\s,:-]*(.*)$", RegexOption.IGNORE_CASE)
         val wakeMatch = wakeRegex.find(spoken)
         if (wakeMatch != null) {
             val remainder = wakeMatch.groupValues[1].trim()

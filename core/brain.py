@@ -9,16 +9,29 @@ from typing import Any
 
 from config.settings import Settings
 from core.ai_connector import AIConnector, AIResponse, ToolRequest
+from core.memory import (
+    extract_memory_facts,
+    format_memory_context,
+    resolve_recipient_from_memory,
+)
 from core.tools import get_approved_tools, get_default_handlers, match_rule_command
 from database.database import (
+    create_chat_session,
+    delete_chat_session,
     delete_conversation_history,
+    delete_memory_fact,
     fetch_all_conversation,
+    fetch_all_memory_facts,
     fetch_cloud_usage,
+    fetch_past_chat_summaries,
     fetch_recent_conversation,
     initialize_database,
+    list_chat_sessions,
     record_cloud_usage,
+    rename_chat_session,
     reset_cloud_usage as db_reset_cloud_usage,
     save_conversation_message,
+    upsert_memory_facts,
 )
 from safety.action_log import record_action
 from safety.permissions import requires_confirmation, validate_tool_request
@@ -72,6 +85,7 @@ class Brain:
         action_logger: ActionLogger | None = None,
         max_tool_steps: int = MAX_TOOL_STEPS,
         db_path: Path | None = None,
+        session_id: str | None = None,
     ) -> None:
         """Initialize the conversation brain with replaceable backend and policy hooks."""
         if max_tool_steps <= 0:
@@ -86,7 +100,9 @@ class Brain:
         self._action_logger = action_logger or record_action
         self._max_tool_steps = max_tool_steps
         self._db_path = db_path
+        self._session_id = session_id
         self._history: list[dict[str, Any]] = []
+        self._memory_facts: dict[str, dict[str, str]] = {}
         self._memory_cloud_usage: dict[str, int | None] = {
             "requests_used": 0,
             "total_units": 0,
@@ -96,13 +112,58 @@ class Brain:
 
         if self._db_path is not None:
             initialize_database(self._db_path)
+            if self._session_id is not None:
+                existing_sessions = list_chat_sessions(self._db_path)
+                if not any(s["id"] == self._session_id for s in existing_sessions):
+                    create_chat_session(self._db_path, title="New Chat", session_id=self._session_id)
             self._history = self._load_recent_model_messages()
+
+    @property
+    def active_session_id(self) -> str | None:
+        """Return the active chat session identifier if using session mode."""
+        return self._session_id
+
+    def set_active_session(self, session_id: str) -> None:
+        """Switch the active chat session and reload only that session's recent history."""
+        self._session_id = session_id
+        if self._db_path is not None:
+            self._history = self._load_recent_model_messages()
+        else:
+            self._history = []
+
+    def get_memory_facts(self) -> list[dict[str, Any]]:
+        """Return saved long-term memory facts from SQLite or in-memory store."""
+        if self._db_path is not None:
+            return fetch_all_memory_facts(self._db_path)
+        return list(self._memory_facts.values())
+
+    def delete_memory_fact(self, fact_key: str) -> bool:
+        """Remove a saved memory fact."""
+        self._memory_facts.pop(fact_key, None)
+        if self._db_path is not None:
+            return delete_memory_fact(self._db_path, fact_key)
+        return True
+
+    def _learn_from_text(self, text: str) -> list[dict[str, str]]:
+        """Extract safe facts and save them into long-term memory when saving is enabled."""
+        facts = extract_memory_facts(text)
+        if not facts:
+            return []
+        for item in facts:
+            self._memory_facts[item["key"]] = item
+        if self._db_path is not None and self._settings.save_history_enabled:
+            upsert_memory_facts(self._db_path, facts)
+        return facts
 
     def _load_recent_model_messages(self) -> list[dict[str, Any]]:
         """Load only the latest settings.history_limit messages from SQLite."""
         if self._db_path is None:
             return []
-        rows = fetch_recent_conversation(self._db_path, limit=self._settings.history_limit)
+        rows = fetch_recent_conversation(
+            self._db_path,
+            limit=self._settings.history_limit,
+            session_id=self._session_id,
+        )
         messages: list[dict[str, Any]] = []
         for row in rows:
             msg: dict[str, Any] = {"role": row["role"], "content": row["content"]}
@@ -117,6 +178,10 @@ class Brain:
         """Persist new turn messages to SQLite only when saving is enabled."""
         if self._db_path is None or not self._settings.save_history_enabled:
             return
+        first_user_text = next(
+            (str(m.get("content", "")).strip() for m in new_messages if m.get("role") == "user"),
+            "",
+        )
         for msg in new_messages:
             save_conversation_message(
                 self._db_path,
@@ -124,7 +189,14 @@ class Brain:
                 content=str(msg.get("content", "")),
                 tool_name=msg.get("name"),
                 tool_request=msg.get("tool_request"),
+                session_id=self._session_id,
             )
+        if self._session_id and first_user_text:
+            sessions = list_chat_sessions(self._db_path)
+            cur = next((s for s in sessions if s["id"] == self._session_id), None)
+            if cur is not None and cur["title"] == "New Chat":
+                auto_title = " ".join(first_user_text.split()[:6])[:48] or "New Chat"
+                rename_chat_session(self._db_path, self._session_id, auto_title)
 
     def _execute_default_handler(self, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         """Execute an approved tool using the default computer/ handler."""
@@ -146,13 +218,15 @@ class Brain:
         """Return all saved conversation messages from SQLite (or in-memory history)."""
         if self._db_path is None:
             return list(self._history)
-        return fetch_all_conversation(self._db_path)
+        return fetch_all_conversation(self._db_path, session_id=self._session_id)
 
     def clear_saved_history(self) -> int:
         """Delete saved conversation history from SQLite and clear in-memory history."""
         self._history.clear()
         if self._db_path is None:
             return 0
+        if self._session_id is not None:
+            return delete_conversation_history(self._db_path, session_id=self._session_id)
         return delete_conversation_history(self._db_path)
 
     def clear_history(self) -> None:
@@ -226,12 +300,36 @@ class Brain:
         return list(messages[-limit:])
 
     def _build_model_messages(self, pending_history: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Prepend the system prompt to the trimmed recent conversation history."""
+        """Prepend system prompt and cross-chat long-term memory to trimmed recent history."""
         trimmed = self._trim_history(pending_history)
-        return [{"role": "system", "content": self._settings.system_prompt}, *trimmed]
+        facts = self.get_memory_facts()
+        past_chats = (
+            fetch_past_chat_summaries(self._db_path, exclude_session_id=self._session_id)
+            if self._db_path is not None
+            else []
+        )
+        memory_block = format_memory_context(facts, past_chats=past_chats)
+        sys_prompt = self._settings.system_prompt
+        if memory_block:
+            sys_prompt = f"{sys_prompt}\n\n{memory_block}"
+        return [{"role": "system", "content": sys_prompt}, *trimmed]
+
+    def _resolve_tool_arguments(self, request: ToolRequest) -> ToolRequest:
+        if request.name == "draft_email":
+            args = dict(request.arguments)
+            raw_to = str(args.get("to", "")).strip()
+            if raw_to and "@" not in raw_to:
+                resolved = resolve_recipient_from_memory(raw_to, self.get_memory_facts())
+                if resolved:
+                    args["to"] = resolved
+                else:
+                    args.pop("to", None)
+            return ToolRequest(name=request.name, arguments=args)
+        return request
 
     def _run_single_tool(self, request: ToolRequest) -> ToolExecutionRecord:
         """Validate, confirm (when required), execute, and log one tool request."""
+        request = self._resolve_tool_arguments(request)
         if request.name not in self._approved_tool_names():
             detail = f"Blocked unknown or unapproved tool '{request.name}'."
             self._action_logger(request.name, request.arguments, False, "blocked", detail)
@@ -319,7 +417,9 @@ class Brain:
                 error="Empty user input.",
             )
 
-        rule_request = match_rule_command(cleaned_text, self._settings)
+        self._learn_from_text(cleaned_text)
+        facts = self.get_memory_facts()
+        rule_request = match_rule_command(cleaned_text, self._settings, memory_facts=facts)
         if rule_request is not None:
             return self._handle_rule_command(cleaned_text, rule_request)
 

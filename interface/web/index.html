@@ -9,7 +9,7 @@
   <title>Quadris</title>
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="styles.css?v=15" />
+  <link rel="stylesheet" href="styles.css?v=16" />
 </head>
 <body>
   <div id="auth-gate" class="auth-gate" role="dialog" aria-modal="true" aria-labelledby="auth-title">
@@ -61,6 +61,7 @@
         <button id="steps-btn" class="outline-btn" type="button" title="View calculated steps">Steps (0)</button>
         <button id="logs-toggle-btn" class="outline-btn logs-toggle-btn" type="button">Activity</button>
         <button id="devices-btn" class="outline-btn" type="button">Devices</button>
+        <button id="new-chat-btn" class="outline-btn" type="button" title="Start a new chat">+ New Chat</button>
         <button id="view-history-btn" class="outline-btn" type="button">History</button>
         <button id="delete-history-btn" class="outline-btn" type="button">Clear</button>
         <button id="settings-btn" class="outline-btn" type="button">Settings</button>
@@ -132,10 +133,16 @@
   <div id="history-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="history-title">
     <div class="modal-sheet modal-wide surface-card">
       <div class="modal-header">
-        <h3 id="history-title">Conversation History</h3>
-        <button id="history-close-btn" class="outline-btn" type="button">Close</button>
+        <h3 id="history-title">Chats &amp; Memory</h3>
+        <div class="test-row">
+          <button id="history-new-chat-btn" class="primary-btn mini-btn" type="button">+ Add a New Chat</button>
+          <button id="history-close-btn" class="outline-btn" type="button">Close</button>
+        </div>
       </div>
+      <p class="limit-note">Tap any chat to open it. Long-press (or right-click) a chat to Edit Name, Delete, or Add a New Chat.</p>
       <div id="history-list" class="history-list"></div>
+      <div class="history-memory-header">Saved Cross-Chat Memory &amp; Contacts</div>
+      <div id="memory-facts-list" class="history-list"></div>
     </div>
   </div>
 
@@ -320,6 +327,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=31"></script>
+  <script src="app.js?v=32"></script>
 </body>
 </html>

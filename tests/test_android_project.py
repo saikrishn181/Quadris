@@ -76,6 +76,7 @@ class TestAndroidProject(unittest.TestCase):
         self.assertIn("toggleStepsDrawer", overlay_kt)
         self.assertIn("SpeechRecognizer", overlay_kt)
         self.assertIn("handleWakeSpokenText", overlay_kt)
+        self.assertIn("qadris|quadris", overlay_kt)
         self.assertIn("Size −", overlay_kt)
         self.assertIn("Size +", overlay_kt)
         self.assertIn("Move", overlay_kt)

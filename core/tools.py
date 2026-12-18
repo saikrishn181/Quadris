@@ -9,6 +9,7 @@ from typing import Any
 from computer.apps import open_application
 from computer.files import create_folder, create_note, search_files
 from computer.system_scan import scan_device_summary
+from core.memory import resolve_recipient_from_memory
 from computer.web import (
     build_site_search_url,
     draft_email,
@@ -231,10 +232,13 @@ def _match_site_search(cleaned: str) -> str | None:
     return None
 
 
-def _match_email_draft_command(cleaned: str) -> ToolRequest | None:
+def _match_email_draft_command(
+    cleaned: str,
+    memory_facts: list[dict[str, Any]] | None = None,
+) -> ToolRequest | None:
     """Match 'open gmail and write/draft a mail to ... about/saying ...' commands."""
     match = re.fullmatch(
-        r"(?:(?:open|launch)\s+(?:gmail|mail|email)\s+(?:and\s+)?)?(?:draft|write|compose)\s+(?:an?\s+)?(?:e?mail|mail|message)(?:\s+to\s+(?P<recipient>.+?))?\s+(?P<sep>saying|about|regarding|with\s+(?:body|text)|:)\s*(?P<body>.+)",
+        r"(?:(?:open|launch)\s+(?:gmail|mail|email)\s+(?:and\s+)?)?(?:draft|write|compose|send)\s+(?:an?\s+)?(?:e?mail|mail|message)(?:\s+to\s+(?P<recipient>.+?))?\s+(?P<sep>saying|about|regarding|with\s+(?:body|text)|:)\s*(?P<body>.+)",
         cleaned,
         re.IGNORECASE,
     )
@@ -249,8 +253,13 @@ def _match_email_draft_command(cleaned: str) -> ToolRequest | None:
         return None
     subject = raw_body[:60].strip().rstrip(".") if sep in {"about", "regarding"} else "Draft"
     args: dict[str, Any] = {"body": raw_body, "subject": subject or "Draft", "provider": "gmail"}
-    if raw_recipient and re.fullmatch(r"[^\s,;]+@[^\s,;]+", raw_recipient):
-        args["to"] = raw_recipient
+    if raw_recipient:
+        if re.fullmatch(r"[^\s,;]+@[^\s,;]+", raw_recipient):
+            args["to"] = raw_recipient
+        elif memory_facts:
+            resolved = resolve_recipient_from_memory(raw_recipient, memory_facts)
+            if resolved:
+                args["to"] = resolved
     return ToolRequest(name="draft_email", arguments=args)
 
 
@@ -277,7 +286,11 @@ def _match_note_command(cleaned: str) -> ToolRequest | None:
     )
 
 
-def match_rule_command(user_text: str, settings: Settings) -> ToolRequest | None:
+def match_rule_command(
+    user_text: str,
+    settings: Settings,
+    memory_facts: list[dict[str, Any]] | None = None,
+) -> ToolRequest | None:
     """Match direct app, website, search, folder, note, email, and scan commands without AI."""
     cleaned = _strip_polite_wrappers(user_text)
     if not cleaned:
@@ -294,7 +307,7 @@ def match_rule_command(user_text: str, settings: Settings) -> ToolRequest | None
     if note_req is not None:
         return note_req
 
-    email_req = _match_email_draft_command(cleaned)
+    email_req = _match_email_draft_command(cleaned, memory_facts=memory_facts)
     if email_req is not None:
         return email_req
 

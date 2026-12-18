@@ -22,6 +22,11 @@ from computer.web import (
 from config.settings import DEFAULT_CLOUD_MODEL, Settings, SettingsError, get_cloud_api_key
 from core.ai_connector import CloudConnector, ConnectorError, create_connector
 from core.brain import Brain
+from core.memory import (
+    extract_memory_facts,
+    format_memory_context,
+    resolve_recipient_from_memory,
+)
 from core.tools import get_tool_spec, match_rule_command
 from interface.settings import parse_allowed_apps_text, test_model_connection
 from safety.permissions import verify_access_password
@@ -464,13 +469,32 @@ def handle_vercel_rpc(method: str, args: list[Any]) -> tuple[HTTPStatus, dict[st
 
     try:
         settings = _build_runtime_settings(settings_payload)
+        raw_memory = args[3] if len(args) > 3 and isinstance(args[3], list) else settings_payload.get("memory_facts")
+        incoming_facts: list[dict[str, Any]] = [
+            item for item in raw_memory if isinstance(item, dict)
+        ] if isinstance(raw_memory, list) else []
+        newly_learned = extract_memory_facts(text)
+        merged_map: dict[str, dict[str, Any]] = {
+            str(item.get("key", "")): dict(item) for item in incoming_facts if item.get("key")
+        }
+        for item in newly_learned:
+            merged_map[item["key"]] = item
+        all_facts = list(merged_map.values())
+        raw_past_chats = args[4] if len(args) > 4 and isinstance(args[4], list) else settings_payload.get("past_chats")
+        past_chats = [
+            item for item in raw_past_chats if isinstance(item, dict)
+        ] if isinstance(raw_past_chats, list) else []
+        memory_block = format_memory_context(all_facts, past_chats=past_chats)
+        if memory_block:
+            settings.system_prompt = f"{settings.system_prompt}\n\n{memory_block}"
+
         custom_apps = _parse_mobile_apps_setting(settings_payload.get("allowed_mobile_apps_text"))
         action_urls: list[str] = []
         tool_events: list[dict[str, str]] = []
         created_notes: list[dict[str, str]] = []
 
         mobile_match = _extract_mobile_open_target(text, custom_apps)
-        rule_req = match_rule_command(text, settings)
+        rule_req = match_rule_command(text, settings, memory_facts=all_facts)
 
         if rule_req is not None and rule_req.name == "scan_device_programs":
             msg = (
@@ -486,6 +510,7 @@ def handle_vercel_rpc(method: str, args: list[Any]) -> tuple[HTTPStatus, dict[st
                     "action_urls": [],
                     "tool_events": tool_events,
                     "created_notes": [],
+                    "learned_facts": newly_learned,
                     "usage": None,
                 },
             }
@@ -510,6 +535,7 @@ def handle_vercel_rpc(method: str, args: list[Any]) -> tuple[HTTPStatus, dict[st
                     "action_urls": action_urls,
                     "tool_events": tool_events,
                     "created_notes": [],
+                    "learned_facts": newly_learned,
                     "usage": None,
                 },
             }
@@ -527,6 +553,7 @@ def handle_vercel_rpc(method: str, args: list[Any]) -> tuple[HTTPStatus, dict[st
                     "action_urls": [],
                     "tool_events": tool_events,
                     "created_notes": created_notes,
+                    "learned_facts": newly_learned,
                     "usage": None,
                 },
             }
@@ -542,6 +569,7 @@ def handle_vercel_rpc(method: str, args: list[Any]) -> tuple[HTTPStatus, dict[st
                     "reply": f"Opening {app_label} ({target_url}).",
                     "action_urls": action_urls,
                     "tool_events": tool_events,
+                    "learned_facts": newly_learned,
                     "usage": None,
                 },
             }
@@ -556,6 +584,7 @@ def handle_vercel_rpc(method: str, args: list[Any]) -> tuple[HTTPStatus, dict[st
                     "reply": msg,
                     "action_urls": [],
                     "tool_events": tool_events,
+                    "learned_facts": newly_learned,
                     "usage": None,
                 },
             }
@@ -591,9 +620,13 @@ def handle_vercel_rpc(method: str, args: list[Any]) -> tuple[HTTPStatus, dict[st
                 return {"ok": True, "url": resolved, "message": f"Opening {app_name} ({resolved})."}
 
             if tool_name == "draft_email":
+                raw_to = str(arguments.get("to", "")).strip()
+                if raw_to and "@" not in raw_to:
+                    resolved_to = resolve_recipient_from_memory(raw_to, all_facts)
+                    raw_to = resolved_to or ""
                 try:
                     url = build_email_draft_url(
-                        to=str(arguments.get("to", "")),
+                        to=raw_to,
                         subject=str(arguments.get("subject", "Draft")),
                         body=str(arguments.get("body", "")),
                         provider=str(arguments.get("provider", "gmail")),
@@ -645,6 +678,15 @@ def handle_vercel_rpc(method: str, args: list[Any]) -> tuple[HTTPStatus, dict[st
             if isinstance(item, dict) and item.get("role") in {"user", "assistant"}
         ]
         brain._history = safe_history
+        brain._memory_facts = {
+            str(item.get("key", "")): {
+                "key": str(item.get("key", "")),
+                "label": str(item.get("label", "")),
+                "value": str(item.get("value", "")),
+            }
+            for item in all_facts
+            if item.get("key") and item.get("value")
+        }
 
         reply = brain.ask(text)
         if not reply.ok:
@@ -659,6 +701,7 @@ def handle_vercel_rpc(method: str, args: list[Any]) -> tuple[HTTPStatus, dict[st
                 "action_urls": action_urls,
                 "tool_events": tool_events,
                 "created_notes": created_notes,
+                "learned_facts": newly_learned,
                 "usage": usage,
             },
         }

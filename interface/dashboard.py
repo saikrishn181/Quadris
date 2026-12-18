@@ -14,6 +14,13 @@ from config.settings import Settings, SettingsError, get_cloud_api_key
 from computer.web import build_email_draft_url, build_search_url, normalize_website_url
 from core.ai_connector import create_connector
 from core.brain import Brain, BrainReply
+from database.database import (
+    create_chat_session,
+    delete_chat_session,
+    fetch_all_conversation,
+    list_chat_sessions,
+    rename_chat_session,
+)
 from interface.settings import (
     build_settings_from_payload,
     calculate_limit_summary,
@@ -100,6 +107,14 @@ class QuadrisBridge:
         self._stt_cancel_event = threading.Event()
         self._confirm_counter = 0
         self._pending_confirms: dict[int, tuple[threading.Event, dict[str, bool]]] = {}
+
+        if self._db_path is not None and self._brain.active_session_id is None:
+            sessions = list_chat_sessions(self._db_path)
+            if sessions:
+                self._brain.set_active_session(sessions[0]["id"])
+            else:
+                created = create_chat_session(self._db_path, title="New Chat")
+                self._brain.set_active_session(created["id"])
 
     @property
     def is_unlocked(self) -> bool:
@@ -212,6 +227,8 @@ class QuadrisBridge:
             "status": self._status.value,
             "save_history_enabled": self._settings.save_history_enabled,
             "action_log": self._action_log.recent(limit=50) if unlocked else [],
+            "active_session_id": self._brain.active_session_id if unlocked else None,
+            "active_messages": self._brain.get_saved_history() if unlocked else [],
         }
 
     def unlock_app(self, password: str) -> dict[str, Any]:
@@ -495,6 +512,85 @@ class QuadrisBridge:
         if not self.is_unlocked:
             return []
         return self._brain.get_saved_history()
+
+    def list_chats(self) -> list[dict[str, Any]]:
+        """List saved multi-chat sessions for the History browser."""
+        if not self.is_unlocked or self._db_path is None:
+            return []
+        return list_chat_sessions(self._db_path)
+
+    def create_new_chat(self, title: str = "New Chat") -> dict[str, Any]:
+        """Create and switch to a brand-new empty chat session while retaining old chats & memory."""
+        locked = self._require_unlocked()
+        if locked is not None:
+            return locked
+        if self._db_path is None:
+            self._brain.clear_history()
+            return {"ok": True, "session_id": None, "title": title, "messages": []}
+        created = create_chat_session(self._db_path, title=title)
+        self._brain.set_active_session(created["id"])
+        return {"ok": True, "session_id": created["id"], "title": created["title"], "messages": []}
+
+    def switch_chat(self, session_id: str) -> dict[str, Any]:
+        """Load an existing saved chat session so the user and model can continue it."""
+        locked = self._require_unlocked()
+        if locked is not None:
+            return locked
+        if self._db_path is None:
+            return {"ok": False, "error": "No database configured."}
+        sessions = list_chat_sessions(self._db_path)
+        target = next((s for s in sessions if s["id"] == session_id), None)
+        if target is None:
+            return {"ok": False, "error": "Chat session not found."}
+        self._brain.set_active_session(session_id)
+        msgs = fetch_all_conversation(self._db_path, session_id=session_id)
+        return {"ok": True, "session_id": session_id, "title": target["title"], "messages": msgs}
+
+    def rename_chat(self, session_id: str, new_title: str) -> dict[str, Any]:
+        """Rename a saved chat session."""
+        locked = self._require_unlocked()
+        if locked is not None:
+            return locked
+        if self._db_path is None:
+            return {"ok": False, "error": "No database configured."}
+        ok = rename_chat_session(self._db_path, session_id, new_title)
+        return {"ok": ok, "error": "" if ok else "Could not rename chat."}
+
+    def delete_chat(self, session_id: str) -> dict[str, Any]:
+        """Delete a single chat session while keeping cross-chat memory & other chats."""
+        locked = self._require_unlocked()
+        if locked is not None:
+            return locked
+        if self._db_path is None:
+            return {"ok": False, "error": "No database configured."}
+        deleted = delete_chat_session(self._db_path, session_id)
+        if not deleted:
+            return {"ok": False, "error": "Chat session not found."}
+        if self._brain.active_session_id == session_id:
+            remaining = list_chat_sessions(self._db_path)
+            if remaining:
+                next_id = remaining[0]["id"]
+                self._brain.set_active_session(next_id)
+                msgs = fetch_all_conversation(self._db_path, session_id=next_id)
+                return {"ok": True, "active_session_id": next_id, "messages": msgs}
+            fresh = create_chat_session(self._db_path, title="New Chat")
+            self._brain.set_active_session(fresh["id"])
+            return {"ok": True, "active_session_id": fresh["id"], "messages": []}
+        return {"ok": True, "active_session_id": self._brain.active_session_id, "messages": None}
+
+    def get_memories(self) -> list[dict[str, Any]]:
+        """Return all persisted cross-chat memory facts and contacts."""
+        if not self.is_unlocked:
+            return []
+        return self._brain.get_memory_facts()
+
+    def delete_memory(self, fact_key: str) -> dict[str, Any]:
+        """Delete one saved memory fact."""
+        locked = self._require_unlocked()
+        if locked is not None:
+            return locked
+        ok = self._brain.delete_memory_fact(fact_key)
+        return {"ok": ok}
 
     def request_delete_history(self) -> dict[str, Any]:
         """Confirm with the user (default No) before deleting saved conversation history."""

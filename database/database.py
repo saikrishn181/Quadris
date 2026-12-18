@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import sqlite3
 from typing import Any
+import uuid
 
 _FORBIDDEN_KEY_PATTERN = re.compile(
     r"(password|passwd|api[_-]?key|secret|token|auth[_-]?key|credential|audio|pcm|wav)",
@@ -51,9 +52,19 @@ def get_connection(db_path: Path) -> sqlite3.Connection:
 
 
 def initialize_database(db_path: Path) -> None:
-    """Create SQLite tables for conversation history, settings, and action logs."""
+    """Create SQLite tables for chat sessions, conversation history, memory facts, settings, and logs."""
     with closing(get_connection(db_path)) as conn:
         with conn:
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS chat_sessions (
+                    id TEXT PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+                """
+            )
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS conversation_history (
@@ -62,7 +73,21 @@ def initialize_database(db_path: Path) -> None:
                     role TEXT NOT NULL,
                     content TEXT NOT NULL,
                     tool_name TEXT,
-                    tool_request_json TEXT
+                    tool_request_json TEXT,
+                    session_id TEXT
+                )
+                """
+            )
+            cols = {row["name"] for row in conn.execute("PRAGMA table_info(conversation_history)").fetchall()}
+            if "session_id" not in cols:
+                conn.execute("ALTER TABLE conversation_history ADD COLUMN session_id TEXT")
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS memory_facts (
+                    fact_key TEXT PRIMARY KEY,
+                    label TEXT NOT NULL,
+                    value TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
                 )
                 """
             )
@@ -109,6 +134,7 @@ def save_conversation_message(
     tool_name: str | None = None,
     tool_request: dict[str, Any] | None = None,
     timestamp: str | None = None,
+    session_id: str | None = None,
 ) -> int:
     """Insert one conversation message into SQLite (never storing audio or secrets)."""
     _assert_no_forbidden_data(content, "conversation_history")
@@ -117,14 +143,24 @@ def save_conversation_message(
 
     initialize_database(db_path)
     serialized_request = json.dumps(tool_request) if tool_request is not None else None
+    ts = timestamp or _now_utc()
     with closing(get_connection(db_path)) as conn:
         with conn:
+            if session_id:
+                existing = conn.execute("SELECT title FROM chat_sessions WHERE id = ?", (session_id,)).fetchone()
+                if existing is None:
+                    conn.execute(
+                        "INSERT INTO chat_sessions (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
+                        (session_id, "New Chat", ts, ts),
+                    )
+                else:
+                    conn.execute("UPDATE chat_sessions SET updated_at = ? WHERE id = ?", (ts, session_id))
             cursor = conn.execute(
                 """
-                INSERT INTO conversation_history (timestamp, role, content, tool_name, tool_request_json)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO conversation_history (timestamp, role, content, tool_name, tool_request_json, session_id)
+                VALUES (?, ?, ?, ?, ?, ?)
                 """,
-                (timestamp or _now_utc(), role, str(content), tool_name, serialized_request),
+                (ts, role, str(content), tool_name, serialized_request, session_id),
             )
             return int(cursor.lastrowid)
 
@@ -141,48 +177,228 @@ def _row_to_message(row: sqlite3.Row) -> dict[str, Any]:
         message["tool_name"] = row["tool_name"]
     if row["tool_request_json"] is not None:
         message["tool_request"] = json.loads(row["tool_request_json"])
+    if "session_id" in row.keys() and row["session_id"] is not None:
+        message["session_id"] = row["session_id"]
     return message
 
 
-def fetch_recent_conversation(db_path: Path, limit: int = 20) -> list[dict[str, Any]]:
+def fetch_recent_conversation(
+    db_path: Path,
+    limit: int = 20,
+    session_id: str | None = None,
+) -> list[dict[str, Any]]:
     """Return only the latest `limit` messages ordered oldest-to-newest for model context."""
     if limit <= 0:
         return []
     initialize_database(db_path)
     with closing(get_connection(db_path)) as conn:
-        rows = conn.execute(
-            """
-            SELECT id, timestamp, role, content, tool_name, tool_request_json
-            FROM conversation_history
-            ORDER BY id DESC
-            LIMIT ?
-            """,
-            (limit,),
-        ).fetchall()
+        if session_id is not None:
+            rows = conn.execute(
+                """
+                SELECT id, timestamp, role, content, tool_name, tool_request_json, session_id
+                FROM conversation_history
+                WHERE session_id = ?
+                ORDER BY id DESC
+                LIMIT ?
+                """,
+                (session_id, limit),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT id, timestamp, role, content, tool_name, tool_request_json, session_id
+                FROM conversation_history
+                ORDER BY id DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
     return [_row_to_message(row) for row in reversed(rows)]
 
 
-def fetch_all_conversation(db_path: Path) -> list[dict[str, Any]]:
-    """Return all saved conversation messages ordered oldest-to-newest for history viewing."""
+def fetch_all_conversation(db_path: Path, session_id: str | None = None) -> list[dict[str, Any]]:
+    """Return saved conversation messages ordered oldest-to-newest for history viewing."""
+    initialize_database(db_path)
+    with closing(get_connection(db_path)) as conn:
+        if session_id is not None:
+            rows = conn.execute(
+                """
+                SELECT id, timestamp, role, content, tool_name, tool_request_json, session_id
+                FROM conversation_history
+                WHERE session_id = ?
+                ORDER BY id ASC
+                """,
+                (session_id,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT id, timestamp, role, content, tool_name, tool_request_json, session_id
+                FROM conversation_history
+                ORDER BY id ASC
+                """
+            ).fetchall()
+    return [_row_to_message(row) for row in rows]
+
+
+def delete_conversation_history(db_path: Path, session_id: str | None = None) -> int:
+    """Delete stored conversation history rows and return the number removed."""
+    initialize_database(db_path)
+    with closing(get_connection(db_path)) as conn:
+        with conn:
+            if session_id is not None:
+                cursor = conn.execute("DELETE FROM conversation_history WHERE session_id = ?", (session_id,))
+            else:
+                cursor = conn.execute("DELETE FROM conversation_history")
+            return int(cursor.rowcount)
+
+
+def create_chat_session(db_path: Path, title: str = "New Chat", session_id: str | None = None) -> dict[str, Any]:
+    """Create and persist a named chat session."""
+    initialize_database(db_path)
+    sid = session_id or f"chat-{uuid.uuid4().hex[:12]}"
+    clean_title = (title or "New Chat").strip()[:80] or "New Chat"
+    now = _now_utc()
+    with closing(get_connection(db_path)) as conn:
+        with conn:
+            conn.execute(
+                """
+                INSERT INTO chat_sessions (id, title, created_at, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET updated_at = excluded.updated_at
+                """,
+                (sid, clean_title, now, now),
+            )
+    return {"id": sid, "title": clean_title, "created_at": now, "updated_at": now, "message_count": 0}
+
+
+def list_chat_sessions(db_path: Path) -> list[dict[str, Any]]:
+    """List saved chat sessions ordered most-recently-updated first."""
     initialize_database(db_path)
     with closing(get_connection(db_path)) as conn:
         rows = conn.execute(
             """
-            SELECT id, timestamp, role, content, tool_name, tool_request_json
-            FROM conversation_history
-            ORDER BY id ASC
+            SELECT s.id, s.title, s.created_at, s.updated_at, COUNT(h.id) AS message_count
+            FROM chat_sessions s
+            LEFT JOIN conversation_history h ON h.session_id = s.id
+            GROUP BY s.id
+            ORDER BY s.updated_at DESC
             """
         ).fetchall()
-    return [_row_to_message(row) for row in rows]
+    return [
+        {
+            "id": row["id"],
+            "title": row["title"],
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+            "message_count": int(row["message_count"]),
+        }
+        for row in rows
+    ]
 
 
-def delete_conversation_history(db_path: Path) -> int:
-    """Delete all stored conversation history rows and return the number removed."""
+def rename_chat_session(db_path: Path, session_id: str, new_title: str) -> bool:
+    """Rename a saved chat session."""
+    clean_title = new_title.strip()[:80]
+    if not clean_title:
+        return False
+    initialize_database(db_path)
+    now = _now_utc()
+    with closing(get_connection(db_path)) as conn:
+        with conn:
+            cursor = conn.execute(
+                "UPDATE chat_sessions SET title = ?, updated_at = ? WHERE id = ?",
+                (clean_title, now, session_id),
+            )
+            return cursor.rowcount > 0
+
+
+def delete_chat_session(db_path: Path, session_id: str) -> bool:
+    """Delete one saved chat session and all of its messages."""
     initialize_database(db_path)
     with closing(get_connection(db_path)) as conn:
         with conn:
-            cursor = conn.execute("DELETE FROM conversation_history")
-            return int(cursor.rowcount)
+            conn.execute("DELETE FROM conversation_history WHERE session_id = ?", (session_id,))
+            cursor = conn.execute("DELETE FROM chat_sessions WHERE id = ?", (session_id,))
+            return cursor.rowcount > 0
+
+
+def fetch_past_chat_summaries(
+    db_path: Path,
+    exclude_session_id: str | None = None,
+    limit: int = 6,
+) -> list[dict[str, str]]:
+    """Build compact text summaries from other chat sessions for cross-chat AI recall."""
+    sessions = [s for s in list_chat_sessions(db_path) if s["id"] != exclude_session_id and s["message_count"] > 0]
+    summaries: list[dict[str, str]] = []
+    for session in sessions[:limit]:
+        msgs = fetch_recent_conversation(db_path, limit=4, session_id=session["id"])
+        snippet = " | ".join(
+            f"{m['role']}: {str(m['content']).strip()[:90]}"
+            for m in msgs
+            if m.get("role") in {"user", "assistant"} and str(m.get("content", "")).strip()
+        )
+        if snippet:
+            summaries.append({"id": session["id"], "title": session["title"], "summary": snippet})
+    return summaries
+
+
+def upsert_memory_facts(db_path: Path, facts: list[dict[str, str]]) -> int:
+    """Save or update safe long-term memory facts into SQLite."""
+    if not facts:
+        return 0
+    _assert_no_forbidden_data(facts, "memory_facts")
+    initialize_database(db_path)
+    now = _now_utc()
+    saved = 0
+    with closing(get_connection(db_path)) as conn:
+        with conn:
+            for item in facts:
+                key = str(item.get("key") or "").strip()
+                label = str(item.get("label") or key).strip()
+                value = str(item.get("value") or "").strip()
+                if not key or not value:
+                    continue
+                conn.execute(
+                    """
+                    INSERT INTO memory_facts (fact_key, label, value, updated_at)
+                    VALUES (?, ?, ?, ?)
+                    ON CONFLICT(fact_key) DO UPDATE SET
+                        label = excluded.label,
+                        value = excluded.value,
+                        updated_at = excluded.updated_at
+                    """,
+                    (key, label, value, now),
+                )
+                saved += 1
+    return saved
+
+
+def fetch_all_memory_facts(db_path: Path) -> list[dict[str, str]]:
+    """Return all persisted cross-chat memory facts."""
+    initialize_database(db_path)
+    with closing(get_connection(db_path)) as conn:
+        rows = conn.execute(
+            "SELECT fact_key, label, value, updated_at FROM memory_facts ORDER BY updated_at DESC"
+        ).fetchall()
+    return [
+        {
+            "key": row["fact_key"],
+            "label": row["label"],
+            "value": row["value"],
+            "updated_at": row["updated_at"],
+        }
+        for row in rows
+    ]
+
+
+def delete_memory_fact(db_path: Path, fact_key: str) -> bool:
+    """Delete one saved memory fact by key."""
+    initialize_database(db_path)
+    with closing(get_connection(db_path)) as conn:
+        with conn:
+            cursor = conn.execute("DELETE FROM memory_facts WHERE fact_key = ?", (fact_key,))
+            return cursor.rowcount > 0
 
 
 def save_settings_to_db(db_path: Path, settings_dict: dict[str, Any]) -> None:

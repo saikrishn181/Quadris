@@ -150,3 +150,28 @@ class TestVercelAPI(unittest.TestCase):
         self.assertTrue(mail_step["result"]["ok"])
         self.assertEqual(mail_step["result"]["action"], "draft_email")
         self.assertFalse(mail_step["result"]["needs_confirmation"])
+
+    def test_vercel_cross_chat_memory_learning_and_recipient_resolution(self) -> None:
+        """Verify Vercel send_message learns memory facts and resolves recipients in new chats."""
+        _, learn_res = handle_vercel_rpc(
+            "send_message",
+            ["My friend email is amigo@example.com", [], {}],
+        )
+        self.assertTrue(learn_res["result"]["ok"])
+        learned = learn_res["result"]["learned_facts"]
+        self.assertTrue(any(item["value"] == "amigo@example.com" for item in learned))
+
+        _, draft_res = handle_vercel_rpc(
+            "send_message",
+            [
+                "Open Gmail and write a mail to my friend about Quadris project succeeded",
+                [],
+                {},
+                learned,
+                [{"title": "Old Chat", "summary": "user: My friend email is amigo@example.com"}],
+            ],
+        )
+        self.assertTrue(draft_res["result"]["ok"])
+        self.assertTrue(draft_res["result"]["action_urls"][0].startswith("https://mail.google.com/mail/"))
+        self.assertIn("to=amigo%40example.com", draft_res["result"]["action_urls"][0])
+        self.assertIn("Quadris+project+succeeded", draft_res["result"]["action_urls"][0])
