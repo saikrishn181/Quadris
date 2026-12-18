@@ -84,6 +84,8 @@ class TestAndroidProject(unittest.TestCase):
         self.assertIn("isDeviceTaskCommand", overlay_kt)
         self.assertNotIn("Steps(", overlay_kt)
         self.assertIn("SpeechRecognizer", overlay_kt)
+        self.assertIn("InputMethodManager.SHOW_IMPLICIT", overlay_kt)
+        self.assertNotIn("SHOW_IM_IMPLICIT", overlay_kt)
         self.assertIn("handleWakeSpokenText", overlay_kt)
         self.assertIn("EXTRA_ENABLE_LANGUAGE_SWITCH", overlay_kt)
         self.assertIn("normalizeMultilingualCommand", overlay_kt)

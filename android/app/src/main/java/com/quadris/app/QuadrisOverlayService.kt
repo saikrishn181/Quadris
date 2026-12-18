@@ -427,7 +427,7 @@ class QuadrisOverlayService : Service() {
                 enableKeyboardFocus(true)
                 input.requestFocus()
                 val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-                imm?.showSoftInput(input, InputMethodManager.SHOW_IM_IMPLICIT)
+                imm?.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
             }
             false
         }
