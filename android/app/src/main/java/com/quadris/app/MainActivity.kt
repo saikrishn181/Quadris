@@ -320,5 +320,43 @@ class MainActivity : Activity() {
             AndroidDeviceControl.setSpeechLanguage(this@MainActivity, clean)
             return JSONObject().put("ok", true).put("speechLanguage", clean).toString()
         }
+
+        @JavascriptInterface
+        fun runMobileTask(rawGoal: String): String {
+            val goal = rawGoal.trim()
+            if (goal.isEmpty()) {
+                return JSONObject().put("ok", false).put("error", "Command is empty.").toString()
+            }
+            if (!AndroidDeviceControl.isDeviceUnlocked(this@MainActivity)) {
+                return JSONObject().put("ok", false).put("error", "Unlock Quadris first.").toString()
+            }
+            if (!QuadrisAccessibilityService.isReady()) {
+                return JSONObject()
+                    .put("ok", false)
+                    .put("error", "Enable Quadris Cursor Accessibility in Settings -> Mobile Apps & Detected Devices first.")
+                    .toString()
+            }
+            if (!Settings.canDrawOverlays(this@MainActivity)) {
+                requestOverlayPermission()
+                return JSONObject()
+                    .put("ok", false)
+                    .put("error", "Enable 'Display over other apps' first so Quadris can run app tasks across screens.")
+                    .toString()
+            }
+            AndroidDeviceControl.setFloatingBarEnabled(this@MainActivity, true)
+            val intent = Intent(this@MainActivity, QuadrisOverlayService::class.java).apply {
+                action = QuadrisOverlayService.ACTION_RUN_TASK
+                putExtra(QuadrisOverlayService.EXTRA_TASK_GOAL, goal)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(intent)
+            } else {
+                startService(intent)
+            }
+            return JSONObject()
+                .put("ok", true)
+                .put("message", "Running on Android: $goal")
+                .toString()
+        }
     }
 }

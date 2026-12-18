@@ -59,6 +59,8 @@ class QuadrisOverlayService : Service() {
             private set
 
         const val ACTION_SYNC_WAKE = "com.quadris.app.ACTION_SYNC_WAKE"
+        const val ACTION_RUN_TASK = "com.quadris.app.ACTION_RUN_TASK"
+        const val EXTRA_TASK_GOAL = "extra_task_goal"
 
         private const val NOTIF_CHANNEL_ID = "quadris_overlay_channel"
         private const val NOTIF_ID = 4091
@@ -118,6 +120,9 @@ class QuadrisOverlayService : Service() {
     @Volatile
     private var cancelRequested = false
 
+    @Volatile
+    private var lastCommandGoal: String = ""
+
     private val restartWakeRunnable = Runnable {
         if (!appInForeground && wakeActive && !isManualListening && !taskRunning) {
             startWakeRecognizer()
@@ -166,7 +171,38 @@ class QuadrisOverlayService : Service() {
             setupOverlayBar()
         }
         syncWakeFromPrefs()
+        if (intent?.action == ACTION_RUN_TASK) {
+            val externalGoal = intent.getStringExtra(EXTRA_TASK_GOAL)?.trim() ?: ""
+            if (externalGoal.isNotEmpty() && !taskRunning) {
+                runExternalGoal(externalGoal)
+            }
+        }
         return START_STICKY
+    }
+
+    private fun runExternalGoal(rawText: String) {
+        if (!AndroidDeviceControl.isDeviceUnlocked(this)) {
+            showStatus("Unlock Quadris app first with your password.", true)
+            return
+        }
+        taskRunning = true
+        cancelRequested = false
+        mainHandler.post {
+            goStopBtn?.text = "Stop"
+            showStatus("Thinking...", false)
+        }
+        workerExecutor.execute {
+            try {
+                executeCommand(rawText)
+            } finally {
+                taskRunning = false
+                cancelRequested = false
+                mainHandler.post {
+                    goStopBtn?.text = "Go"
+                    scheduleWakeIfEnabled(900L)
+                }
+            }
+        }
     }
 
     override fun onDestroy() {
@@ -1020,14 +1056,39 @@ class QuadrisOverlayService : Service() {
         }
     }
 
+    private fun isRetryCommand(cleaned: String): Boolean {
+        return Regex(
+            "^(?:hey\\s+(?:quadris|qadris)\\s*[,:-]?\\s*)?(?:please\\s+|can\\s+you\\s+|bro\\s+)?" +
+                "(?:do\\s+it\\s+again|try\\s+(?:it\\s+)?again|retry(?:\\s+(?:it|that|last\\s+task|the\\s+task))?|" +
+                "run\\s+(?:it|that)\\s+again|repeat(?:\\s+(?:it|that|last\\s+command))?|once\\s+more|" +
+                "malli\\s+cheyyi|phir\\s+se\\s+karo|dobara\\s+karo)(?:\\s+(?:please|bro))?[.!?]*$",
+            RegexOption.IGNORE_CASE
+        ).matches(cleaned.trim())
+    }
+
+    private fun resolvePreviousCommandGoal(): String? {
+        if (lastCommandGoal.isNotBlank() && !isRetryCommand(lastCommandGoal)) {
+            return lastCommandGoal
+        }
+        for (i in overlayChatHistory.length() - 1 downTo 0) {
+            val item = overlayChatHistory.optJSONObject(i) ?: continue
+            if (item.optString("role") != "user") continue
+            val candidate = item.optString("content", "").trim()
+            if (candidate.isNotEmpty() && !isRetryCommand(candidate)) {
+                return candidate
+            }
+        }
+        return null
+    }
+
     private fun isDeviceTaskCommand(cleaned: String): Boolean {
         val lower = cleaned.trim().lowercase()
         if (lower.isEmpty()) return false
         return Regex(
             "^(?:please\\s+|can\\s+you\\s+|could\\s+you\\s+)?(?:" +
                 "(?:open|launch|start|close|go\\s+to|visit|click|tap|press|type|scroll|swipe|move\\s+cursor)\\b|" +
-                "(?:draft|write|compose)\\s+(?:an?\\s+)?(?:e?mail|mail|message|note)\\b|" +
-                "(?:create|make)\\s+(?:a\\s+)?note\\b|" +
+                "(?:draft|write|compose)\\s+(?:an?\\s+)?(?:e?mail|mail|message|note|doc|document|file)\\b|" +
+                "(?:create|make)\\s+(?:a\\s+)?(?:note|file|doc|document)\\b|" +
                 "(?:play|listen\\s+to)\\s+.+?\\s+(?:on|in)\\s+(?:spotify|youtube)\\b|" +
                 "(?:search\\s+(?:on|in)\\s+(?:chrome|google|youtube|spotify|amazon|github|wikipedia)\\b)|" +
                 "(?:scan|check|list|show)\\s+(?:all\\s+)?(?:my\\s+)?(?:installed\\s+)?apps\\b" +
@@ -1115,7 +1176,19 @@ class QuadrisOverlayService : Service() {
     }
 
     private fun executeCommand(rawText: String) {
-        val cleaned = normalizeMultilingualCommand(rawText)
+        var cleaned = normalizeMultilingualCommand(rawText)
+        if (isRetryCommand(cleaned)) {
+            val prevGoal = resolvePreviousCommandGoal()
+            if (prevGoal == null) {
+                val msg = "No previous failed or recent command to repeat yet. Tell me what task to run."
+                appendOverlayChatTurn(cleaned, msg)
+                showStatus(msg, false)
+                return
+            }
+            cleaned = prevGoal
+        } else if (cleaned.isNotEmpty()) {
+            lastCommandGoal = cleaned
+        }
         val acc = QuadrisAccessibilityService.instance
 
         if (Regex("^(?:scan|list|check|show)\\s+(?:all\\s+)?(?:my\\s+)?(?:installed\\s+)?(?:apps|applications)[.!?]*$", RegexOption.IGNORE_CASE).matches(cleaned)) {
@@ -1322,11 +1395,14 @@ class QuadrisOverlayService : Service() {
         }
 
         if (serverUrl.isEmpty()) {
-            showStatus("Set your Vercel URL in Quadris Settings for multi-step AI control.", false)
+            val noUrlMsg = "Set your Vercel URL in Quadris Settings for multi-step AI control."
+            appendOverlayChatTurn(cleaned, noUrlMsg)
+            showStatus(noUrlMsg, false)
             return
         }
 
-        runCloudMultiStepControl(serverUrl, cleaned)
+        val finalOutcome = runCloudMultiStepControl(serverUrl, cleaned)
+        appendOverlayChatTurn(cleaned, finalOutcome)
     }
 
     private fun isActionTargetExplicitlyAllowed(goalLower: String, action: String, args: JSONObject): Boolean {
@@ -1343,7 +1419,7 @@ class QuadrisOverlayService : Service() {
         return true
     }
 
-    private fun runCloudMultiStepControl(serverUrl: String, goal: String) {
+    private fun runCloudMultiStepControl(serverUrl: String, goal: String): String {
         val acc = QuadrisAccessibilityService.instance
         val appNames = AndroidDeviceControl.queryLauncherApps(this).map { it.first }
         val stepHistory = JSONArray()
@@ -1352,7 +1428,7 @@ class QuadrisOverlayService : Service() {
         for (stepIdx in 1..MAX_AGENT_STEPS) {
             if (cancelRequested) {
                 showStatus("Stopped by user.", false)
-                return
+                return "Stopped by user."
             }
             val screenState = acc?.captureScreenContextJson() ?: JSONObject()
                 .put("packageName", "")
@@ -1369,8 +1445,9 @@ class QuadrisOverlayService : Service() {
                 stepHistory
             )
             if (!decision.optBoolean("ok", false)) {
-                showStatus(decision.optString("error", "Cloud control error."), false)
-                return
+                val errMsg = decision.optString("error", "Cloud control error.")
+                showStatus(errMsg, false)
+                return errMsg
             }
 
             val action = decision.optString("action", "finish_task")
@@ -1379,8 +1456,9 @@ class QuadrisOverlayService : Service() {
             val needsConfirm = decision.optBoolean("needs_confirmation", false)
 
             if (action == "finish_task" || action.isEmpty()) {
-                showStatus(reply.ifEmpty { "Done." }, false)
-                return
+                val doneMsg = reply.ifEmpty { "Done." }
+                showStatus(doneMsg, false)
+                return doneMsg
             }
 
             val summaryText = "$action: $args"
@@ -1393,7 +1471,7 @@ class QuadrisOverlayService : Service() {
                 val promptTarget = args.optString("label", args.optString("name", args.optString("text", args.optString("url", "action"))))
                 if (!askConfirmationBlocking("Permission required for $action ($promptTarget)?")) {
                     showStatus("Cancelled unapproved action.", true)
-                    return
+                    return "Cancelled unapproved action."
                 }
             }
 
@@ -1431,8 +1509,9 @@ class QuadrisOverlayService : Service() {
                 }
                 "click_text" -> {
                     if (acc == null) {
-                        showStatus("Enable Quadris Accessibility service for UI clicks.", true)
-                        return
+                        val accMsg = "Enable Quadris Accessibility service for UI clicks."
+                        showStatus(accMsg, true)
+                        return accMsg
                     }
                     val res = acc.clickText(args.optString("label", ""))
                     stepOk = res.optBoolean("ok", false)
@@ -1440,16 +1519,18 @@ class QuadrisOverlayService : Service() {
                 }
                 "tap_at" -> {
                     if (acc == null) {
-                        showStatus("Enable Quadris Accessibility service for cursor taps.", true)
-                        return
+                        val accMsg = "Enable Quadris Accessibility service for cursor taps."
+                        showStatus(accMsg, true)
+                        return accMsg
                     }
                     stepOk = acc.tapAt(args.optDouble("x", 0.0).toFloat(), args.optDouble("y", 0.0).toFloat())
                     stepMsg = if (stepOk) "Tapped (${args.optInt("x")}, ${args.optInt("y")})." else "Tap failed."
                 }
                 "type_text" -> {
                     if (acc == null) {
-                        showStatus("Enable Quadris Accessibility service to type text.", true)
-                        return
+                        val accMsg = "Enable Quadris Accessibility service to type text."
+                        showStatus(accMsg, true)
+                        return accMsg
                     }
                     val res = acc.typeText(
                         args.optString("text", ""),
@@ -1461,23 +1542,26 @@ class QuadrisOverlayService : Service() {
                 }
                 "swipe" -> {
                     if (acc == null) {
-                        showStatus("Enable Quadris Accessibility service to swipe.", true)
-                        return
+                        val accMsg = "Enable Quadris Accessibility service to swipe."
+                        showStatus(accMsg, true)
+                        return accMsg
                     }
                     stepOk = acc.swipeDirection(args.optString("direction", "up"))
                     stepMsg = if (stepOk) "Swiped ${args.optString("direction")}." else "Swipe failed."
                 }
                 "press_key" -> {
                     if (acc == null) {
-                        showStatus("Enable Quadris Accessibility service for navigation keys.", true)
-                        return
+                        val accMsg = "Enable Quadris Accessibility service for navigation keys."
+                        showStatus(accMsg, true)
+                        return accMsg
                     }
                     stepOk = acc.performSystemAction(args.optString("key", "back"))
                     stepMsg = if (stepOk) "Pressed ${args.optString("key")}." else "Key action failed."
                 }
                 else -> {
-                    showStatus("Blocked unsupported mobile action '$action'.", true)
-                    return
+                    val blkMsg = "Blocked unsupported mobile action '$action'."
+                    showStatus(blkMsg, true)
+                    return blkMsg
                 }
             }
 
@@ -1492,9 +1576,11 @@ class QuadrisOverlayService : Service() {
             try {
                 Thread.sleep(900L)
             } catch (_: InterruptedException) {
-                return
+                return "Interrupted."
             }
         }
-        showStatus("Reached $MAX_AGENT_STEPS-step limit.", false)
+        val limitMsg = "Reached $MAX_AGENT_STEPS-step limit."
+        showStatus(limitMsg, false)
+        return limitMsg
     }
 }

@@ -164,11 +164,23 @@ object AndroidDeviceControl {
             return JSONObject().put("ok", false).put("error", "App name is empty.")
         }
         val apps = queryLauncherApps(context)
+        val aliasMap = mapOf(
+            "docs" to listOf("docs", "google docs", "wps office", "word"),
+            "google docs" to listOf("docs", "google docs"),
+            "mail" to listOf("gmail", "email", "mail"),
+            "notes" to listOf("keep notes", "notes", "samsung notes", "colornote", "notepad"),
+            "notepad" to listOf("keep notes", "notes", "notepad"),
+            "browser" to listOf("chrome", "browser")
+        )
         val targetLower = cleaned.lowercase()
         val exact = apps.firstOrNull {
             it.second.equals(cleaned, ignoreCase = true) || it.first.equals(cleaned, ignoreCase = true)
         }
-        val partial = exact ?: apps.firstOrNull { it.first.lowercase().contains(targetLower) }
+        val candidates = listOf(targetLower) + (aliasMap[targetLower] ?: emptyList())
+        val partial = exact ?: candidates.firstNotNullOfOrNull { cand ->
+            apps.firstOrNull { it.first.equals(cand, ignoreCase = true) }
+                ?: apps.firstOrNull { it.first.lowercase().contains(cand) }
+        }
         if (partial == null) {
             return JSONObject()
                 .put("ok", false)
@@ -339,12 +351,15 @@ object AndroidDeviceControl {
 
     fun offlineChatReply(cleaned: String): String? {
         val lower = cleaned.trim().lowercase().trimEnd('.', '!', '?')
+        if (Regex("\\b(?:what\\s+is\\s+quadris|who\\s+is\\s+quadris|purpose\\s+of\\s+quadris|quadris\\s+purpose|explain\\s+quadris|script\\s+of\\s+quadris|quadris\\s+script|your\\s+purpose|about\\s+quadris)\\b").containsMatchIn(lower)) {
+            return "Quadris is a personal cross-platform AI assistant (Android APK, Vercel Web, and Python Desktop) with replaceable AI connectors (Mock, Ollama, NVIDIA NIM Cloud), strict no-terminal safety policies, cross-chat memory, multilingual English/Telugu/Hindi speech, and Android Accessibility cursor automation."
+        }
         return when {
             lower in setOf("hello", "helo", "hlo") -> "Hello!"
             lower in setOf("hi", "hii", "hey") -> "Hello! How can I help you?"
             lower in setOf("good morning", "good afternoon", "good evening") -> "Hello! How can I help you?"
             lower.startsWith("how are you") -> "I'm doing great and ready to help."
-            lower in setOf("who are you", "what is your name") -> "I am Quadris, your assistant."
+            lower in setOf("who are you", "what is your name") -> "I am Quadris, your personal AI assistant."
             lower in setOf("thanks", "thank you", "thx") -> "You're welcome!"
             else -> null
         }

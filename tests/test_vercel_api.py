@@ -282,3 +282,19 @@ class TestVercelAPI(unittest.TestCase):
         _, empty_retry_res = handle_vercel_rpc("send_message", ["Do it again", [], {}])
         self.assertTrue(empty_retry_res["result"]["ok"])
         self.assertIn("no previous command", empty_retry_res["result"]["reply"].lower())
+
+        class _StubTypeConn:
+            def chat(self, messages: list[dict[str, object]], tools: list[dict[str, object]]) -> object:
+                from core.ai_connector import AIResponse, ToolRequest
+
+                return AIResponse(tool_request=ToolRequest("type_text", {"text": "script Quadris"}))
+
+        with patch("api.call.create_connector", return_value=_StubTypeConn()):
+            _, upgraded_step = handle_vercel_rpc(
+                "mobile_control_step",
+                ["open Docs and create a file explaining the script of Quadris", screen, ["Docs"], []],
+            )
+        self.assertTrue(upgraded_step["result"]["ok"])
+        self.assertEqual(upgraded_step["result"]["action"], "type_text")
+        self.assertGreater(len(upgraded_step["result"]["arguments"]["text"]), 200)
+        self.assertIn("Purpose of Quadris", upgraded_step["result"]["arguments"]["text"])

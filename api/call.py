@@ -29,6 +29,7 @@ from core.memory import (
 )
 from core.quadris_knowledge import (
     QUADRIS_PIN_TO_PIN_SPEC,
+    build_quadris_script_document,
     is_retry_command,
     resolve_retry_command,
 )
@@ -288,7 +289,7 @@ def _handle_mobile_control_step(args: list[Any]) -> tuple[HTTPStatus, dict[str, 
         "packageName": str(screen_state.get("packageName", "")),
         "screenWidth": int(screen_state.get("screenWidth") or 1080),
         "screenHeight": int(screen_state.get("screenHeight") or 2400),
-        "elements": list(screen_state.get("elements") or [])[:45],
+        "elements": list(screen_state.get("elements") or [])[:70],
     }
     compact_apps = [str(item) for item in installed_apps[:80]]
     compact_history = list(step_history[-6:])
@@ -360,6 +361,18 @@ def _handle_mobile_control_step(args: list[Any]) -> tuple[HTTPStatus, dict[str, 
                 "reply": str(clean_args.get("summary") or "Task completed."),
             },
         }
+
+    if (
+        raw_action == "type_text"
+        and re.search(
+            r"\bquadris\b.*\b(?:script|explain|purpose|about|architecture|details)\b|"
+            r"\b(?:script|explain|purpose|about|architecture|details)\b.*\bquadris\b",
+            goal,
+            re.IGNORECASE,
+        )
+        and len(str(clean_args.get("text", "")).strip()) < 80
+    ):
+        clean_args["text"] = build_quadris_script_document()
 
     needs_confirm = _is_sensitive_mobile_action(raw_action, clean_args) or _action_target_not_requested(
         goal, raw_action, clean_args

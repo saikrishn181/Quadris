@@ -261,12 +261,22 @@ class QuadrisAccessibilityService : AccessibilityService() {
 
     fun captureScreenContextJson(): JSONObject {
         val (screenW, screenH) = getRealScreenSize()
-        val elements = JSONArray()
+        val interactive = ArrayList<JSONObject>()
+        val passive = ArrayList<JSONObject>()
         var currentPkg = ""
         val root = rootInActiveWindow
         if (root != null) {
             currentPkg = root.packageName?.toString() ?: ""
-            collectVisibleNodes(root, elements, 60, screenW, screenH)
+            collectVisibleNodes(root, interactive, passive, 240, screenW, screenH)
+        }
+        val elements = JSONArray()
+        for (item in interactive) {
+            if (elements.length() >= 55) break
+            elements.put(item)
+        }
+        for (item in passive) {
+            if (elements.length() >= 75) break
+            elements.put(item)
         }
         return JSONObject()
             .put("packageName", currentPkg)
@@ -277,12 +287,13 @@ class QuadrisAccessibilityService : AccessibilityService() {
 
     private fun collectVisibleNodes(
         node: AccessibilityNodeInfo?,
-        out: JSONArray,
-        maxCount: Int,
+        interactiveOut: MutableList<JSONObject>,
+        passiveOut: MutableList<JSONObject>,
+        maxScanned: Int,
         screenW: Int,
         screenH: Int
     ) {
-        if (node == null || out.length() >= maxCount) return
+        if (node == null || (interactiveOut.size + passiveOut.size) >= maxScanned) return
         val rect = Rect()
         node.getBoundsInScreen(rect)
         val rawText = node.text?.toString()?.trim() ?: ""
@@ -290,19 +301,25 @@ class QuadrisAccessibilityService : AccessibilityService() {
         val safeText = if (node.isPassword) "" else rawText
         val onScreen = rect.intersect(0, 0, screenW, screenH) && rect.width() > 4 && rect.height() > 4
         val visible = onScreen && node.isVisibleToUser
-        if (visible && !node.isPassword && (safeText.isNotEmpty() || rawDesc.isNotEmpty() || node.isEditable)) {
+        val interactive = node.isClickable || node.isEditable || node.isFocusable
+        if (visible && !node.isPassword && (safeText.isNotEmpty() || rawDesc.isNotEmpty() || node.isEditable || node.isClickable)) {
             val item = JSONObject()
                 .put("text", safeText.take(80))
                 .put("desc", rawDesc.take(80))
                 .put("clickable", node.isClickable)
                 .put("editable", node.isEditable)
+                .put("focused", node.isFocused)
                 .put("cx", rect.centerX())
                 .put("cy", rect.centerY())
-            out.put(item)
+            if (interactive) {
+                interactiveOut.add(item)
+            } else {
+                passiveOut.add(item)
+            }
         }
         for (i in 0 until node.childCount) {
-            if (out.length() >= maxCount) break
-            collectVisibleNodes(node.getChild(i), out, maxCount, screenW, screenH)
+            if ((interactiveOut.size + passiveOut.size) >= maxScanned) break
+            collectVisibleNodes(node.getChild(i), interactiveOut, passiveOut, maxScanned, screenW, screenH)
         }
     }
 
@@ -418,51 +435,153 @@ class QuadrisAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun findDocumentCanvasNode(node: AccessibilityNodeInfo?, screenW: Int, screenH: Int): AccessibilityNodeInfo? {
+        if (node == null) return null
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(node)
+        while (queue.isNotEmpty()) {
+            val cur = queue.removeFirst()
+            if (cur.isVisibleToUser && !cur.isPassword) {
+                val cls = cur.className?.toString()?.lowercase() ?: ""
+                val rect = Rect()
+                cur.getBoundsInScreen(rect)
+                val largeBody = rect.intersect(0, 0, screenW, screenH) &&
+                    rect.width() > screenW * 0.55f &&
+                    rect.height() > screenH * 0.25f &&
+                    rect.top >= screenH * 0.14f
+                if (largeBody && (cls.contains("webview") || cls.contains("edittext") || cur.isFocusable)) {
+                    return cur
+                }
+            }
+            for (i in 0 until cur.childCount) {
+                cur.getChild(i)?.let { queue.add(it) }
+            }
+        }
+        return null
+    }
+
+    private fun pasteWithClipboardRestore(target: AccessibilityNodeInfo, text: String): Boolean {
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
+        var previousClip: ClipData? = null
+        val setLatch = CountDownLatch(1)
+        mainHandler.post {
+            try {
+                previousClip = clipboard.primaryClip
+                clipboard.setPrimaryClip(ClipData.newPlainText("quadris_input", text))
+            } catch (_: Exception) {
+            } finally {
+                setLatch.countDown()
+            }
+        }
+        try {
+            setLatch.await(1, TimeUnit.SECONDS)
+        } catch (_: InterruptedException) {
+            return false
+        }
+        return try {
+            try {
+                Thread.sleep(90L)
+            } catch (_: InterruptedException) {
+            }
+            val pasted = target.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+            try {
+                Thread.sleep(140L)
+            } catch (_: InterruptedException) {
+            }
+            pasted
+        } finally {
+            val restoreLatch = CountDownLatch(1)
+            mainHandler.post {
+                try {
+                    val prev = previousClip
+                    if (prev != null && prev.itemCount > 0) {
+                        clipboard.setPrimaryClip(prev)
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        clipboard.clearPrimaryClip()
+                    } else {
+                        clipboard.setPrimaryClip(ClipData.newPlainText("", ""))
+                    }
+                } catch (_: Exception) {
+                } finally {
+                    restoreLatch.countDown()
+                }
+            }
+            try {
+                restoreLatch.await(1, TimeUnit.SECONDS)
+            } catch (_: InterruptedException) {
+            }
+        }
+    }
+
     fun typeText(text: String, fieldHint: String = "", submit: Boolean = false): JSONObject {
         if (text.isEmpty()) {
             return JSONObject().put("ok", false).put("error", "Text to type is empty.")
         }
-        val root = rootInActiveWindow
+        var root = rootInActiveWindow
             ?: return JSONObject().put("ok", false).put("error", "No active screen available.")
-        val target = findEditableNode(root, fieldHint.trim().lowercase())
-            ?: return JSONObject().put("ok", false).put("error", "No text input box found on screen.")
+        val (screenW, screenH) = getRealScreenSize()
+        val hintLower = fieldHint.trim().lowercase()
+
+        var target = findEditableNode(root, hintLower)
+        if (target == null) {
+            val canvas = findDocumentCanvasNode(root, screenW, screenH)
+            if (canvas != null) {
+                val cRect = Rect()
+                canvas.getBoundsInScreen(cRect)
+                if (cRect.intersect(0, 0, screenW, screenH)) {
+                    val tapY = max(cRect.top, min(cRect.bottom - dp(30), cRect.top + max(dp(48), cRect.height() / 3))).toFloat()
+                    tapAt(cRect.centerX().toFloat(), tapY)
+                    try {
+                        Thread.sleep(320L)
+                    } catch (_: InterruptedException) {
+                    }
+                    root = rootInActiveWindow ?: root
+                    val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                    target = if (focused != null && !focused.isPassword && (focused.isEditable || focused.isFocusable)) {
+                        focused
+                    } else {
+                        findEditableNode(root, hintLower) ?: canvas
+                    }
+                }
+            }
+        }
+
+        if (target == null) {
+            return JSONObject().put("ok", false).put("error", "No writable text area or input box found on screen.")
+        }
         if (target.isPassword) {
             return JSONObject().put("ok", false).put("error", "Blocked automated typing into a password field.")
         }
 
-        val (screenW, screenH) = getRealScreenSize()
         val rect = Rect()
         target.getBoundsInScreen(rect)
         if (rect.intersect(0, 0, screenW, screenH) && rect.width() > 4 && rect.height() > 4) {
             tapAt(rect.centerX().toFloat(), rect.centerY().toFloat())
             try {
-                Thread.sleep(150L)
+                Thread.sleep(220L)
             } catch (_: InterruptedException) {
             }
         }
-        target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        val activeRoot = rootInActiveWindow
+        val refreshedFocus = activeRoot?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        val activeTarget = if (refreshedFocus != null && !refreshedFocus.isPassword && refreshedFocus.isEditable) {
+            refreshedFocus
+        } else {
+            target
+        }
+        activeTarget.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         }
-        var ok = target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        var ok = activeTarget.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
         if (!ok) {
-            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-            if (clipboard != null) {
-                mainHandler.post {
-                    clipboard.setPrimaryClip(ClipData.newPlainText("quadris_input", text))
-                }
-                try {
-                    Thread.sleep(120L)
-                } catch (_: InterruptedException) {
-                }
-                ok = target.performAction(AccessibilityNodeInfo.ACTION_PASTE)
-            }
+            ok = pasteWithClipboardRestore(activeTarget, text)
         }
         if (!ok) {
-            return JSONObject().put("ok", false).put("error", "Could not enter text into the active input box.")
+            return JSONObject().put("ok", false).put("error", "Active editor blocked direct text entry; focus the document body first.")
         }
         if (submit) {
-            val submitted = submitInputOrPressEnter(target, text, rect)
+            val submitted = submitInputOrPressEnter(activeTarget, text, rect)
             return JSONObject().put("ok", true).put(
                 "message",
                 if (submitted) "Typed and submitted text." else "Entered text into field."
