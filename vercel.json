@@ -2,6 +2,12 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "buildCommand": null,
   "outputDirectory": "interface/web",
+  "rewrites": [
+    {
+      "source": "/download",
+      "destination": "/download.html"
+    }
+  ],
   "functions": {
     "api/**/*.py": {
       "excludeFiles": "{tests/**,data/**,interface/web/**}"

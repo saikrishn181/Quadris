@@ -201,3 +201,44 @@ class TestVercelAPI(unittest.TestCase):
         self.assertTrue(draft_res["result"]["action_urls"][0].startswith("https://mail.google.com/mail/"))
         self.assertIn("to=amigo%40example.com", draft_res["result"]["action_urls"][0])
         self.assertIn("Quadris+project+succeeded", draft_res["result"]["action_urls"][0])
+
+    def test_download_endpoint_resolves_latest_github_apk_and_falls_back_safely(self) -> None:
+        """Verify /api/download helper picks the newest .apk release asset or falls back cleanly."""
+        import io
+        import json as _json
+        from api.download import fallback_apk_download_url, resolve_latest_apk_download_url
+
+        fake_release = _json.dumps(
+            {
+                "assets": [
+                    {"name": "notes.txt", "browser_download_url": "https://example.org/notes.txt"},
+                    {
+                        "name": "Quadris-latest.apk",
+                        "browser_download_url": "https://github.com/saikrishn181/Quadris/releases/download/latest/Quadris-latest.apk",
+                    },
+                ]
+            }
+        ).encode("utf-8")
+
+        class _FakeResp(io.BytesIO):
+            status = 200
+
+            def __enter__(self) -> _FakeResp:
+                return self
+
+            def __exit__(self, *args: object) -> None:
+                return None
+
+        with patch("urllib.request.urlopen", return_value=_FakeResp(fake_release)):
+            url = resolve_latest_apk_download_url()
+        self.assertEqual(
+            url,
+            "https://github.com/saikrishn181/Quadris/releases/download/latest/Quadris-latest.apk",
+        )
+
+        import urllib.error
+
+        with patch("urllib.request.urlopen", side_effect=urllib.error.URLError("offline")):
+            fallback = resolve_latest_apk_download_url()
+        self.assertEqual(fallback, fallback_apk_download_url())
+        self.assertIn("Quadris-latest.apk", fallback)

@@ -71,6 +71,31 @@ class TestWebServer(unittest.TestCase):
                     html = resp.read().decode("utf-8")
                 self.assertIn("Quadris", html)
 
+                with urllib.request.urlopen(f"{base_url}/download", timeout=3) as resp:
+                    dl_html = resp.read().decode("utf-8")
+                self.assertIn("download-apk-btn", dl_html)
+                self.assertIn('href="/api/download"', dl_html)
+
+                from unittest.mock import patch
+
+                class _NoRedirect(urllib.request.HTTPRedirectHandler):
+                    def redirect_request(self, req, fp, code, msg, headers, newurl):
+                        return None
+
+                opener = urllib.request.build_opener(_NoRedirect)
+                with patch(
+                    "interface.web_server.resolve_latest_apk_download_url",
+                    return_value="https://github.com/saikrishn181/Quadris/releases/download/latest/Quadris-latest.apk",
+                ):
+                    with self.assertRaises(urllib.error.HTTPError) as redir:
+                        opener.open(f"{base_url}/api/download", timeout=3)
+                self.assertEqual(redir.exception.code, 302)
+                self.assertEqual(
+                    redir.exception.headers.get("Location"),
+                    "https://github.com/saikrishn181/Quadris/releases/download/latest/Quadris-latest.apk",
+                )
+                redir.exception.close()
+
                 req = urllib.request.Request(
                     f"{base_url}/api/call",
                     data=json.dumps({"method": "get_initial_state", "args": []}).encode("utf-8"),

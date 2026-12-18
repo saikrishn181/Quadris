@@ -85,3 +85,6 @@ class TestAndroidProject(unittest.TestCase):
         self.assertIn("Hide", overlay_kt)
         self.assertIn("Quadris-debug-apk", workflow_text)
         self.assertIn("gradle -p android assembleDebug", workflow_text)
+        template_text = WORKFLOW_TEMPLATE_PATH.read_text(encoding="utf-8")
+        self.assertIn("Quadris-latest.apk", template_text)
+        self.assertIn("gh release upload", template_text)

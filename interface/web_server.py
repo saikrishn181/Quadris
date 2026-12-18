@@ -15,6 +15,7 @@ import threading
 from typing import Any
 from urllib.parse import urlsplit
 
+from api.download import resolve_latest_apk_download_url
 from interface.dashboard import QuadrisBridge, WEB_DIR
 
 ALLOWED_BRIDGE_METHODS = frozenset(
@@ -85,7 +86,12 @@ class EventBroadcaster:
 def _resolve_static_asset(web_root: Path, request_path: str) -> Path | None:
     """Resolve a static UI asset path strictly within web_root."""
     clean_path = urlsplit(request_path).path
-    relative = "index.html" if clean_path in {"", "/"} else clean_path.lstrip("/")
+    if clean_path in {"", "/"}:
+        relative = "index.html"
+    elif clean_path == "/download":
+        relative = "download.html"
+    else:
+        relative = clean_path.lstrip("/")
     if "\x00" in relative:
         return None
     root_resolved = web_root.resolve()
@@ -133,6 +139,29 @@ class _QuadrisWebHandler(BaseHTTPRequestHandler):
         self._send_cors_headers()
         self.end_headers()
 
+    def do_HEAD(self) -> None:
+        """Handle HEAD checks cleanly for /api/download and static pages."""
+        path = urlsplit(self.path).path
+        if path == "/api/download":
+            dl_url = resolve_latest_apk_download_url()
+            self.send_response(HTTPStatus.FOUND)
+            self.send_header("Location", dl_url)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        asset = _resolve_static_asset(self._web_dir, self.path)
+        if asset is None:
+            self.send_response(HTTPStatus.NOT_FOUND)
+            self.end_headers()
+            return
+        content_type, _ = mimetypes.guess_type(str(asset))
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", f"{content_type or 'application/octet-stream'}; charset=utf-8")
+        self.send_header("Content-Length", str(asset.stat().st_size))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+
     def _send_json(self, status: HTTPStatus, payload: dict[str, Any]) -> None:
         """Write a JSON response with no-store cache headers."""
         raw = json.dumps(payload).encode("utf-8")
@@ -150,6 +179,15 @@ class _QuadrisWebHandler(BaseHTTPRequestHandler):
 
         if path == "/api/ping":
             self._send_json(HTTPStatus.OK, {"ok": True, "mode": "python_web"})
+            return
+
+        if path == "/api/download":
+            dl_url = resolve_latest_apk_download_url()
+            self.send_response(HTTPStatus.FOUND)
+            self.send_header("Location", dl_url)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
             return
 
         if path == "/api/events":
