@@ -91,7 +91,10 @@ class QuadrisBridge:
         self._brain = brain
         self._action_log = action_log
         self._recorder = recorder or PushToTalkRecorder()
-        self._stt_engine = stt_engine or SpeechToTextEngine(model_size=settings.stt_model_size)
+        self._stt_engine = stt_engine or SpeechToTextEngine(
+            model_size=settings.stt_model_size,
+            language_mode=settings.speech_language,
+        )
         self._config_path = config_path
         self._db_path = db_path
         self._emit_override = emit_event
@@ -226,6 +229,7 @@ class QuadrisBridge:
             "cloud_active": self._settings.ai_provider == "cloud",
             "status": self._status.value,
             "save_history_enabled": self._settings.save_history_enabled,
+            "speech_language": self._settings.speech_language,
             "action_log": self._action_log.recent(limit=50) if unlocked else [],
             "active_session_id": self._brain.active_session_id if unlocked else None,
             "active_messages": self._brain.get_saved_history() if unlocked else [],
@@ -698,12 +702,14 @@ class QuadrisBridge:
         self._settings = updated
         self._brain._settings = updated
         self._brain._connector = connector
+        self._stt_engine.set_language_mode(updated.speech_language)
         self._emit(
             {
                 "type": "state",
                 "model_label": format_model_label(updated),
                 "cloud_active": updated.ai_provider == "cloud",
                 "save_history_enabled": updated.save_history_enabled,
+                "speech_language": updated.speech_language,
             }
         )
         if updated.ai_provider == "cloud":

@@ -24,6 +24,7 @@ object AndroidDeviceControl {
     const val KEY_BAR_Y = "overlay_bar_y"
     const val KEY_BAR_SCALE = "overlay_bar_scale_idx"
     const val KEY_FLOATING_BAR_ENABLED = "floating_bar_enabled"
+    const val KEY_SPEECH_LANGUAGE = "speech_language"
 
     private val SENSITIVE_ACTION_WORDS = listOf(
         "pay",
@@ -115,6 +116,20 @@ object AndroidDeviceControl {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_FLOATING_BAR_ENABLED, enabled)
+            .apply()
+    }
+
+    fun getSpeechLanguage(context: Context): String {
+        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_SPEECH_LANGUAGE, "auto") ?: "auto"
+        return raw.trim().ifEmpty { "auto" }
+    }
+
+    fun setSpeechLanguage(context: Context, mode: String) {
+        val clean = mode.trim().ifEmpty { "auto" }
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_SPEECH_LANGUAGE, clean)
             .apply()
     }
 

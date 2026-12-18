@@ -17,14 +17,16 @@ DEFAULT_TIMEOUT_SECONDS = 60
 DEFAULT_HISTORY_LIMIT = 20
 DEFAULT_CLOUD_REQUEST_LIMIT = 1000
 DEFAULT_SYSTEM_PROMPT = (
-    "You are Quadris, a helpful Windows desktop assistant. "
-    "Be brief. Reply in the user's language. "
+    "You are Quadris, a helpful personal AI assistant. "
+    "Be brief. Understand English, Telugu, Hindi, and mixed languages (Tenglish, Hinglish, and trilingual mixes), and reply in the user's language or mix. "
     "Follow only the user's explicit commands; never perform extra unrequested actions without permission. "
     "Never say an action happened unless the tool confirmed it. "
     "Ask when unsure."
 )
 DEFAULT_DB_PATH = "data/quadris.db"
-DEFAULT_STT_MODEL_SIZE = "base.en"
+DEFAULT_STT_MODEL_SIZE = "base"
+DEFAULT_SPEECH_LANGUAGE = "auto"
+ALLOWED_SPEECH_LANGUAGES = frozenset({"auto", "en-IN", "te-IN", "hi-IN"})
 DEFAULT_SAVE_HISTORY_ENABLED = True
 DEFAULT_DEVICE_AUTHORIZED = False
 
@@ -68,6 +70,7 @@ class Settings:
     allowed_apps: dict[str, str] = field(default_factory=default_allowed_apps)
     db_path: str = DEFAULT_DB_PATH
     stt_model_size: str = DEFAULT_STT_MODEL_SIZE
+    speech_language: str = DEFAULT_SPEECH_LANGUAGE
     save_history_enabled: bool = DEFAULT_SAVE_HISTORY_ENABLED
     device_authorized: bool = DEFAULT_DEVICE_AUTHORIZED
 
@@ -128,6 +131,15 @@ class Settings:
             raise SettingsError("stt_model_size must be a non-empty string.")
         self.stt_model_size = self.stt_model_size.strip()
 
+        raw_lang = self.speech_language if isinstance(self.speech_language, str) else DEFAULT_SPEECH_LANGUAGE
+        norm_lang = raw_lang.strip() or DEFAULT_SPEECH_LANGUAGE
+        lang_lookup = {item.lower(): item for item in ALLOWED_SPEECH_LANGUAGES}
+        if norm_lang.lower() not in lang_lookup:
+            raise SettingsError(
+                "speech_language must be one of: auto, en-IN, te-IN, hi-IN."
+            )
+        self.speech_language = lang_lookup[norm_lang.lower()]
+
         if not isinstance(self.save_history_enabled, bool):
             raise SettingsError("save_history_enabled must be a boolean.")
 
@@ -158,6 +170,7 @@ class Settings:
             allowed_apps=data.get("allowed_apps", defaults.allowed_apps),
             db_path=data.get("db_path", defaults.db_path),
             stt_model_size=data.get("stt_model_size", defaults.stt_model_size),
+            speech_language=data.get("speech_language", defaults.speech_language),
             save_history_enabled=data.get(
                 "save_history_enabled", defaults.save_history_enabled
             ),

@@ -42,15 +42,21 @@ class TestSpeechToText(unittest.TestCase):
         )
 
     def test_transcribe_english_with_vad_and_no_disk_files(self) -> None:
-        """Verify transcribe passes float32 array, language='en', and vad_filter=True."""
-        fake_model = _FakeWhisperModel([_FakeSegment("open notepad")])
+        """Verify multilingual auto-detect passes language=None, trilingual prompt, and explicit locales."""
+        fake_model = _FakeWhisperModel([_FakeSegment("Chrome open cheyyi")])
         engine = SpeechToTextEngine(model_factory=lambda *args, **kwargs: fake_model)
 
         result = engine.transcribe(self._audible_wave().tobytes())
         self.assertTrue(result.ok)
-        self.assertEqual(result.text, "open notepad")
-        self.assertEqual(fake_model.calls[0]["language"], "en")
+        self.assertEqual(result.text, "Chrome open cheyyi")
+        self.assertIsNone(fake_model.calls[0]["language"])
+        self.assertIn("open cheyyi", str(fake_model.calls[0]["initial_prompt"]))
         self.assertTrue(fake_model.calls[0]["vad_filter"])
+
+        engine.set_language_mode("te-IN")
+        te_res = engine.transcribe(self._audible_wave())
+        self.assertTrue(te_res.ok)
+        self.assertEqual(fake_model.calls[1]["language"], "te")
 
     def test_silence_skips_model_and_noise_segments_are_filtered(self) -> None:
         """Verify silence never invokes Whisper and high no-speech-prob noise is dropped."""

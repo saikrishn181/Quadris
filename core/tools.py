@@ -10,6 +10,7 @@ from computer.apps import open_application
 from computer.files import create_folder, create_note, search_files
 from computer.system_scan import scan_device_summary
 from core.memory import resolve_recipient_from_memory
+from core.multilingual import normalize_multilingual_command
 from computer.web import (
     build_site_search_url,
     draft_email,
@@ -292,7 +293,7 @@ def match_rule_command(
     memory_facts: list[dict[str, Any]] | None = None,
 ) -> ToolRequest | None:
     """Match direct app, website, search, folder, note, email, and scan commands without AI."""
-    cleaned = _strip_polite_wrappers(user_text)
+    cleaned = _strip_polite_wrappers(normalize_multilingual_command(user_text))
     if not cleaned:
         return None
 

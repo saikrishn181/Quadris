@@ -205,6 +205,16 @@
             </label>
           </div>
 
+          <label class="form-field">
+            <span>Voice Speech Recognition (Telugu / Hindi / English)</span>
+            <select id="set-speech-language">
+              <option value="auto">All-Mix Auto (English + Telugu + Hindi)</option>
+              <option value="en-IN">English (India + Mixed Commands)</option>
+              <option value="te-IN">Telugu (తెలుగు + English)</option>
+              <option value="hi-IN">Hindi (हिन्दी + English)</option>
+            </select>
+          </label>
+
           <div class="test-row">
             <button id="test-conn-btn" class="outline-btn" type="button">Test Connection</button>
             <span id="settings-status" class="settings-status"></span>
@@ -329,6 +339,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=33"></script>
+  <script src="app.js?v=34"></script>
 </body>
 </html>

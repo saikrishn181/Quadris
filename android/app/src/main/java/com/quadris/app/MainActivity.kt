@@ -308,5 +308,17 @@ class MainActivity : Activity() {
             stopService(Intent(this@MainActivity, QuadrisOverlayService::class.java))
             return JSONObject().put("ok", true).put("message", "Floating bottom bar stopped.").toString()
         }
+
+        @JavascriptInterface
+        fun getSpeechLanguage(): String {
+            return AndroidDeviceControl.getSpeechLanguage(this@MainActivity)
+        }
+
+        @JavascriptInterface
+        fun setSpeechLanguage(mode: String): String {
+            val clean = mode.trim().ifEmpty { "auto" }
+            AndroidDeviceControl.setSpeechLanguage(this@MainActivity, clean)
+            return JSONObject().put("ok", true).put("speechLanguage", clean).toString()
+        }
     }
 }

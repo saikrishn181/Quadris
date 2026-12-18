@@ -16,6 +16,7 @@ from config.settings import (
     DEFAULT_HISTORY_LIMIT,
     DEFAULT_OLLAMA_MODEL,
     DEFAULT_SAVE_HISTORY_ENABLED,
+    DEFAULT_SPEECH_LANGUAGE,
     DEFAULT_STT_MODEL_SIZE,
     DEFAULT_SYSTEM_PROMPT,
     DEFAULT_TIMEOUT_SECONDS,
@@ -48,6 +49,9 @@ class TestConfigSettings(unittest.TestCase):
         self.assertGreaterEqual(len(settings.allowed_folders), 1)
         self.assertEqual(set(settings.allowed_apps.keys()), {"Notepad", "Calculator", "Chrome"})
         self.assertEqual(settings.stt_model_size, DEFAULT_STT_MODEL_SIZE)
+        self.assertEqual(settings.stt_model_size, "base")
+        self.assertEqual(settings.speech_language, DEFAULT_SPEECH_LANGUAGE)
+        self.assertEqual(settings.speech_language, "auto")
         self.assertEqual(settings.save_history_enabled, DEFAULT_SAVE_HISTORY_ENABLED)
         self.assertTrue(settings.save_history_enabled)
         self.assertEqual(settings.device_authorized, DEFAULT_DEVICE_AUTHORIZED)
@@ -133,5 +137,7 @@ class TestConfigSettings(unittest.TestCase):
             Settings(history_limit=-5)
         with self.assertRaises(SettingsError):
             Settings(stt_model_size="")
+        with self.assertRaises(SettingsError):
+            Settings(speech_language="xx-BAD")
         with self.assertRaises(SettingsError):
             Settings(cloud_request_limit=0)

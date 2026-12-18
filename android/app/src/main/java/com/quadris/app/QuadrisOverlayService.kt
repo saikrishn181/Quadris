@@ -944,10 +944,25 @@ class QuadrisOverlayService : Service() {
     }
 
     private fun startRecognizerIntent(recognizer: SpeechRecognizer) {
+        val mode = AndroidDeviceControl.getSpeechLanguage(this)
+        val primaryLocale = when (mode.lowercase()) {
+            "te-in", "te" -> "te-IN"
+            "hi-in", "hi" -> "hi-IN"
+            else -> "en-IN"
+        }
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-US")
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, primaryLocale)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, primaryLocale)
+            if (mode.equals("auto", ignoreCase = true) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true)
+                putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH, RecognizerIntent.LANGUAGE_SWITCH_BALANCED)
+                putStringArrayListExtra(
+                    RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES,
+                    arrayListOf("en-IN", "hi-IN", "te-IN")
+                )
+            }
         }
         try {
             recognizer.startListening(intent)
@@ -1029,8 +1044,78 @@ class QuadrisOverlayService : Service() {
         }
     }
 
+    private fun normalizeMultilingualCommand(rawText: String): String {
+        var out = rawText.trim()
+        if (out.isEmpty()) return ""
+        val appPairs = listOf(
+            "క్రోమ్" to "chrome", "గూగుల్ క్రోమ్" to "chrome", "యూట్యూబ్" to "youtube",
+            "స్పాటిఫై" to "spotify", "జీమెయిల్" to "gmail", "మెయిల్" to "mail",
+            "ఇమెయిల్" to "email", "వాట్సాప్" to "whatsapp", "నోట్‌ప్యాడ్" to "notepad",
+            "నోట్ ప్యాడ్" to "notepad", "నోట్స్" to "notes", "నోట్" to "note",
+            "కాలిక్యులేటర్" to "calculator", "పాట" to "song",
+            "क्रोम" to "chrome", "गूगल क्रोम" to "chrome", "यूट्यूब" to "youtube",
+            "स्पॉटिफाई" to "spotify", "स्पॉटीफाई" to "spotify", "जीमेल" to "gmail",
+            "मेल" to "mail", "ईमेल" to "email", "व्हाट्सएप" to "whatsapp",
+            "नोटपैड" to "notepad", "नोट्स" to "notes", "नोट" to "note",
+            "कैलकुलेटर" to "calculator", "गाना" to "song"
+        )
+        val actPairs = listOf(
+            "ఓపెన్ చేసి" to "open and", "తెరిచి" to "open and", "ఓపెన్ చేయ్" to "open",
+            "ఓపెన్ చేయి" to "open", "ఓపెన్ చెయ్యి" to "open", "తెరువు" to "open",
+            "సెర్చ్ చేయి" to "search", "సెర్చ్ చెయ్యి" to "search", "వెతుకు" to "search",
+            "ప్లే చేయి" to "play", "ప్లే చెయ్యి" to "play", "రాయి" to "write",
+            "खोलकर" to "open and", "खोलो और" to "open and", "खोलो" to "open",
+            "खोलिए" to "open", "खोल दे" to "open", "ओपन करो" to "open",
+            "सर्च करो" to "search", "ढूंढो" to "search", "चलाओ" to "play",
+            "बजाओ" to "play", "प्ले करो" to "play", "लिखो" to "write",
+            "बनाओ" to "create", "और" to "and"
+        )
+        out = out.replace("\u200c", "").replace("\u200d", "")
+        for ((src, dst) in appPairs) out = out.replace(src, " $dst ")
+        for ((src, dst) in actPairs) out = out.replace(src, " $dst ")
+        out = out.replace(Regex("(?:లోన|లో|పై|में|पर)(?=\\s|$)"), " lo ").replace(Regex("\\s+"), " ").trim()
+        val filler = Regex("^(?:hey\\s+(?:qadris|quadris)|qadris|quadris|bro|anna|bhai|yaar|mama|dost|please|plz|zara|konchem|ek\\s+bar)\\b[\\s,:-]*", RegexOption.IGNORE_CASE)
+        while (out.isNotEmpty()) {
+            val next = filler.replaceFirst(out, "").trim()
+            if (next == out) break
+            out = next
+        }
+        val noteM = Regex("^(?:(?:open\\s+)?(?:notepad|notes?(?:\\s+app)?)\\s+(?:lo|mein|pe|chesi|open\\s+chesi|kholo|and|aur)?\\s*)?(?:oka\\s+|ek\\s+)?note\\s+(?:rayi|likho|banao|create\\s+(?:cheyyi|karo)|save\\s+(?:cheyyi|karo))\\s*[:,-]?\\s*(.+)$", RegexOption.IGNORE_CASE).find(out)
+        if (noteM != null && noteM.groupValues[1].trim().isNotEmpty()) {
+            return "create a note: ${noteM.groupValues[1].trim()}"
+        }
+        val mailM = Regex("^(?:(?:open\\s+)?(?:gmail|mail|email)\\s+(?:lo|pe|mein|chesi|open\\s+chesi|kholo|khol\\s+ke|and|aur)?\\s*)?(?:(.+?)\\s+(?:ki|ko|ke\\s+liye)\\s+)?(?:e?mail|mail)\\s+(?:rayi|likho|bhejo|draft\\s+(?:cheyyi|karo)|pampu)(?:\\s+(?:about|regarding|saying|gurinchi|ke\\s+baare\\s+mein|:)\\s*(.+))?[.!?]*$", RegexOption.IGNORE_CASE).find(out)
+        if (mailM != null && mailM.groupValues[2].trim().isNotEmpty()) {
+            val rec = mailM.groupValues[1].trim()
+            val toPart = if (rec.isNotEmpty()) " to $rec" else ""
+            return "open gmail and draft a mail$toPart about ${mailM.groupValues[2].trim()}"
+        }
+        val sitePatterns = listOf(
+            Regex("^(?:open\\s+|launch\\s+)?(youtube|spotify|google|chrome|github|wikipedia|amazon|reddit)\\s+(?:lo|lo\\s+nundi|mein|me|par|pe|madhye|lo\\s+poi|open\\s+chesi|open\\s+karke|khol\\s+ke|kholo\\s+aur)\\s+(.+?)\\s+(?:(search|play|find|listen|chalao|bajao|vetuku|pettu|chudu)(?:\\s+(?:cheyyi|cheyi|chey|karo|kro))?)[.!?]*$", RegexOption.IGNORE_CASE),
+            Regex("^(?:open\\s+)?([a-z0-9.\\s]+?)\\s+(?:open\\s+)?(?:chesi|karke|kholo|open\\s+karo)\\s+(?:aur|and|tarvata|inkaa)?\\s*(.+?)\\s+(search|find|play|chalao|bajao|listen|chudu|pettu)\\s*(?:cheyyi|cheyi|chey|karo|kro)?[.!?]*$", RegexOption.IGNORE_CASE),
+            Regex("^(?:open\\s+)?([a-z0-9.\\s]+?)\\s+(?:lo|mein|me|par|pe|and|aur|chesi|karke)\\s+(search|find|play|listen)\\s+(?:for\\s+)?(.+?)(?:\\s+(?:cheyyi|cheyi|chey|karo|kro|pettu|chudu))?[.!?]*$", RegexOption.IGNORE_CASE),
+            Regex("^(?:(?:open|launch)\\s+)?(youtube|spotify|google|chrome|github|wikipedia|amazon|reddit)\\s+(?:(?:open|kholo)\\s+)?(?:aur|and|then)?\\s*(search|play|find|listen(?:\\s+to)?)\\s+(?:for\\s+)?(.+?)(?:\\s+(?:cheyyi|cheyi|chey|karo|kro|chalao|pettu))?[.!?]*$", RegexOption.IGNORE_CASE)
+        )
+        for ((idx, re) in sitePatterns.withIndex()) {
+            val m = re.find(out) ?: continue
+            val site = m.groupValues[1].trim()
+            val q = (if (idx <= 1) m.groupValues[2] else m.groupValues[3]).trim()
+            val rawVerb = (if (idx <= 1) m.groupValues[3] else m.groupValues[2]).trim()
+            val verb = if (Regex("^(?:play|chalao|bajao|listen)", RegexOption.IGNORE_CASE).containsMatchIn(rawVerb)) "play" else "search"
+            if (site.isNotEmpty() && q.isNotEmpty()) return "open $site and $verb $q"
+        }
+        val genSearch = Regex("^(.+?)\\s+(?:gurinchi|ke\\s+baare\\s+mein|ka\\s+meaning)?\\s*(?:google\\s+(?:lo|pe|mein)\\s+)?search\\s+(?:cheyyi|cheyi|chey|karo|kro)[.!?]*$", RegexOption.IGNORE_CASE).find(out)
+        if (genSearch != null && genSearch.groupValues[1].trim().isNotEmpty()) return "google ${genSearch.groupValues[1].trim()}"
+        val openTrail = Regex("^(.+?)\\s+(?:open(?:\\s+(?:cheyyi|cheyi|chey|chesi|karo|kardena|kar\\s+do|kiyo|kijiye))?|kholo|kholiye|khol\\s+do|teruvu|chalu\\s+karo)[.!?]*$", RegexOption.IGNORE_CASE).find(out)
+        if (openTrail != null && openTrail.groupValues[1].trim().isNotEmpty()) {
+            val tgt = openTrail.groupValues[1].trim().replace(Regex("\\s+(?:ni|nu|ko|app)$", RegexOption.IGNORE_CASE), "").trim()
+            if (tgt.isNotEmpty()) return "open $tgt"
+        }
+        return out.replace(Regex("\\s+(?:cheyyi|cheyi|chey|karo|kro|please)$", RegexOption.IGNORE_CASE), "").trim().ifEmpty { out }
+    }
+
     private fun executeCommand(rawText: String) {
-        val cleaned = rawText.trim()
+        val cleaned = normalizeMultilingualCommand(rawText)
         val acc = QuadrisAccessibilityService.instance
 
         if (Regex("^(?:scan|list|check|show)\\s+(?:all\\s+)?(?:my\\s+)?(?:installed\\s+)?(?:apps|applications)[.!?]*$", RegexOption.IGNORE_CASE).matches(cleaned)) {

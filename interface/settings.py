@@ -94,6 +94,9 @@ def build_settings_from_payload(base: Settings, payload: dict[str, Any]) -> Sett
             ),
             "allowed_folders": folders,
             "allowed_apps": allowed_apps,
+            "speech_language": str(
+                payload.get("speech_language", base.speech_language)
+            ).strip() or base.speech_language,
             "save_history_enabled": bool(
                 payload.get("save_history_enabled", base.save_history_enabled)
             ),

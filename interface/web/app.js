@@ -64,6 +64,7 @@
   const setProvider = document.getElementById("set-provider");
   const setOllamaModel = document.getElementById("set-ollama-model");
   const setCloudModel = document.getElementById("set-cloud-model");
+  const setSpeechLanguage = document.getElementById("set-speech-language");
   const setCloudApiKey = document.getElementById("set-cloud-api-key");
   const cloudKeyBadge = document.getElementById("cloud-key-badge");
   const cloudFieldsGroup = document.getElementById("cloud-fields-group");
@@ -115,6 +116,7 @@
   function createBrowserMediaController() {
     const SILENCE_AUTO_SEND_MS = 2000;
     const mediaState = {
+      speechLanguage: "auto",
       recording: false,
       recognition: null,
       silenceTimer: null,
@@ -157,6 +159,18 @@
       }
     }
 
+    function resolveBrowserSpeechLang(mode) {
+      const m = String(mode || mediaState.speechLanguage || "auto").trim().toLowerCase();
+      if (m === "te-in" || m === "te") return "te-IN";
+      if (m === "hi-in" || m === "hi") return "hi-IN";
+      return "en-IN";
+    }
+
+    function setSpeechLanguageMode(mode) {
+      const clean = String(mode || "auto").trim();
+      mediaState.speechLanguage = clean || "auto";
+    }
+
     function setWakeEnabledState(enabled) {
       mediaState.wakeEnabled = Boolean(enabled);
       updateWakeBtnUi();
@@ -172,7 +186,7 @@
       }
       stopWakeRecognitionOnly();
       const rec = new SpeechRecognitionCtor();
-      rec.lang = "en-US";
+      rec.lang = resolveBrowserSpeechLang(mediaState.speechLanguage);
       rec.interimResults = true;
       rec.continuous = true;
       mediaState.wakeRecognition = rec;
@@ -329,7 +343,7 @@
       }
 
       const rec = new SpeechRecognitionCtor();
-      rec.lang = "en-US";
+      rec.lang = resolveBrowserSpeechLang(mediaState.speechLanguage);
       rec.interimResults = true;
       rec.continuous = true;
 
@@ -470,8 +484,85 @@
       toggleMic,
       toggleWakeWord,
       setWakeEnabledState,
+      setSpeechLanguageMode,
       stopAllMedia,
     };
+  }
+
+  function normalizeMultilingualCommandJs(rawText) {
+    let cleaned = String(rawText || "").trim();
+    if (!cleaned) return "";
+    const appPairs = [
+      ["క్రోమ్", "chrome"], ["గూగుల్ క్రోమ్", "chrome"], ["యూట్యూబ్", "youtube"],
+      ["స్పాటిఫై", "spotify"], ["జీమెయిల్", "gmail"], ["మెయిల్", "mail"],
+      ["ఇమెయిల్", "email"], ["వాట్సాప్", "whatsapp"], ["నోట్‌ప్యాడ్", "notepad"],
+      ["నోట్ ప్యాడ్", "notepad"], ["నోట్స్", "notes"], ["నోట్", "note"],
+      ["కాలిక్యులేటర్", "calculator"], ["పాట", "song"],
+      ["क्रोम", "chrome"], ["गूगल क्रोम", "chrome"], ["यूट्यूब", "youtube"],
+      ["स्पॉटिफाई", "spotify"], ["स्पॉटीफाई", "spotify"], ["जीमेल", "gmail"],
+      ["मेल", "mail"], ["ईमेल", "email"], ["व्हाट्सएप", "whatsapp"],
+      ["नोटपैड", "notepad"], ["नोट्स", "notes"], ["नोट", "note"],
+      ["कैलकुलेटर", "calculator"], ["गाना", "song"],
+    ];
+    const actPairs = [
+      ["ఓపెన్ చేసి", "open and"], ["తెరిచి", "open and"], ["ఓపెన్ చేయ్", "open"],
+      ["ఓపెన్ చేయి", "open"], ["ఓపెన్ చెయ్యి", "open"], ["తెరువు", "open"],
+      ["సెర్చ్ చేయి", "search"], ["సెర్చ్ చెయ్యి", "search"], ["వెతుకు", "search"],
+      ["ప్లే చేయి", "play"], ["ప్లే చెయ్యి", "play"], ["రాయి", "write"],
+      ["खोलकर", "open and"], ["खोलो और", "open and"], ["खोलो", "open"],
+      ["खोलिए", "open"], ["खोल दे", "open"], ["ओपन करो", "open"],
+      ["सर्च करो", "search"], ["ढूंढो", "search"], ["चलाओ", "play"],
+      ["बजाओ", "play"], ["प्ले करो", "play"], ["लिखो", "write"],
+      ["बनाओ", "create"], ["और", "and"],
+    ];
+    cleaned = cleaned.replace("\u200c", "").replace("\u200d", "");
+    for (const [src, dst] of appPairs) cleaned = cleaned.split(src).join(" " + dst + " ");
+    for (const [src, dst] of actPairs) cleaned = cleaned.split(src).join(" " + dst + " ");
+    cleaned = cleaned.replace(/(?:లోన|లో|పై|में|पर)(?=\s|$)/g, " lo ").replace(/\s+/g, " ").trim();
+    const fillerRe = /^(?:hey\s+(?:qadris|quadris)|qadris|quadris|bro|anna|bhai|yaar|mama|dost|please|plz|zara|konchem|ek\s+bar)\b[\s,:-]*/i;
+    while (cleaned) {
+      const next = cleaned.replace(fillerRe, "").trim();
+      if (next === cleaned) break;
+      cleaned = next;
+    }
+    const noteM = cleaned.match(/^(?:(?:open\s+)?(?:notepad|notes?(?:\s+app)?)\s+(?:lo|mein|pe|chesi|open\s+chesi|kholo|and|aur)?\s*)?(?:oka\s+|ek\s+)?note\s+(?:rayi|likho|banao|create\s+(?:cheyyi|karo)|save\s+(?:cheyyi|karo))\s*[:,-]?\s*(.+)$/i);
+    if (noteM && noteM[1].trim()) return "create a note: " + noteM[1].trim();
+    const mailM = cleaned.match(/^(?:(?:open\s+)?(?:gmail|mail|email)\s+(?:lo|pe|mein|chesi|open\s+chesi|kholo|khol\s+ke|and|aur)?\s*)?(?:(.+?)\s+(?:ki|ko|ke\s+liye)\s+)?(?:e?mail|mail)\s+(?:rayi|likho|bhejo|draft\s+(?:cheyyi|karo)|pampu)(?:\s+(?:about|regarding|saying|gurinchi|ke\s+baare\s+mein|:)\s*(.+))?[.!?]*$/i);
+    if (mailM && mailM[2] && mailM[2].trim()) {
+      const rec = (mailM[1] || "").trim();
+      return "open gmail and draft a mail" + (rec ? " to " + rec : "") + " about " + mailM[2].trim();
+    }
+    const sitePatterns = [
+      /^(?:open\s+|launch\s+)?(youtube|spotify|google|chrome|github|wikipedia|amazon|reddit)\s+(?:lo|lo\s+nundi|mein|me|par|pe|madhye|lo\s+poi|open\s+chesi|open\s+karke|khol\s+ke|kholo\s+aur)\s+(.+?)\s+(?:(search|play|find|listen|chalao|bajao|vetuku|pettu|chudu)(?:\s+(?:cheyyi|cheyi|chey|karo|kro))?)[.!?]*$/i,
+      /^(?:open\s+)?([a-z0-9.\s]+?)\s+(?:open\s+)?(?:chesi|karke|kholo|open\s+karo)\s+(?:aur|and|tarvata|inkaa)?\s*(.+?)\s+(search|find|play|chalao|bajao|listen|chudu|pettu)\s*(?:cheyyi|cheyi|chey|karo|kro)?[.!?]*$/i,
+      /^(?:open\s+)?([a-z0-9.\s]+?)\s+(?:lo|mein|me|par|pe|and|aur|chesi|karke)\s+(search|find|play|listen)\s+(?:for\s+)?(.+?)(?:\s+(?:cheyyi|cheyi|chey|karo|kro|pettu|chudu))?[.!?]*$/i,
+      /^(?:(?:open|launch)\s+)?(youtube|spotify|google|chrome|github|wikipedia|amazon|reddit)\s+(?:(?:open|kholo)\s+)?(?:aur|and|then)?\s*(search|play|find|listen(?:\s+to)?)\s+(?:for\s+)?(.+?)(?:\s+(?:cheyyi|cheyi|chey|karo|kro|chalao|pettu))?[.!?]*$/i,
+    ];
+    for (let idx = 0; idx < sitePatterns.length; idx++) {
+      const m = cleaned.match(sitePatterns[idx]);
+      if (!m) continue;
+      let site = "";
+      let verb = "search";
+      let q = "";
+      if (idx <= 1) {
+        site = m[1].trim();
+        q = m[2].trim();
+        verb = /^(?:play|chalao|bajao|listen)/i.test(m[3].trim()) ? "play" : "search";
+      } else {
+        site = m[1].trim();
+        verb = /^(?:play|listen)/i.test(m[2].trim()) ? "play" : "search";
+        q = m[3].trim();
+      }
+      if (site && q) return "open " + site + " and " + verb + " " + q;
+    }
+    const genSearch = cleaned.match(/^(.+?)\s+(?:gurinchi|ke\s+baare\s+mein|ka\s+meaning)?\s*(?:google\s+(?:lo|pe|mein)\s+)?search\s+(?:cheyyi|cheyi|chey|karo|kro)[.!?]*$/i);
+    if (genSearch && genSearch[1].trim()) return "google " + genSearch[1].trim();
+    const openTrailing = cleaned.match(/^(.+?)\s+(?:open(?:\s+(?:cheyyi|cheyi|chey|chesi|karo|kardena|kar\s+do|kiyo|kijiye))?|kholo|kholiye|khol\s+do|teruvu|chalu\s+karo)[.!?]*$/i);
+    if (openTrailing && openTrailing[1].trim()) {
+      const tgt = openTrailing[1].trim().replace(/\s+(?:ni|nu|ko|app)$/i, "").trim();
+      if (tgt) return "open " + tgt;
+    }
+    return cleaned.replace(/\s+(?:cheyyi|cheyi|chey|karo|kro|please)$/i, "").trim() || cleaned;
   }
 
   const browserMedia = createBrowserMediaController();
@@ -1116,6 +1207,7 @@
         allowed_folders: ["~/Desktop", "~/Documents", "~/Downloads"],
         allowed_apps_text: "Notepad=notepad.exe\nCalculator=calc.exe\nChrome=chrome.exe",
         allowed_mobile_apps_text: DEFAULT_MOBILE_APPS_TEXT,
+        speech_language: "auto",
         history_limit: 20,
         cloud_request_limit: 1000,
         save_history_enabled: true,
@@ -1195,6 +1287,7 @@
           model_label: modelLabel(),
           cloud_active: state.settings.ai_provider === "cloud",
           status: "Ready",
+          speech_language: state.settings.speech_language || "auto",
           save_history_enabled: state.settings.save_history_enabled,
           action_log: state.unlocked ? state.actionLog : [],
           active_session_id: state.unlocked ? active.id : null,
@@ -1363,7 +1456,7 @@
         }
 
         const timer = setTimeout(async () => {
-          const cleaned = stripPolite(text);
+          const cleaned = stripPolite(normalizeMultilingualCommandJs(text));
           const lower = cleaned.toLowerCase();
           let reply = "";
           let isError = false;
@@ -1812,6 +1905,7 @@
         allowed_folders: ["~/Desktop", "~/Documents", "~/Downloads"],
         allowed_apps_text: "Notepad=notepad.exe\nCalculator=calc.exe\nChrome=chrome.exe",
         allowed_mobile_apps_text: DEFAULT_MOBILE_APPS_TEXT,
+        speech_language: "auto",
         history_limit: 20,
         cloud_request_limit: 1000,
         save_history_enabled: true,
@@ -1945,6 +2039,7 @@
           model_label: modelLabel(),
           cloud_active: state.settings.ai_provider === "cloud",
           status: "Ready",
+          speech_language: state.settings.speech_language || "auto",
           save_history_enabled: state.settings.save_history_enabled,
           action_log: state.unlocked ? state.actionLog : [],
           active_session_id: state.unlocked ? active.id : null,
@@ -1977,8 +2072,8 @@
       },
       async send_message(text) {
         if (!state.unlocked) return { ok: false, error: "Locked. Enter your password first." };
-        const rawTrimmed = String(text || "").trim();
-        store.learnFromText(rawTrimmed);
+        const rawTrimmed = normalizeMultilingualCommandJs(text);
+        store.learnFromText(String(text || "").trim());
         if (hasAndroidBridge()) {
           if (isScanAppsCommand(rawTrimmed)) {
             const scanResult = await runMobileDeviceCheck(pushLog);
@@ -2513,6 +2608,9 @@
         if (typeof event.save_history_enabled === "boolean") {
           saveHistoryToggle.checked = event.save_history_enabled;
         }
+        if (event.speech_language) {
+          browserMedia.setSpeechLanguageMode(event.speech_language);
+        }
         break;
       default:
         break;
@@ -3005,6 +3103,10 @@
     setProvider.value = data.ai_provider || "mock";
     setOllamaModel.value = data.ollama_model || "";
     if (setCloudModel) setCloudModel.value = data.cloud_model || "nvidia/nemotron-3.5-lightning-30b-a3b";
+    if (setSpeechLanguage) {
+      setSpeechLanguage.value = data.speech_language || "auto";
+      browserMedia.setSpeechLanguageMode(setSpeechLanguage.value);
+    }
     if (setCloudApiKey) setCloudApiKey.value = "";
     if (cloudKeyBadge) {
       cloudKeyBadge.classList.toggle("hidden", !Boolean(data.cloud_key_configured));
@@ -3170,6 +3272,7 @@
       allowed_folders: setAllowedFolders.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean),
       allowed_apps_text: setAllowedApps.value,
       allowed_mobile_apps_text: setMobileApps ? setMobileApps.value : DEFAULT_MOBILE_APPS_TEXT,
+      speech_language: setSpeechLanguage ? setSpeechLanguage.value : "auto",
       save_history_enabled: Boolean(setSaveHistory.checked),
     };
     const pastedKey = setCloudApiKey ? setCloudApiKey.value.trim() : "";
@@ -3202,6 +3305,14 @@
       if (!res || !res.ok) {
         setSettingsFeedback((res && (res.message || res.error)) || "Invalid settings.", "error");
         return;
+      }
+      browserMedia.setSpeechLanguageMode(
+        setSpeechLanguage ? setSpeechLanguage.value : "auto"
+      );
+      if (hasAndroidBridge() && typeof window.QuadrisAndroid.setSpeechLanguage === "function") {
+        try {
+          window.QuadrisAndroid.setSpeechLanguage(setSpeechLanguage ? setSpeechLanguage.value : "auto");
+        } catch (_) {}
       }
       if (hasAndroidBridge() && setAndroidServerUrl && typeof window.QuadrisAndroid.setServerUrl === "function") {
         let nextServer = setAndroidServerUrl.value.trim();
@@ -3309,6 +3420,9 @@
       }
       if (typeof initial.save_history_enabled === "boolean") {
         saveHistoryToggle.checked = initial.save_history_enabled;
+      }
+      if (initial.speech_language) {
+        browserMedia.setSpeechLanguageMode(initial.speech_language);
       }
       if (initial.active_session_id) {
         activeHistorySessionId = initial.active_session_id;

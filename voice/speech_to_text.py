@@ -1,4 +1,4 @@
-"""Local English speech-to-text recognition using faster-whisper (no saved audio)."""
+"""Multilingual speech-to-text recognition using faster-whisper (English, Telugu, Hindi, and mixes)."""
 
 from __future__ import annotations
 
@@ -11,9 +11,14 @@ import numpy as np
 
 from voice.recorder import SAMPLE_RATE_HZ, analyze_audio_quality
 
-DEFAULT_MODEL_SIZE = "base.en"
+DEFAULT_MODEL_SIZE = "base"
 DEFAULT_DEVICE = "cpu"
 DEFAULT_COMPUTE_TYPE = "int8"
+DEFAULT_LANGUAGE_MODE = "auto"
+MULTILINGUAL_INITIAL_PROMPT = (
+    "Quadris, Qadris, Chrome, YouTube, Spotify, Gmail, WhatsApp, Notes, "
+    "open cheyyi, kholo, search karo, play cheyyi, rayi, likho, తెలుగు, हिन्दी."
+)
 
 
 class SpeechToTextError(RuntimeError):
@@ -27,6 +32,7 @@ class TranscriptionResult:
     ok: bool
     text: str
     reason: str = ""
+    detected_language: str = ""
 
 
 def _load_whisper_model_class() -> Any:
@@ -67,23 +73,39 @@ def _filter_noise_segments(segments: Any) -> str:
     return " ".join(kept_parts).strip()
 
 
+def _resolve_whisper_language(language_mode: str) -> str | None:
+    """Map UI language selection ('auto', 'en-IN', 'te-IN', 'hi-IN') to faster-whisper language."""
+    clean = (language_mode or DEFAULT_LANGUAGE_MODE).strip().lower()
+    if clean in {"", "auto", "mix", "all"}:
+        return None
+    if "-" in clean:
+        return clean.split("-", 1)[0]
+    return clean
+
+
 class SpeechToTextEngine:
-    """Local English-only speech-to-text engine backed by faster-whisper."""
+    """Local multilingual speech-to-text engine backed by faster-whisper."""
 
     def __init__(
         self,
         model_size: str = DEFAULT_MODEL_SIZE,
         device: str = DEFAULT_DEVICE,
         compute_type: str = DEFAULT_COMPUTE_TYPE,
+        language_mode: str = DEFAULT_LANGUAGE_MODE,
         model_factory: Callable[..., Any] | None = None,
     ) -> None:
         """Configure model options; model weights load lazily on first use."""
         self.model_size = model_size
         self.device = device
         self.compute_type = compute_type
+        self.language_mode = language_mode
         self._model_factory = model_factory
         self._lock = threading.Lock()
         self._model: Any | None = None
+
+    def set_language_mode(self, language_mode: str) -> None:
+        """Update active speech recognition language mode ('auto', 'en-IN', 'te-IN', 'hi-IN')."""
+        self.language_mode = (language_mode or DEFAULT_LANGUAGE_MODE).strip() or DEFAULT_LANGUAGE_MODE
 
     def load_model(self) -> Any:
         """Load and cache the faster-whisper WhisperModel instance."""
@@ -105,18 +127,21 @@ class SpeechToTextEngine:
         self,
         audio: np.ndarray | bytes,
         sample_rate: int = SAMPLE_RATE_HZ,
+        language_mode: str | None = None,
     ) -> TranscriptionResult:
-        """Transcribe in-memory English speech audio without saving any file."""
+        """Transcribe in-memory multilingual speech audio without saving any file."""
         samples = _coerce_float32_audio(audio)
         quality = analyze_audio_quality(samples, sample_rate=sample_rate)
         if not quality.usable:
             return TranscriptionResult(ok=False, text="", reason=quality.reason)
 
+        whisper_lang = _resolve_whisper_language(language_mode or self.language_mode)
         model = self.load_model()
         try:
-            segments, _info = model.transcribe(
+            segments, info = model.transcribe(
                 samples,
-                language="en",
+                language=whisper_lang,
+                initial_prompt=MULTILINGUAL_INITIAL_PROMPT,
                 vad_filter=True,
                 vad_parameters={"min_silence_duration_ms": 400},
                 beam_size=5,
@@ -125,13 +150,25 @@ class SpeechToTextEngine:
         except Exception as exc:
             raise SpeechToTextError(f"Speech transcription failed: {exc}") from exc
 
+        detected = ""
+        if isinstance(info, dict):
+            detected = str(info.get("language", ""))
+        else:
+            detected = str(getattr(info, "language", ""))
+
         if not transcript:
             return TranscriptionResult(
                 ok=False,
                 text="",
-                reason="No clear English speech was recognized (background noise or silence).",
+                reason="No clear speech was recognized (background noise or silence).",
+                detected_language=detected,
             )
-        return TranscriptionResult(ok=True, text=transcript, reason="Transcribed successfully.")
+        return TranscriptionResult(
+            ok=True,
+            text=transcript,
+            reason="Transcribed successfully.",
+            detected_language=detected,
+        )
 
     def transcribe_async(
         self,
