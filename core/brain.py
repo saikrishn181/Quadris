@@ -31,6 +31,7 @@ from database.database import (
     rename_chat_session,
     reset_cloud_usage as db_reset_cloud_usage,
     save_conversation_message,
+    truncate_conversation_from_user_index,
     upsert_memory_facts,
 )
 from safety.action_log import record_action
@@ -232,6 +233,27 @@ class Brain:
     def clear_history(self) -> None:
         """Clear in-memory conversation history."""
         self._history.clear()
+
+    def rewind_to_user_message(self, user_msg_index: int) -> bool:
+        """Rewind active session history before the Nth saved user message for editing."""
+        if user_msg_index < 0:
+            return False
+        if self._db_path is not None:
+            removed = truncate_conversation_from_user_index(
+                self._db_path,
+                session_id=self._session_id,
+                user_msg_index=user_msg_index,
+            )
+            self._history = self._load_recent_model_messages()
+            return removed > 0
+        seen = 0
+        for idx, msg in enumerate(self._history):
+            if msg.get("role") == "user":
+                if seen == user_msg_index:
+                    self._history = self._history[:idx]
+                    return True
+                seen += 1
+        return False
 
     @property
     def cloud_usage_stats(self) -> dict[str, int | None]:

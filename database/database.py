@@ -253,6 +253,51 @@ def delete_conversation_history(db_path: Path, session_id: str | None = None) ->
             return int(cursor.rowcount)
 
 
+def truncate_conversation_from_user_index(
+    db_path: Path,
+    session_id: str | None,
+    user_msg_index: int,
+) -> int:
+    """Delete conversation rows starting at the Nth user message in the given session."""
+    if user_msg_index < 0:
+        return 0
+    initialize_database(db_path)
+    with closing(get_connection(db_path)) as conn:
+        if session_id is not None:
+            user_rows = conn.execute(
+                """
+                SELECT id FROM conversation_history
+                WHERE session_id = ? AND role = 'user'
+                ORDER BY id ASC
+                """,
+                (session_id,),
+            ).fetchall()
+        else:
+            user_rows = conn.execute(
+                """
+                SELECT id FROM conversation_history
+                WHERE role = 'user'
+                ORDER BY id ASC
+                """
+            ).fetchall()
+        if user_msg_index >= len(user_rows):
+            return 0
+        cut_id = int(user_rows[user_msg_index]["id"])
+        with conn:
+            if session_id is not None:
+                cursor = conn.execute(
+                    "DELETE FROM conversation_history WHERE session_id = ? AND id >= ?",
+                    (session_id, cut_id),
+                )
+                conn.execute(
+                    "UPDATE chat_sessions SET updated_at = ? WHERE id = ?",
+                    (_now_utc(), session_id),
+                )
+            else:
+                cursor = conn.execute("DELETE FROM conversation_history WHERE id >= ?", (cut_id,))
+            return int(cursor.rowcount)
+
+
 def create_chat_session(db_path: Path, title: str = "New Chat", session_id: str | None = None) -> dict[str, Any]:
     """Create and persist a named chat session."""
     initialize_database(db_path)

@@ -140,3 +140,13 @@ class TestMemoryAndMultiChat(unittest.TestCase):
 
             other = bridge.switch_chat(chat2)
             self.assertNotIn("Continue Orion topic", [m["content"] for m in other["messages"]])
+
+            rewound = bridge.rewind_chat_from_message(0)
+            self.assertTrue(rewound["ok"])
+            self.assertEqual(rewound["messages"], [])
+            done.clear()
+            bridge.send_message("Edited second chat prompt")
+            self.assertTrue(done.wait(timeout=3.0))
+            updated_msgs = [m["content"] for m in bridge.get_saved_history()]
+            self.assertIn("Edited second chat prompt", updated_msgs)
+            self.assertNotIn("Hello second chat", updated_msgs)

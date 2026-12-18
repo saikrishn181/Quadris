@@ -597,6 +597,35 @@ body {
   color: var(--danger);
 }
 
+.msg-edit-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: min(320px, 72vw);
+  padding: 8px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line-strong);
+  background: var(--bg);
+}
+
+.msg-edit-input {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 7px 9px;
+  font-family: inherit;
+  font-size: 13px;
+  color: var(--ink);
+  background: var(--surface);
+  resize: vertical;
+}
+
+.msg-edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
 .input-dock {
   flex-shrink: 0;
   display: flex;

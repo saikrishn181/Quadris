@@ -81,6 +81,8 @@ class TestDashboard(unittest.TestCase):
         self.assertIn("te-IN", html_text)
         self.assertIn("hi-IN", html_text)
         self.assertIn("normalizeMultilingualCommandJs", js_text)
+        self.assertIn("openInlineMessageEditor", js_text)
+        self.assertIn("rewind_chat_from_message", js_text)
         self.assertIn("new-chat-btn", html_text)
         self.assertIn("history-new-chat-btn", html_text)
         self.assertIn("memory-facts-list", html_text)

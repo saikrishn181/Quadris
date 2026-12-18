@@ -892,6 +892,32 @@
         persistFn();
         return { ok: true, active_session_id: state.activeSessionId, messages: switchedMsgs };
       },
+      rewindFromUserIndex(userMsgIndex) {
+        ensureInitialized();
+        const session = activeSession();
+        const msgs = Array.isArray(session.messages) ? session.messages : [];
+        const targetIdx = Number(userMsgIndex);
+        if (!Number.isInteger(targetIdx) || targetIdx < 0) {
+          return { ok: false, error: "Invalid message index." };
+        }
+        let seen = 0;
+        let cutAt = -1;
+        for (let i = 0; i < msgs.length; i++) {
+          if (msgs[i] && msgs[i].role === "user") {
+            if (seen === targetIdx) {
+              cutAt = i;
+              break;
+            }
+            seen += 1;
+          }
+        }
+        if (cutAt >= 0) {
+          session.messages = msgs.slice(0, cutAt);
+          session.updated_at = new Date().toISOString();
+          persistFn();
+        }
+        return { ok: true, messages: session.messages || [] };
+      },
     };
   }
 
@@ -1679,6 +1705,10 @@
         persist();
         return { ok: true };
       },
+      async rewind_chat_from_message(userMsgIndex) {
+        if (!state.unlocked) return { ok: false, error: "Locked." };
+        return store.rewindFromUserIndex(userMsgIndex);
+      },
       async request_delete_history() {
         if (!state.unlocked) return { ok: false };
         const ok = await askLocalConfirm("Delete all messages in current chat?");
@@ -1877,6 +1907,9 @@
       },
       async delete_memory(key) {
         return callRpc("delete_memory", [key]);
+      },
+      async rewind_chat_from_message(userMsgIndex) {
+        return callRpc("rewind_chat_from_message", [userMsgIndex]);
       },
       async request_delete_history() {
         return callRpc("request_delete_history");
@@ -2215,6 +2248,10 @@
         persist();
         return { ok: true };
       },
+      async rewind_chat_from_message(userMsgIndex) {
+        if (!state.unlocked) return { ok: false, error: "Locked." };
+        return store.rewindFromUserIndex(userMsgIndex);
+      },
       async request_delete_history() {
         const ok = await askLocalConfirm("Delete all messages in current chat?");
         if (!ok) return { ok: false };
@@ -2308,6 +2345,80 @@
     sendBtn.disabled = isBusy;
   }
 
+  let userMessageCounter = 0;
+
+  function openInlineMessageEditor(row, bubble, currentText, userMsgIndex) {
+    if (isBusy || row.querySelector(".msg-edit-box")) return;
+    bubble.classList.add("hidden");
+
+    const box = document.createElement("div");
+    box.className = "msg-edit-box";
+
+    const editor = document.createElement("textarea");
+    editor.className = "msg-edit-input";
+    editor.rows = Math.min(4, Math.max(2, String(currentText || "").split("\n").length));
+    editor.value = currentText;
+
+    const actions = document.createElement("div");
+    actions.className = "msg-edit-actions";
+
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "outline-btn mini-btn";
+    cancelBtn.textContent = "Cancel";
+
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "button";
+    saveBtn.className = "primary-btn mini-btn";
+    saveBtn.textContent = "Save";
+
+    const closeEditor = () => {
+      box.remove();
+      bubble.classList.remove("hidden");
+    };
+
+    const submitEdit = async () => {
+      const updatedText = editor.value.trim();
+      if (!updatedText || isBusy) {
+        closeEditor();
+        return;
+      }
+      if (updatedText === String(currentText || "").trim()) {
+        closeEditor();
+        return;
+      }
+      await ensurePythonWebConnected();
+      const res = await api().rewind_chat_from_message(userMsgIndex);
+      if (!res || res.ok === false) {
+        closeEditor();
+        appendMessage("Quadris", (res && res.error) || "Could not edit message.", true);
+        return;
+      }
+      replaceChatStreamMessages(res.messages || []);
+      await sendTextToQuadris(updatedText);
+    };
+
+    cancelBtn.addEventListener("click", closeEditor);
+    saveBtn.addEventListener("click", submitEdit);
+    editor.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        submitEdit();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        closeEditor();
+      }
+    });
+
+    actions.appendChild(cancelBtn);
+    actions.appendChild(saveBtn);
+    box.appendChild(editor);
+    box.appendChild(actions);
+    row.appendChild(box);
+    editor.focus();
+    editor.setSelectionRange(editor.value.length, editor.value.length);
+  }
+
   function appendMessage(sender, text, isError = false) {
     if (emptyState) {
       emptyState.classList.add("hidden");
@@ -2324,6 +2435,49 @@
     bubble.className = "msg-bubble";
     bubble.textContent = text;
 
+    if (sender === "You") {
+      const msgUserIndex = userMessageCounter;
+      userMessageCounter += 1;
+      bubble.title = "Long-press or right-click to edit";
+      let pressTimer = null;
+      let startX = 0;
+      let startY = 0;
+
+      bubble.addEventListener("pointerdown", (e) => {
+        if (isBusy) return;
+        startX = Number(e.clientX || 0);
+        startY = Number(e.clientY || 0);
+        if (pressTimer) clearTimeout(pressTimer);
+        pressTimer = setTimeout(() => {
+          pressTimer = null;
+          openInlineMessageEditor(row, bubble, text, msgUserIndex);
+        }, 520);
+      });
+      bubble.addEventListener("pointermove", (e) => {
+        if (!pressTimer) return;
+        if (Math.abs(Number(e.clientX || 0) - startX) > 10 || Math.abs(Number(e.clientY || 0) - startY) > 10) {
+          clearTimeout(pressTimer);
+          pressTimer = null;
+        }
+      });
+      bubble.addEventListener("pointerup", () => {
+        if (pressTimer) {
+          clearTimeout(pressTimer);
+          pressTimer = null;
+        }
+      });
+      bubble.addEventListener("pointercancel", () => {
+        if (pressTimer) {
+          clearTimeout(pressTimer);
+          pressTimer = null;
+        }
+      });
+      bubble.addEventListener("contextmenu", (e) => {
+        e.preventDefault();
+        openInlineMessageEditor(row, bubble, text, msgUserIndex);
+      });
+    }
+
     row.appendChild(label);
     row.appendChild(bubble);
     chatStream.appendChild(row);
@@ -2331,6 +2485,7 @@
   }
 
   function replaceChatStreamMessages(messages) {
+    userMessageCounter = 0;
     Array.from(chatStream.querySelectorAll(".msg-row")).forEach((node) => node.remove());
     const list = Array.isArray(messages) ? messages : [];
     if (list.length === 0) {
@@ -2485,13 +2640,12 @@
     }
   }
 
-  async function sendCurrentMessage() {
+  async function sendTextToQuadris(rawText) {
     if (isBusy) return;
-    const text = chatInput.value.trim();
+    const text = String(rawText || "").trim();
     if (!text) return;
 
     await ensurePythonWebConnected();
-    chatInput.value = "";
     appendMessage("You", text);
     setTaskSteps(text, planStepsForCommand(text));
     setBusy(true);
@@ -2513,6 +2667,14 @@
       setBusy(false);
       setStatus("Error");
     }
+  }
+
+  async function sendCurrentMessage() {
+    if (isBusy) return;
+    const text = chatInput.value.trim();
+    if (!text) return;
+    chatInput.value = "";
+    await sendTextToQuadris(text);
   }
 
   function showConfirmModal(confirmId, summary) {

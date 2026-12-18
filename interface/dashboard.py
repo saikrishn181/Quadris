@@ -596,6 +596,18 @@ class QuadrisBridge:
         ok = self._brain.delete_memory_fact(fact_key)
         return {"ok": ok}
 
+    def rewind_chat_from_message(self, user_msg_index: int) -> dict[str, Any]:
+        """Truncate the active chat from user_msg_index onward so an edited prompt can resend."""
+        locked = self._require_unlocked()
+        if locked is not None:
+            return locked
+        try:
+            idx = int(user_msg_index)
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "Invalid message index."}
+        self._brain.rewind_to_user_message(idx)
+        return {"ok": True, "messages": self._brain.get_saved_history()}
+
     def request_delete_history(self) -> dict[str, Any]:
         """Confirm with the user (default No) before deleting saved conversation history."""
         locked = self._require_unlocked()

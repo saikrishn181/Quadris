@@ -27,6 +27,7 @@ from database.database import (
     save_action_record,
     save_conversation_message,
     save_settings_to_db,
+    truncate_conversation_from_user_index,
     upsert_memory_facts,
 )
 from safety.action_log import ActionLog
@@ -155,3 +156,13 @@ class TestDatabase(unittest.TestCase):
             self.assertEqual(fetch_all_memory_facts(db_path), [])
             self.assertTrue(delete_chat_session(db_path, c1["id"]))
             self.assertEqual(len(list_chat_sessions(db_path)), 1)
+
+            c3 = create_chat_session(db_path, title="Edit Test")
+            save_conversation_message(db_path, "user", "first q", session_id=c3["id"])
+            save_conversation_message(db_path, "assistant", "first a", session_id=c3["id"])
+            save_conversation_message(db_path, "user", "second q", session_id=c3["id"])
+            save_conversation_message(db_path, "assistant", "second a", session_id=c3["id"])
+            removed = truncate_conversation_from_user_index(db_path, c3["id"], 1)
+            self.assertEqual(removed, 2)
+            remaining = [r["content"] for r in fetch_all_conversation(db_path, session_id=c3["id"])]
+            self.assertEqual(remaining, ["first q", "first a"])

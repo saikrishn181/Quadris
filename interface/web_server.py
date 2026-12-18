@@ -36,6 +36,7 @@ ALLOWED_BRIDGE_METHODS = frozenset(
         "delete_chat",
         "get_memories",
         "delete_memory",
+        "rewind_chat_from_message",
         "request_delete_history",
         "get_settings",
         "reset_cloud_usage",
