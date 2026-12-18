@@ -66,10 +66,11 @@ MOBILE_CONTROL_TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "type_text",
-        "description": "Type text into a visible input box on the current Android screen.",
+        "description": "Type text into a visible input box on the current Android screen. Set submit=true to press Enter/Search automatically right after typing (use true for search bars and browser address bars).",
         "parameters": {
             "text": {"type": "string", "required": True},
             "field_hint": {"type": "string", "required": False},
+            "submit": {"type": "boolean", "required": False},
         },
         "needs_confirmation": False,
     },
@@ -81,7 +82,7 @@ MOBILE_CONTROL_TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "press_key",
-        "description": "Press Android system navigation key: back, home, recents, or notifications.",
+        "description": "Press Android key: back, home, recents, notifications, enter, or search.",
         "parameters": {"key": {"type": "string", "required": True}},
         "needs_confirmation": False,
     },
@@ -175,7 +176,9 @@ def _validate_mobile_action(
         if not text_val:
             return False, {}, "Text to type cannot be empty."
         hint = str(arguments.get("field_hint", "")).strip()
-        return True, {"text": text_val, "field_hint": hint}, ""
+        submit_raw = arguments.get("submit", False)
+        submit_val = submit_raw if isinstance(submit_raw, bool) else str(submit_raw).strip().lower() in {"true", "1", "yes"}
+        return True, {"text": text_val, "field_hint": hint, "submit": submit_val}, ""
 
     if action == "swipe":
         direction = str(arguments.get("direction", "")).strip().lower()
@@ -185,7 +188,7 @@ def _validate_mobile_action(
 
     if action == "press_key":
         key = str(arguments.get("key", "")).strip().lower()
-        if key not in {"back", "home", "recents", "notifications"}:
+        if key not in {"back", "home", "recents", "notifications", "enter", "search"}:
             return False, {}, f"Invalid key '{key}'."
         return True, {"key": key}, ""
 
@@ -288,6 +291,8 @@ def _handle_mobile_control_step(args: list[Any]) -> tuple[HTTPStatus, dict[str, 
     system_prompt = (
         "You are Quadris Mobile Control. STRICT RULE: Do ONLY what the user explicitly ordered—never perform extra unrequested actions, "
         "never open unmentioned apps or sites, and never click unrequested buttons without permission. "
+        "When typing a search query or URL into Chrome or any search box, set submit=true on type_text so Enter/Search runs immediately after typing. "
+        "If search text is already typed in the input box and results have not opened yet, call press_key with key='enter' (or key='search') or tap the matching Go/Search suggestion, then finish_task once search results appear. "
         "When the user wants to write/draft an email (e.g. 'open Gmail and write a mail...'), call draft_email directly with to, subject, and body in one step instead of clicking UI buttons. "
         "When the user wants to create a note, call create_note directly. "
         "If the user said 'open <app>', open only that app and immediately call finish_task on the next step. "

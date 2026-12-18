@@ -68,6 +68,8 @@ class TestAndroidProject(unittest.TestCase):
         self.assertIn("isPassword", acc_kt)
         self.assertIn("ACTION_SET_TEXT", acc_kt)
         self.assertIn("ACTION_PASTE", acc_kt)
+        self.assertIn("ACTION_IME_ENTER", acc_kt)
+        self.assertIn("pressEnterOrSearch", acc_kt)
         self.assertIn("performGlobalAction", acc_kt)
         self.assertIn("startForeground", overlay_kt)
         self.assertIn("MAX_AGENT_STEPS = 12", overlay_kt)

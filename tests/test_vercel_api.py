@@ -151,6 +151,32 @@ class TestVercelAPI(unittest.TestCase):
         self.assertEqual(mail_step["result"]["action"], "draft_email")
         self.assertFalse(mail_step["result"]["needs_confirmation"])
 
+        with patch(
+            "api.call.create_connector",
+            return_value=_StepConn(
+                ToolRequest("type_text", {"text": "compacted meaning", "field_hint": "Search", "submit": True})
+            ),
+        ):
+            _, search_step = handle_vercel_rpc(
+                "mobile_control_step",
+                ["open Chrome and search for compacted meaning", screen, ["Chrome"], []],
+            )
+        self.assertTrue(search_step["result"]["ok"])
+        self.assertEqual(search_step["result"]["action"], "type_text")
+        self.assertTrue(search_step["result"]["arguments"]["submit"])
+
+        with patch(
+            "api.call.create_connector",
+            return_value=_StepConn(ToolRequest("press_key", {"key": "enter"})),
+        ):
+            _, enter_step = handle_vercel_rpc(
+                "mobile_control_step",
+                ["open Chrome and search for compacted meaning", screen, ["Chrome"], []],
+            )
+        self.assertTrue(enter_step["result"]["ok"])
+        self.assertEqual(enter_step["result"]["action"], "press_key")
+        self.assertEqual(enter_step["result"]["arguments"]["key"], "enter")
+
     def test_vercel_cross_chat_memory_learning_and_recipient_resolution(self) -> None:
         """Verify Vercel send_message learns memory facts and resolves recipients in new chats."""
         _, learn_res = handle_vercel_rpc(

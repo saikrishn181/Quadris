@@ -87,6 +87,10 @@ class TestWeb(unittest.TestCase):
             "https://github.com/search?q=quadris",
         )
         self.assertEqual(
+            build_site_search_url("chrome", "compacted meaning"),
+            "https://www.google.com/search?q=compacted+meaning",
+        )
+        self.assertEqual(
             build_site_search_url("spotify", "Kalyani song"),
             "https://open.spotify.com/search/Kalyani%20song",
         )

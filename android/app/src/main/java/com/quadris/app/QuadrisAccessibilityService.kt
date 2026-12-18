@@ -23,6 +23,7 @@ import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import org.json.JSONArray
@@ -417,7 +418,7 @@ class QuadrisAccessibilityService : AccessibilityService() {
         }
     }
 
-    fun typeText(text: String, fieldHint: String = ""): JSONObject {
+    fun typeText(text: String, fieldHint: String = "", submit: Boolean = false): JSONObject {
         if (text.isEmpty()) {
             return JSONObject().put("ok", false).put("error", "Text to type is empty.")
         }
@@ -457,11 +458,133 @@ class QuadrisAccessibilityService : AccessibilityService() {
                 ok = target.performAction(AccessibilityNodeInfo.ACTION_PASTE)
             }
         }
-        return if (ok) {
-            JSONObject().put("ok", true).put("message", "Entered text into field.")
-        } else {
-            JSONObject().put("ok", false).put("error", "Could not enter text into the active input box.")
+        if (!ok) {
+            return JSONObject().put("ok", false).put("error", "Could not enter text into the active input box.")
         }
+        if (submit) {
+            val submitted = submitInputOrPressEnter(target, text, rect)
+            return JSONObject().put("ok", true).put(
+                "message",
+                if (submitted) "Typed and submitted text." else "Entered text into field."
+            )
+        }
+        return JSONObject().put("ok", true).put("message", "Entered text into field.")
+    }
+
+    fun pressEnterOrSearch(queryHint: String = ""): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val target = findEditableNode(root, "")
+        val rect = Rect()
+        if (target != null) {
+            target.getBoundsInScreen(rect)
+        }
+        return submitInputOrPressEnter(target, queryHint, rect)
+    }
+
+    private fun submitInputOrPressEnter(
+        target: AccessibilityNodeInfo?,
+        query: String,
+        targetRect: Rect
+    ): Boolean {
+        try {
+            Thread.sleep(180L)
+        } catch (_: InterruptedException) {
+        }
+        if (target != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            if (target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) {
+                return true
+            }
+        }
+        if (tapImeActionKeyInWindows()) {
+            return true
+        }
+        val freshRoot = rootInActiveWindow ?: return false
+        val refreshedTarget = findEditableNode(freshRoot, "")
+        val effectiveRect = Rect(targetRect)
+        if (refreshedTarget != null && effectiveRect.isEmpty) {
+            refreshedTarget.getBoundsInScreen(effectiveRect)
+        }
+        if (tapSearchSuggestionBelowInput(freshRoot, query, effectiveRect)) {
+            return true
+        }
+        return false
+    }
+
+    private fun tapImeActionKeyInWindows(): Boolean {
+        val keyLabels = setOf("search", "go", "enter", "done", "send", "submit", "return")
+        val allWindows = try {
+            windows
+        } catch (_: Exception) {
+            emptyList<AccessibilityWindowInfo>()
+        }
+        for (win in allWindows) {
+            if (win.type != AccessibilityWindowInfo.TYPE_INPUT_METHOD) continue
+            val winRoot = win.root ?: continue
+            val queue = ArrayDeque<AccessibilityNodeInfo>()
+            queue.add(winRoot)
+            while (queue.isNotEmpty()) {
+                val cur = queue.removeFirst()
+                if (cur.isVisibleToUser && cur.isClickable) {
+                    val text = cur.text?.toString()?.trim()?.lowercase() ?: ""
+                    val desc = cur.contentDescription?.toString()?.trim()?.lowercase() ?: ""
+                    if (text in keyLabels || desc in keyLabels || keyLabels.any { desc.contains(it) }) {
+                        val rect = Rect()
+                        cur.getBoundsInScreen(rect)
+                        if (rect.width() > 4 && rect.height() > 4) {
+                            if (tapAt(rect.centerX().toFloat(), rect.centerY().toFloat())) {
+                                return true
+                            }
+                        }
+                        if (cur.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                            return true
+                        }
+                    }
+                }
+                for (i in 0 until cur.childCount) {
+                    cur.getChild(i)?.let { queue.add(it) }
+                }
+            }
+        }
+        return false
+    }
+
+    private fun tapSearchSuggestionBelowInput(
+        root: AccessibilityNodeInfo,
+        query: String,
+        inputRect: Rect
+    ): Boolean {
+        val cleanQuery = query.trim().lowercase()
+        if (cleanQuery.isEmpty()) return false
+        val (screenW, screenH) = getRealScreenSize()
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var bestFallback: Rect? = null
+        while (queue.isNotEmpty()) {
+            val cur = queue.removeFirst()
+            if (cur.isVisibleToUser && !cur.isEditable && (cur.isClickable || hasClickableAncestor(cur))) {
+                val rect = Rect()
+                cur.getBoundsInScreen(rect)
+                val onScreen = rect.intersect(0, 0, screenW, screenH) && rect.width() > 20 && rect.height() > 16
+                val belowInput = inputRect.isEmpty || rect.top >= max(0, inputRect.bottom - 12)
+                if (onScreen && belowInput && rect.bottom < (screenH * 0.75f)) {
+                    val label = (cur.text?.toString() ?: "").trim().lowercase()
+                    val desc = (cur.contentDescription?.toString() ?: "").trim().lowercase()
+                    if (label == cleanQuery || desc == cleanQuery) {
+                        return tapAt(rect.centerX().toFloat(), rect.centerY().toFloat())
+                    }
+                    if (bestFallback == null && (label.contains(cleanQuery) || desc.contains(cleanQuery))) {
+                        bestFallback = Rect(rect)
+                    }
+                }
+            }
+            for (i in 0 until cur.childCount) {
+                cur.getChild(i)?.let { queue.add(it) }
+            }
+        }
+        if (bestFallback != null) {
+            return tapAt(bestFallback.centerX().toFloat(), bestFallback.centerY().toFloat())
+        }
+        return false
     }
 
     private fun findEditableNode(node: AccessibilityNodeInfo?, hintLower: String): AccessibilityNodeInfo? {
@@ -537,7 +660,11 @@ class QuadrisAccessibilityService : AccessibilityService() {
     }
 
     fun performSystemAction(actionName: String): Boolean {
-        val code = when (actionName.trim().lowercase()) {
+        val clean = actionName.trim().lowercase()
+        if (clean in setOf("enter", "search", "go", "return")) {
+            return pressEnterOrSearch()
+        }
+        val code = when (clean) {
             "back" -> GLOBAL_ACTION_BACK
             "home" -> GLOBAL_ACTION_HOME
             "recents", "recent" -> GLOBAL_ACTION_RECENTS

@@ -218,6 +218,7 @@ def build_search_url(query: str) -> str:
 _SITE_SEARCH_ENDPOINTS: dict[str, tuple[str, str]] = {
     "youtube": ("https://www.youtube.com/results", "search_query"),
     "google": ("https://www.google.com/search", "q"),
+    "chrome": ("https://www.google.com/search", "q"),
     "github": ("https://github.com/search", "q"),
     "wikipedia": ("https://en.wikipedia.org/w/index.php", "search"),
     "reddit": ("https://www.reddit.com/search/", "q"),

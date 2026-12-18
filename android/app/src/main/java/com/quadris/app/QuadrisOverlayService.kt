@@ -1080,10 +1080,12 @@ class QuadrisOverlayService : Service() {
             return
         }
 
-        if (Regex("^(?:go\\s+)?(back|home|recents|notifications)[.!?]*$", RegexOption.IGNORE_CASE).matches(cleaned)) {
-            val key = Regex("(back|home|recents|notifications)", RegexOption.IGNORE_CASE).find(cleaned)?.groupValues?.get(1) ?: ""
+        if (Regex("^(?:go\\s+)?(back|home|recents|notifications|enter|search|return)[.!?]*$", RegexOption.IGNORE_CASE).matches(cleaned) ||
+            Regex("^press\\s+(enter|search|go|return)[.!?]*$", RegexOption.IGNORE_CASE).matches(cleaned)
+        ) {
+            val key = Regex("(back|home|recents|notifications|enter|search|go|return)", RegexOption.IGNORE_CASE).find(cleaned)?.groupValues?.get(1) ?: ""
             if (acc == null) {
-                showStatus("Enable Quadris Accessibility service for navigation keys.", true)
+                showStatus("Enable Quadris Accessibility service for key actions.", true)
                 return
             }
             val ok = acc.performSystemAction(key)
@@ -1127,14 +1129,19 @@ class QuadrisOverlayService : Service() {
                 showStatus("Enable Quadris Accessibility service to type into apps.", true)
                 return
             }
-            val textVal = typeMatch.groupValues[1].trim()
+            var textVal = typeMatch.groupValues[1].trim()
+            val submitMatch = Regex("^(.+?)\\s+(?:and\\s+)?(?:hit|press|click)\\s+(?:enter|search|go)[.!?]*$", RegexOption.IGNORE_CASE).find(textVal)
+            val shouldSubmit = submitMatch != null
+            if (submitMatch != null) {
+                textVal = submitMatch.groupValues[1].trim()
+            }
             if (AndroidDeviceControl.isSensitiveTextAction(textVal)) {
                 if (!askConfirmationBlocking("Allow typing '$textVal'?")) {
                     showStatus("Cancelled typing.", true)
                     return
                 }
             }
-            val res = acc.typeText(textVal)
+            val res = acc.typeText(textVal, "", shouldSubmit)
             showStatus(res.optString("message", res.optString("error", "Done.")), true)
             return
         }
@@ -1350,7 +1357,11 @@ class QuadrisOverlayService : Service() {
                         showStatus("Enable Quadris Accessibility service to type text.", true)
                         return
                     }
-                    val res = acc.typeText(args.optString("text", ""), args.optString("field_hint", ""))
+                    val res = acc.typeText(
+                        args.optString("text", ""),
+                        args.optString("field_hint", ""),
+                        args.optBoolean("submit", false)
+                    )
                     stepOk = res.optBoolean("ok", false)
                     stepMsg = res.optString("message", res.optString("error", ""))
                 }

@@ -1330,6 +1330,7 @@
             spotify: (q) => "https://open.spotify.com/search/" + encodeURIComponent(q),
             youtube: (q) => "https://www.youtube.com/results?search_query=" + encodeURIComponent(q),
             google: (q) => "https://www.google.com/search?q=" + encodeURIComponent(q),
+            chrome: (q) => "https://www.google.com/search?q=" + encodeURIComponent(q),
             github: (q) => "https://github.com/search?q=" + encodeURIComponent(q),
             wikipedia: (q) => "https://en.wikipedia.org/w/index.php?search=" + encodeURIComponent(q),
             reddit: (q) => "https://www.reddit.com/search/?q=" + encodeURIComponent(q),
