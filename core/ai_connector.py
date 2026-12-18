@@ -11,6 +11,7 @@ import urllib.error
 import urllib.request
 
 from config.settings import Settings, get_cloud_api_key
+from core.quadris_knowledge import answer_quadris_question_offline, resolve_retry_command
 import os
 
 
@@ -149,14 +150,20 @@ class MockConnector(AIConnector):
                 return AIResponse(tool_request=faked)
 
         user_text = str(last_message.get("content", "")).strip()
-        parsed_tool = self._parse_slash_tool_command(user_text)
+        resolved_retry = resolve_retry_command(user_text, messages[:-1])
+        effective_text = resolved_retry or user_text
+        parsed_tool = self._parse_slash_tool_command(effective_text)
         if parsed_tool is not None:
             return AIResponse(tool_request=parsed_tool)
 
-        if not user_text:
+        if not effective_text:
             return AIResponse(text="Could you clarify what you would like me to do?")
 
-        return AIResponse(text=f"Mock response: {user_text}")
+        quadris_answer = answer_quadris_question_offline(effective_text)
+        if quadris_answer is not None:
+            return AIResponse(text=quadris_answer)
+
+        return AIResponse(text=f"Mock response: {effective_text}")
 
 
 class OllamaConnector(AIConnector):

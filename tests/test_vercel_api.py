@@ -242,3 +242,43 @@ class TestVercelAPI(unittest.TestCase):
             fallback = resolve_latest_apk_download_url()
         self.assertEqual(fallback, fallback_apk_download_url())
         self.assertIn("Quadris-latest.apk", fallback)
+
+    def test_mobile_step_prompt_has_quadris_knowledge_and_send_message_handles_retry(self) -> None:
+        """Verify mobile control prompt knows Quadris & Docs workflow and 'do it again' retries cleanly."""
+        captured_prompts: list[str] = []
+
+        class _InspectConn:
+            def chat(self, messages: list[dict[str, object]], tools: list[dict[str, object]]) -> object:
+                from core.ai_connector import AIResponse, ToolRequest
+
+                captured_prompts.append(str(messages[0].get("content", "")))
+                return AIResponse(tool_request=ToolRequest("open_mobile_app", {"name": "Docs"}))
+
+        screen = {"packageName": "com.quadris.app", "screenWidth": 1080, "screenHeight": 2400, "elements": []}
+        with patch("api.call.create_connector", return_value=_InspectConn()):
+            _, docs_step = handle_vercel_rpc(
+                "mobile_control_step",
+                ["open Docs and create a file explaining the script of Quadris", screen, ["Docs"], []],
+            )
+        self.assertTrue(docs_step["result"]["ok"])
+        self.assertEqual(docs_step["result"]["action"], "open_mobile_app")
+        self.assertIn("QUADRIS PIN-TO-PIN IDENTITY", captured_prompts[0])
+        self.assertIn("New document", captured_prompts[0])
+
+        _, retry_res = handle_vercel_rpc(
+            "send_message",
+            [
+                "Do it again",
+                [
+                    {"role": "user", "content": "create a note: Quadris List: tomato, brinjal"},
+                    {"role": "assistant", "content": "Failed earlier."},
+                ],
+                {},
+            ],
+        )
+        self.assertTrue(retry_res["result"]["ok"])
+        self.assertEqual(len(retry_res["result"]["created_notes"]), 1)
+
+        _, empty_retry_res = handle_vercel_rpc("send_message", ["Do it again", [], {}])
+        self.assertTrue(empty_retry_res["result"]["ok"])
+        self.assertIn("no previous command", empty_retry_res["result"]["reply"].lower())

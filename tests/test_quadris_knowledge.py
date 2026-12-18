@@ -1,0 +1,80 @@
+"""Unit tests for Quadris pin-to-pin self-knowledge and failed-task retry resolution."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import tempfile
+import unittest
+
+from config.settings import DEFAULT_SYSTEM_PROMPT, Settings
+from core.ai_connector import MockConnector
+from core.brain import Brain
+from core.quadris_knowledge import (
+    QUADRIS_PIN_TO_PIN_SPEC,
+    QUADRIS_SCRIPT_DOCUMENT,
+    answer_quadris_question_offline,
+    is_retry_command,
+    resolve_retry_command,
+)
+
+
+class TestQuadrisKnowledge(unittest.TestCase):
+    """Tests for pin-to-pin Quadris knowledge and retry resolution."""
+
+    def test_system_prompt_contains_pin_to_pin_quadris_knowledge(self) -> None:
+        """Verify DEFAULT_SYSTEM_PROMPT embeds core Quadris architecture details."""
+        self.assertIn("Quadris", DEFAULT_SYSTEM_PROMPT)
+        self.assertIn("QuadrisOverlayService.kt", DEFAULT_SYSTEM_PROMPT)
+        self.assertIn("QuadrisAccessibilityService.kt", DEFAULT_SYSTEM_PROMPT)
+        self.assertIn("api/call.py", DEFAULT_SYSTEM_PROMPT)
+        self.assertIn("main.py", DEFAULT_SYSTEM_PROMPT)
+        self.assertIn("QUADRIS PIN-TO-PIN IDENTITY", DEFAULT_SYSTEM_PROMPT)
+        self.assertIn("no-terminal", DEFAULT_SYSTEM_PROMPT.lower())
+        self.assertIn("Replaceable", QUADRIS_PIN_TO_PIN_SPEC)
+
+    def test_mock_connector_answers_quadris_questions_accurately(self) -> None:
+        """Verify offline MockConnector answers purpose and script questions without placeholder echo."""
+        self.assertIsNone(answer_quadris_question_offline("hello quadris"))
+        reply = answer_quadris_question_offline("What is the purpose of Quadris?")
+        self.assertIsNotNone(reply)
+        self.assertEqual(reply, QUADRIS_SCRIPT_DOCUMENT)
+
+        connector = MockConnector()
+        res = connector.chat(
+            [{"role": "user", "content": "Explain the script of Quadris pin to pin"}],
+            tools=[],
+        )
+        self.assertFalse(res.is_tool_request)
+        self.assertIn("Purpose of Quadris", res.text or "")
+        self.assertIn("QuadrisAccessibilityService.kt", res.text or "")
+
+    def test_retry_command_resolution_and_brain_execution(self) -> None:
+        """Verify 'do it again' resolves to prior user task in history and Brain runs it cleanly."""
+        self.assertTrue(is_retry_command("Do it again"))
+        self.assertTrue(is_retry_command("try again please"))
+        self.assertFalse(is_retry_command("open youtube"))
+
+        history = [
+            {"role": "user", "content": "open youtube"},
+            {"role": "assistant", "content": "Could not open."},
+            {"role": "user", "content": "do it again"},
+        ]
+        self.assertEqual(resolve_retry_command("do it again", history), "open youtube")
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            opened: list[str] = []
+            brain = Brain(
+                connector=MockConnector(),
+                settings=Settings(allowed_folders=[tmp_dir]),
+                tool_executor=lambda name, args: (
+                    opened.append(f"{name}:{args.get('url', '')}") or {"ok": True, "message": "Opened YouTube."}
+                ),
+                db_path=Path(tmp_dir) / "quadris.db",
+                session_id="retry-session",
+            )
+            first = brain.ask("open youtube")
+            self.assertTrue(first.ok)
+            retry = brain.ask("Do it again")
+            self.assertTrue(retry.ok)
+            self.assertEqual(len(opened), 2)
+            self.assertEqual(opened[0], opened[1])

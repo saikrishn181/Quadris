@@ -27,6 +27,11 @@ from core.memory import (
     format_memory_context,
     resolve_recipient_from_memory,
 )
+from core.quadris_knowledge import (
+    QUADRIS_PIN_TO_PIN_SPEC,
+    is_retry_command,
+    resolve_retry_command,
+)
 from core.tools import get_tool_spec, match_rule_command
 from interface.settings import parse_allowed_apps_text, test_model_connection
 from safety.permissions import verify_access_password
@@ -290,13 +295,21 @@ def _handle_mobile_control_step(args: list[Any]) -> tuple[HTTPStatus, dict[str, 
 
     system_prompt = (
         "You are Quadris Mobile Control. STRICT RULE: Do ONLY what the user explicitly ordered—never perform extra unrequested actions, "
-        "never open unmentioned apps or sites, and never click unrequested buttons without permission. "
-        "When typing a search query or URL into Chrome or any search box, set submit=true on type_text so Enter/Search runs immediately after typing. "
-        "If search text is already typed in the input box and results have not opened yet, call press_key with key='enter' (or key='search') or tap the matching Go/Search suggestion, then finish_task once search results appear. "
-        "When the user wants to write/draft an email (e.g. 'open Gmail and write a mail...'), call draft_email directly with to, subject, and body in one step instead of clicking UI buttons. "
-        "When the user wants to create a note, call create_note directly. "
-        "If the user said 'open <app>', open only that app and immediately call finish_task on the next step. "
-        "Choose EXACTLY ONE next tool call using draft_email, create_note, open_mobile_app, click_text, tap_at (cx, cy from elements), type_text, swipe, press_key, or finish_task."
+        "never open unmentioned apps or sites, and never click unrequested buttons without permission.\n"
+        "APP DOCUMENT CREATION (Google Docs / Word / Docs):\n"
+        "- If the user asks to open Docs and create a file / write content:\n"
+        "  Step 1: Open 'Docs' using open_mobile_app.\n"
+        "  Step 2: On the Docs home/file list screen, NEVER call type_text on 'Search in Docs'. Instead tap the '+' / 'Create' FAB (check elements near bottom-right for 'Create', 'New', '+', or 'New document'), then tap 'New docs file' / 'New document' if a menu appears so a blank document editor actually opens.\n"
+        "  Step 3: Inside the blank document editor, focus the document page if needed (tap_at near middle of screen) and call type_text (submit=false) with the FULL requested written content. Never type only a short phrase like 'script Quadris' when asked to explain Quadris—write the complete explanation using the Quadris details below.\n"
+        "  Step 4: Only call finish_task after type_text succeeded inside the document editor.\n"
+        "GENERAL MOBILE RULES:\n"
+        "- When typing a search query or URL into Chrome or any search box, set submit=true on type_text so Enter/Search runs immediately after typing.\n"
+        "- If search text is already typed in the input box and results have not opened yet, call press_key with key='enter' (or key='search') or tap the matching Go/Search suggestion, then finish_task once search results appear.\n"
+        "- When the user wants to write/draft an email (e.g. 'open Gmail and write a mail...'), call draft_email directly with to, subject, and body in one step.\n"
+        "- When the user explicitly asks to create a quick note in Notes/Keep, call create_note directly.\n"
+        "- If the user said only 'open <app>', open only that app and immediately call finish_task on the next step.\n"
+        "Choose EXACTLY ONE next tool call using draft_email, create_note, open_mobile_app, click_text, tap_at (cx, cy from elements), type_text, swipe, press_key, or finish_task.\n\n"
+        f"{QUADRIS_PIN_TO_PIN_SPEC}"
     )
     user_payload = json.dumps(
         {
@@ -466,6 +479,23 @@ def handle_vercel_rpc(method: str, args: list[Any]) -> tuple[HTTPStatus, dict[st
 
     if not text:
         return HTTPStatus.OK, {"ok": True, "result": {"ok": False, "error": "Enter a message first."}}
+
+    if is_retry_command(text):
+        prior_command = resolve_retry_command(text, history)
+        if prior_command is None:
+            return HTTPStatus.OK, {
+                "ok": True,
+                "result": {
+                    "ok": True,
+                    "reply": "There is no previous command in this chat yet. Tell me what task you want me to run.",
+                    "action_urls": [],
+                    "tool_events": [],
+                    "created_notes": [],
+                    "learned_facts": [],
+                    "usage": None,
+                },
+            }
+        text = prior_command
 
     session_key = str(settings_payload.get("session_api_key") or "").strip()
     old_key = os.environ.get("QUADRIS_CLOUD_API_KEY")

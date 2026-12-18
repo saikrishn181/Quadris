@@ -14,6 +14,7 @@ from core.memory import (
     format_memory_context,
     resolve_recipient_from_memory,
 )
+from core.quadris_knowledge import is_retry_command, resolve_retry_command
 from core.tools import get_approved_tools, get_default_handlers, match_rule_command
 from database.database import (
     create_chat_session,
@@ -439,9 +440,15 @@ class Brain:
                 error="Empty user input.",
             )
 
-        self._learn_from_text(cleaned_text)
+        effective_text = cleaned_text
+        if is_retry_command(cleaned_text):
+            previous_task = resolve_retry_command(cleaned_text, self._history)
+            if previous_task:
+                effective_text = previous_task
+
+        self._learn_from_text(effective_text)
         facts = self.get_memory_facts()
-        rule_request = match_rule_command(cleaned_text, self._settings, memory_facts=facts)
+        rule_request = match_rule_command(effective_text, self._settings, memory_facts=facts)
         if rule_request is not None:
             return self._handle_rule_command(cleaned_text, rule_request)
 

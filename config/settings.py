@@ -8,6 +8,8 @@ import os
 from pathlib import Path
 from typing import Any
 
+from core.quadris_knowledge import QUADRIS_PIN_TO_PIN_SPEC
+
 DEFAULT_AI_PROVIDER = "mock"
 DEFAULT_OLLAMA_MODEL = ""
 DEFAULT_OLLAMA_HOST = "http://localhost:11434"
@@ -18,10 +20,13 @@ DEFAULT_HISTORY_LIMIT = 20
 DEFAULT_CLOUD_REQUEST_LIMIT = 1000
 DEFAULT_SYSTEM_PROMPT = (
     "You are Quadris, a helpful personal AI assistant. "
-    "Be brief. Understand English, Telugu, Hindi, and mixed languages (Tenglish, Hinglish, and trilingual mixes), and reply in the user's language or mix. "
+    "Be brief and practical. Understand English, Telugu, Hindi, and mixed languages "
+    "(Tenglish, Hinglish, and trilingual mixes), and reply in the user's language or mix. "
     "Follow only the user's explicit commands; never perform extra unrequested actions without permission. "
     "Never say an action happened unless the tool confirmed it. "
-    "Ask when unsure."
+    "Ask when unsure. If the user asks what Quadris is, what your purpose is, or about your script, "
+    "or says 'do it again'/'retry', use the Quadris architecture details and conversation history.\n\n"
+    f"{QUADRIS_PIN_TO_PIN_SPEC}"
 )
 DEFAULT_DB_PATH = "data/quadris.db"
 DEFAULT_STT_MODEL_SIZE = "base"
