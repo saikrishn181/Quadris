@@ -88,3 +88,55 @@ class TestMemoryAndMultiChat(unittest.TestCase):
 
             ctx = format_memory_context(brain.get_memory_facts())
             self.assertIn("dost@example.com", ctx)
+
+    def test_bridge_switch_and_continue_past_chat_session(self) -> None:
+        """Verify switching to an earlier chat reloads its messages and continues saving into it."""
+        import threading
+        from interface.dashboard import QuadrisBridge
+        from safety.action_log import ActionLog
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            db_path = Path(tmp_dir) / "quadris.db"
+            settings = Settings(allowed_folders=[tmp_dir], device_authorized=True)
+            connector = _CaptureConnector()
+            done = threading.Event()
+
+            def on_event(event: dict[str, object]) -> None:
+                if event.get("type") == "status" and event.get("status") == "Ready":
+                    done.set()
+
+            bridge = QuadrisBridge(
+                settings=settings,
+                brain=Brain(connector=connector, settings=settings, db_path=db_path),
+                action_log=ActionLog(db_path=db_path),
+                db_path=db_path,
+                emit_event=on_event,
+            )
+
+            chat1 = bridge.create_new_chat("First Topic")["session_id"]
+            done.clear()
+            bridge.send_message("Remember project name is Orion")
+            self.assertTrue(done.wait(timeout=3.0))
+
+            chat2 = bridge.create_new_chat("Second Topic")["session_id"]
+            done.clear()
+            bridge.send_message("Hello second chat")
+            self.assertTrue(done.wait(timeout=3.0))
+
+            switched = bridge.switch_chat(chat1)
+            self.assertTrue(switched["ok"])
+            self.assertEqual(switched["session_id"], chat1)
+            self.assertGreaterEqual(len(switched["messages"]), 2)
+
+            done.clear()
+            bridge.send_message("Continue Orion topic")
+            self.assertTrue(done.wait(timeout=3.0))
+
+            reopened = bridge.switch_chat(chat1)
+            contents = [m["content"] for m in reopened["messages"]]
+            self.assertIn("Remember project name is Orion", contents)
+            self.assertIn("Continue Orion topic", contents)
+            self.assertNotIn("Hello second chat", contents)
+
+            other = bridge.switch_chat(chat2)
+            self.assertNotIn("Continue Orion topic", [m["content"] for m in other["messages"]])

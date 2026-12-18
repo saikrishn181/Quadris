@@ -107,6 +107,23 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        QuadrisOverlayService.setAppInForeground(true)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        QuadrisOverlayService.setAppInForeground(false)
+        if (AndroidDeviceControl.isDeviceUnlocked(this) &&
+            Settings.canDrawOverlays(this) &&
+            AndroidDeviceControl.isFloatingBarEnabled(this) &&
+            !QuadrisOverlayService.isRunning
+        ) {
+            startOverlayServiceInternal()
+        }
+    }
+
     override fun onBackPressed() {
         if (this::webView.isInitialized && webView.canGoBack()) {
             webView.goBack()
@@ -279,12 +296,15 @@ class MainActivity : Activity() {
             if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                 requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), AUDIO_REQ_CODE)
             }
+            AndroidDeviceControl.setFloatingBarEnabled(this@MainActivity, true)
             startOverlayServiceInternal()
-            return JSONObject().put("ok", true).put("message", "Floating bottom bar started.").toString()
+            QuadrisOverlayService.setAppInForeground(true)
+            return JSONObject().put("ok", true).put("message", "Outside bar ready. Leave Quadris app to see it.").toString()
         }
 
         @JavascriptInterface
         fun stopFloatingBar(): String {
+            AndroidDeviceControl.setFloatingBarEnabled(this@MainActivity, false)
             stopService(Intent(this@MainActivity, QuadrisOverlayService::class.java))
             return JSONObject().put("ok", true).put("message", "Floating bottom bar stopped.").toString()
         }

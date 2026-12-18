@@ -2247,8 +2247,10 @@
       if (!item || typeof item !== "object") continue;
       const role = String(item.role || "").toLowerCase();
       if (role === "tool" || role === "system") continue;
+      const contentText = String(item.content || "");
+      if (!contentText.trim()) continue;
       const sender = role === "user" ? "You" : "Quadris";
-      appendMessage(sender, String(item.content || ""), false);
+      appendMessage(sender, contentText, false);
     }
   }
 
@@ -2528,6 +2530,7 @@
         return;
       }
       setAuthUnlocked(true);
+      await applyInitialStateFromBridge();
     } catch (err) {
       authError.textContent = "Could not verify password: " + (err && err.message ? err.message : err);
     }
@@ -2654,14 +2657,24 @@
         titleEl.className = "history-session-title";
         titleEl.textContent = String(session.title || "New Chat");
 
+        const topBtns = document.createElement("div");
+        topBtns.className = "test-row";
+
+        const openBtn = document.createElement("button");
+        openBtn.type = "button";
+        openBtn.className = "primary-btn mini-btn";
+        openBtn.textContent = isActive ? "Active" : "Open";
+
         const menuBtn = document.createElement("button");
         menuBtn.type = "button";
         menuBtn.className = "outline-btn mini-btn";
         menuBtn.textContent = "...";
         menuBtn.setAttribute("aria-label", "Chat options");
 
+        topBtns.appendChild(openBtn);
+        topBtns.appendChild(menuBtn);
         topRow.appendChild(titleEl);
-        topRow.appendChild(menuBtn);
+        topRow.appendChild(topBtns);
 
         const metaEl = document.createElement("div");
         metaEl.className = "history-session-meta";
@@ -2706,6 +2719,17 @@
 
         let pressTimer = null;
         let longPressed = false;
+        let startX = 0;
+        let startY = 0;
+        const openThisChat = async () => {
+          const switched = await api().switch_chat(session.id);
+          if (switched && switched.ok) {
+            activeHistorySessionId = switched.session_id || session.id;
+            replaceChatStreamMessages(switched.messages || []);
+            historyModal.classList.add("hidden");
+            chatInput.focus();
+          }
+        };
         const toggleActions = () => {
           actionBar.classList.toggle("hidden");
         };
@@ -2713,11 +2737,20 @@
         card.addEventListener("pointerdown", (e) => {
           if (e.target.closest("button") || e.target.closest("input")) return;
           longPressed = false;
+          startX = Number(e.clientX || 0);
+          startY = Number(e.clientY || 0);
           if (pressTimer) clearTimeout(pressTimer);
           pressTimer = setTimeout(() => {
             longPressed = true;
             actionBar.classList.remove("hidden");
           }, 520);
+        });
+        card.addEventListener("pointermove", (e) => {
+          if (!pressTimer) return;
+          if (Math.abs(Number(e.clientX || 0) - startX) > 10 || Math.abs(Number(e.clientY || 0) - startY) > 10) {
+            clearTimeout(pressTimer);
+            pressTimer = null;
+          }
         });
         card.addEventListener("pointerup", () => {
           if (pressTimer) {
@@ -2737,6 +2770,11 @@
           actionBar.classList.remove("hidden");
         });
 
+        openBtn.addEventListener("click", async (e) => {
+          e.stopPropagation();
+          await openThisChat();
+        });
+
         menuBtn.addEventListener("click", (e) => {
           e.stopPropagation();
           toggleActions();
@@ -2747,12 +2785,7 @@
             longPressed = false;
             return;
           }
-          const switched = await api().switch_chat(session.id);
-          if (switched && switched.ok) {
-            activeHistorySessionId = switched.session_id || session.id;
-            replaceChatStreamMessages(switched.messages || []);
-            historyModal.classList.add("hidden");
-          }
+          await openThisChat();
         });
 
         editBtn.addEventListener("click", (e) => {

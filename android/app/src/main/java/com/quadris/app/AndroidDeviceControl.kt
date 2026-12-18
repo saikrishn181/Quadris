@@ -23,6 +23,7 @@ object AndroidDeviceControl {
     const val KEY_BAR_X = "overlay_bar_x"
     const val KEY_BAR_Y = "overlay_bar_y"
     const val KEY_BAR_SCALE = "overlay_bar_scale_idx"
+    const val KEY_FLOATING_BAR_ENABLED = "floating_bar_enabled"
 
     private val SENSITIVE_ACTION_WORDS = listOf(
         "pay",
@@ -102,6 +103,18 @@ object AndroidDeviceControl {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putInt(KEY_BAR_SCALE, scaleIdx.coerceIn(0, 2))
+            .apply()
+    }
+
+    fun isFloatingBarEnabled(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_FLOATING_BAR_ENABLED, true)
+    }
+
+    fun setFloatingBarEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_FLOATING_BAR_ENABLED, enabled)
             .apply()
     }
 
@@ -287,6 +300,66 @@ object AndroidDeviceControl {
                 .put(stepHistory)
             val body = JSONObject()
                 .put("method", "mobile_control_step")
+                .put("args", args)
+                .toString()
+            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
+                writer.write(body)
+                writer.flush()
+            }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
+            val rawResponse = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
+            val parsed = JSONObject(rawResponse)
+            if (!parsed.optBoolean("ok", false)) {
+                return JSONObject().put("ok", false).put("error", parsed.optString("error", "Server error (HTTP $code)."))
+            }
+            parsed.optJSONObject("result")
+                ?: JSONObject().put("ok", false).put("error", "Malformed server result.")
+        } catch (exc: Exception) {
+            JSONObject().put("ok", false).put("error", exc.message ?: "Network error contacting Quadris Cloud.")
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    fun offlineChatReply(cleaned: String): String? {
+        val lower = cleaned.trim().lowercase().trimEnd('.', '!', '?')
+        return when {
+            lower in setOf("hello", "helo", "hlo") -> "Hello!"
+            lower in setOf("hi", "hii", "hey") -> "Hello! How can I help you?"
+            lower in setOf("good morning", "good afternoon", "good evening") -> "Hello! How can I help you?"
+            lower.startsWith("how are you") -> "I'm doing great and ready to help."
+            lower in setOf("who are you", "what is your name") -> "I am Quadris, your assistant."
+            lower in setOf("thanks", "thank you", "thx") -> "You're welcome!"
+            else -> null
+        }
+    }
+
+    fun callVercelChat(
+        serverUrl: String,
+        messageText: String,
+        history: JSONArray
+    ): JSONObject {
+        val base = serverUrl.trim().trimEnd('/')
+        if (base.isEmpty()) {
+            return JSONObject().put("ok", false).put("error", "Server URL is not set.")
+        }
+        var conn: HttpURLConnection? = null
+        return try {
+            val url = URL("$base/api/call")
+            conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 15000
+                readTimeout = 30000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            }
+            val args = JSONArray()
+                .put(messageText)
+                .put(history)
+                .put(JSONObject())
+            val body = JSONObject()
+                .put("method", "send_message")
                 .put("args", args)
                 .toString()
             OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
