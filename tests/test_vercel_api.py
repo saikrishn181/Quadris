@@ -133,3 +133,20 @@ class TestVercelAPI(unittest.TestCase):
             _, unasked_res = handle_vercel_rpc("mobile_control_step", ["open YouTube", screen, ["YouTube", "Instagram"], []])
         self.assertTrue(unasked_res["result"]["ok"])
         self.assertTrue(unasked_res["result"]["needs_confirmation"])
+
+        with patch(
+            "api.call.create_connector",
+            return_value=_StepConn(
+                ToolRequest(
+                    "draft_email",
+                    {"to": "friend@example.com", "subject": "Quadris", "body": "Quadris project succeeded"},
+                )
+            ),
+        ):
+            _, mail_step = handle_vercel_rpc(
+                "mobile_control_step",
+                ["Open Gmail and write a mail about Quadris project succeeded", screen, ["Gmail"], []],
+            )
+        self.assertTrue(mail_step["result"]["ok"])
+        self.assertEqual(mail_step["result"]["action"], "draft_email")
+        self.assertFalse(mail_step["result"]["needs_confirmation"])

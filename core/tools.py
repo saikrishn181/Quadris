@@ -232,21 +232,25 @@ def _match_site_search(cleaned: str) -> str | None:
 
 
 def _match_email_draft_command(cleaned: str) -> ToolRequest | None:
-    """Match simple 'open gmail and draft a mail to x@y.com saying/about ...' commands."""
+    """Match 'open gmail and write/draft a mail to ... about/saying ...' commands."""
     match = re.fullmatch(
-        r"(?:(?:open|launch)\s+(?:gmail|mail|email)\s+(?:and\s+)?)?(?:draft|write|compose)\s+(?:an?\s+)?(?:e?mail|message)\s+(?:to\s+(?P<to>[^\s,]+@[^\s,]+)\s+)?(?:saying|about|with\s+(?:body|text)|:)?\s*(?P<body>.+)",
+        r"(?:(?:open|launch)\s+(?:gmail|mail|email)\s+(?:and\s+)?)?(?:draft|write|compose)\s+(?:an?\s+)?(?:e?mail|mail|message)(?:\s+to\s+(?P<recipient>.+?))?\s+(?P<sep>saying|about|regarding|with\s+(?:body|text)|:)\s*(?P<body>.+)",
         cleaned,
         re.IGNORECASE,
     )
     if not match:
         return None
-    body = match.group("body").strip()
-    if not body:
+    raw_recipient = (match.group("recipient") or "").strip().strip(",.")
+    sep = (match.group("sep") or "").strip().lower()
+    raw_body = match.group("body").strip()
+    if sep in {"about", "regarding"} and raw_body.lower().startswith("that "):
+        raw_body = raw_body[5:].strip()
+    if not raw_body:
         return None
-    args: dict[str, Any] = {"body": body, "subject": "Draft", "provider": "gmail"}
-    raw_to = (match.group("to") or "").strip().strip(",.")
-    if raw_to:
-        args["to"] = raw_to
+    subject = raw_body[:60].strip().rstrip(".") if sep in {"about", "regarding"} else "Draft"
+    args: dict[str, Any] = {"body": raw_body, "subject": subject or "Draft", "provider": "gmail"}
+    if raw_recipient and re.fullmatch(r"[^\s,;]+@[^\s,;]+", raw_recipient):
+        args["to"] = raw_recipient
     return ToolRequest(name="draft_email", arguments=args)
 
 

@@ -122,6 +122,15 @@ class TestTools(unittest.TestCase):
         self.assertEqual(email_req.arguments["to"], "alice@example.com")
         self.assertEqual(email_req.arguments["body"], "Hi Alice")
 
+        write_mail_req = match_rule_command(
+            "Open Gmail and write a mail to friend@example.com about that Quadris project succeeded",
+            settings,
+        )
+        self.assertIsNotNone(write_mail_req)
+        self.assertEqual(write_mail_req.name, "draft_email")
+        self.assertEqual(write_mail_req.arguments["to"], "friend@example.com")
+        self.assertEqual(write_mail_req.arguments["body"], "Quadris project succeeded")
+
         note_req = match_rule_command(
             "Open Notepad and create a note: vegetable list: 1 kg tomatoes, 1 kg brinjal, 1 kg bottle gourd",
             settings,

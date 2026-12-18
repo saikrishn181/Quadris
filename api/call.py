@@ -81,6 +81,25 @@ MOBILE_CONTROL_TOOLS: list[dict[str, Any]] = [
         "needs_confirmation": False,
     },
     {
+        "name": "draft_email",
+        "description": "Open the Android mail app / Gmail compose screen pre-filled with recipient email, subject, and body in one step.",
+        "parameters": {
+            "to": {"type": "string", "required": False},
+            "subject": {"type": "string", "required": True},
+            "body": {"type": "string", "required": True},
+        },
+        "needs_confirmation": False,
+    },
+    {
+        "name": "create_note",
+        "description": "Share/save a structured text note directly to the user's Notes app.",
+        "parameters": {
+            "title": {"type": "string", "required": True},
+            "content": {"type": "string", "required": True},
+        },
+        "needs_confirmation": False,
+    },
+    {
         "name": "finish_task",
         "description": "Stop when the user's mobile task is completed or cannot proceed safely.",
         "parameters": {"summary": {"type": "string", "required": True}},
@@ -165,6 +184,21 @@ def _validate_mobile_action(
             return False, {}, f"Invalid key '{key}'."
         return True, {"key": key}, ""
 
+    if action == "draft_email":
+        to_addr = str(arguments.get("to", "")).strip()
+        subject = str(arguments.get("subject", "")).strip() or "Draft"
+        body = str(arguments.get("body", "")).strip()
+        if not body and not subject:
+            return False, {}, "Email draft needs a subject or body."
+        return True, {"to": to_addr, "subject": subject, "body": body}, ""
+
+    if action == "create_note":
+        title = str(arguments.get("title", "")).strip() or "Quadris Note"
+        content = str(arguments.get("content", "")).strip()
+        if not content:
+            return False, {}, "Note content cannot be empty."
+        return True, {"title": title, "content": content}, ""
+
     summary = str(arguments.get("summary", "")).strip()
     return True, {"summary": summary}, ""
 
@@ -214,6 +248,23 @@ def _handle_mobile_control_step(args: list[Any]) -> tuple[HTTPStatus, dict[str, 
             },
         }
 
+    if step_history and any(
+        isinstance(item, dict) and item.get("ok") is True and (
+            "draft_email" in str(item.get("action", "")) or "create_note" in str(item.get("action", ""))
+        )
+        for item in step_history
+    ):
+        return HTTPStatus.OK, {
+            "ok": True,
+            "result": {
+                "ok": True,
+                "action": "finish_task",
+                "arguments": {"summary": "Completed requested draft/note action."},
+                "needs_confirmation": False,
+                "reply": "Done.",
+            },
+        }
+
     settings = _build_runtime_settings(None)
     try:
         connector = create_connector(settings)
@@ -232,8 +283,10 @@ def _handle_mobile_control_step(args: list[Any]) -> tuple[HTTPStatus, dict[str, 
     system_prompt = (
         "You are Quadris Mobile Control. STRICT RULE: Do ONLY what the user explicitly ordered—never perform extra unrequested actions, "
         "never open unmentioned apps or sites, and never click unrequested buttons without permission. "
+        "When the user wants to write/draft an email (e.g. 'open Gmail and write a mail...'), call draft_email directly with to, subject, and body in one step instead of clicking UI buttons. "
+        "When the user wants to create a note, call create_note directly. "
         "If the user said 'open <app>', open only that app and immediately call finish_task on the next step. "
-        "Choose EXACTLY ONE next tool call using open_mobile_app, click_text, tap_at (cx, cy from elements), type_text, swipe, press_key, or finish_task."
+        "Choose EXACTLY ONE next tool call using draft_email, create_note, open_mobile_app, click_text, tap_at (cx, cy from elements), type_text, swipe, press_key, or finish_task."
     )
     user_payload = json.dumps(
         {

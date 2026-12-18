@@ -58,7 +58,7 @@ class QuadrisOverlayService : Service() {
 
         private const val NOTIF_CHANNEL_ID = "quadris_overlay_channel"
         private const val NOTIF_ID = 4091
-        private const val MAX_AGENT_STEPS = 6
+        private const val MAX_AGENT_STEPS = 12
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -1082,6 +1082,45 @@ class QuadrisOverlayService : Service() {
             return
         }
 
+        val draftMatch = Regex(
+            "^(?:(?:open|launch)\\s+(?:gmail|mail|email)\\s+(?:and\\s+)?)?(?:draft|write|compose)\\s+(?:an?\\s+)?(?:e?mail|mail|message)(?:\\s+to\\s+(.+?))?\\s+(saying|about|regarding|with\\s+(?:body|text)|:)\\s*(.+)$",
+            RegexOption.IGNORE_CASE
+        ).find(cleaned)
+        if (draftMatch != null) {
+            val rawTo = draftMatch.groupValues[1].trim().trimEnd('.', ',')
+            val sep = draftMatch.groupValues[2].trim().lowercase()
+            var rawBody = draftMatch.groupValues[3].trim()
+            if ((sep == "about" || sep == "regarding") && rawBody.lowercase().startsWith("that ")) {
+                rawBody = rawBody.substring(5).trim()
+            }
+            if (rawBody.isNotEmpty()) {
+                val emailTo = if (Regex("^[^\\s,;]+@[^\\s,;]+$").matches(rawTo)) rawTo else ""
+                val subj = if (sep == "about" || sep == "regarding") rawBody.take(60).trimEnd('.') else "Draft"
+                val res = AndroidDeviceControl.draftEmailIntent(this, emailTo, subj.ifEmpty { "Draft" }, rawBody)
+                showStatus(if (res.optBoolean("ok")) "Opened Gmail compose draft." else res.optString("error"), true)
+                return
+            }
+        }
+
+        val noteMatch = Regex(
+            "^(?:(?:open|launch)\\s+(?:notepad|notes?(?:\\s+app)?)\\s+(?:and\\s+)?)?(?:create|make|write)\\s+(?:a\\s+)?note\\s*[:-]?\\s*(.+)$",
+            RegexOption.IGNORE_CASE
+        ).find(cleaned)
+        if (noteMatch != null) {
+            var noteContent = noteMatch.groupValues[1].trim()
+            if (noteContent.isNotEmpty()) {
+                var noteTitle = "Quadris Note"
+                val titled = Regex("^([^:]{2,50}):\\s*(.+)$").find(noteContent)
+                if (titled != null) {
+                    noteTitle = titled.groupValues[1].trim()
+                    noteContent = titled.groupValues[2].trim()
+                }
+                val res = AndroidDeviceControl.createNoteIntent(this, noteTitle, noteContent)
+                showStatus(res.optString("message", res.optString("error", "Done.")), true)
+                return
+            }
+        }
+
         val directOpen = Regex("^(?:open|launch|start)(?:\\s+up)?\\s+(.+?)[.!?]*$", RegexOption.IGNORE_CASE).find(cleaned)
         if (directOpen != null && !Regex("\\s+(?:and|then)\\s+", RegexOption.IGNORE_CASE).containsMatchIn(cleaned)) {
             val target = directOpen.groupValues[1].trim()
@@ -1174,6 +1213,25 @@ class QuadrisOverlayService : Service() {
             val stepOk: Boolean
             val stepMsg: String
             when (action) {
+                "draft_email" -> {
+                    val res = AndroidDeviceControl.draftEmailIntent(
+                        this,
+                        args.optString("to", ""),
+                        args.optString("subject", "Draft"),
+                        args.optString("body", "")
+                    )
+                    stepOk = res.optBoolean("ok", false)
+                    stepMsg = res.optString("message", res.optString("error", ""))
+                }
+                "create_note" -> {
+                    val res = AndroidDeviceControl.createNoteIntent(
+                        this,
+                        args.optString("title", "Quadris Note"),
+                        args.optString("content", "")
+                    )
+                    stepOk = res.optBoolean("ok", false)
+                    stepMsg = res.optString("message", res.optString("error", ""))
+                }
                 "open_mobile_app" -> {
                     val res = AndroidDeviceControl.openInstalledApp(this, args.optString("name", ""))
                     stepOk = res.optBoolean("ok", false)

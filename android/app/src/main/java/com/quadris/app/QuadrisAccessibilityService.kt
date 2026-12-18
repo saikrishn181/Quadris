@@ -5,6 +5,9 @@ import android.accessibilityservice.GestureDescription
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.graphics.Color
 import android.graphics.Path
 import android.graphics.PixelFormat
@@ -430,13 +433,30 @@ class QuadrisAccessibilityService : AccessibilityService() {
         val rect = Rect()
         target.getBoundsInScreen(rect)
         if (rect.intersect(0, 0, screenW, screenH) && rect.width() > 4 && rect.height() > 4) {
-            moveCursorOnly(rect.centerX().toFloat(), rect.centerY().toFloat())
+            tapAt(rect.centerX().toFloat(), rect.centerY().toFloat())
+            try {
+                Thread.sleep(150L)
+            } catch (_: InterruptedException) {
+            }
         }
         target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         }
-        val ok = target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        var ok = target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        if (!ok) {
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            if (clipboard != null) {
+                mainHandler.post {
+                    clipboard.setPrimaryClip(ClipData.newPlainText("quadris_input", text))
+                }
+                try {
+                    Thread.sleep(120L)
+                } catch (_: InterruptedException) {
+                }
+                ok = target.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+            }
+        }
         return if (ok) {
             JSONObject().put("ok", true).put("message", "Entered text into field.")
         } else {
