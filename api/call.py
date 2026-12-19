@@ -34,12 +34,17 @@ from core.quadris_knowledge import (
     resolve_retry_command,
 )
 from core.tools import get_tool_spec, match_rule_command
+from database.supabase_sync import (
+    SupabaseSyncError,
+    SupabaseSyncSecurityError,
+    sync_state_with_supabase,
+)
 from interface.settings import parse_allowed_apps_text, test_model_connection
 from safety.permissions import verify_access_password
 
 MAX_BODY_BYTES = 131_072
 VERCEL_ALLOWED_METHODS = frozenset(
-    {"unlock_app", "test_connection", "send_message", "mobile_control_step"}
+    {"unlock_app", "test_connection", "send_message", "mobile_control_step", "sync_with_cloud"}
 )
 
 MOBILE_CONTROL_TOOLS: list[dict[str, Any]] = [
@@ -468,6 +473,20 @@ def handle_vercel_rpc(method: str, args: list[Any]) -> tuple[HTTPStatus, dict[st
 
     if method == "mobile_control_step":
         return _handle_mobile_control_step(args)
+
+    if method == "sync_with_cloud":
+        local_state = args[0] if args and isinstance(args[0], dict) else {}
+        creds = args[1] if len(args) > 1 and isinstance(args[1], dict) else {}
+        try:
+            synced = sync_state_with_supabase(
+                local_state,
+                url_override=str(creds.get("supabase_url") or "").strip() or None,
+                key_override=str(creds.get("supabase_key") or "").strip() or None,
+                sync_id_override=str(creds.get("supabase_sync_id") or "").strip() or None,
+            )
+            return HTTPStatus.OK, {"ok": True, "result": {"ok": True, **synced}}
+        except (SupabaseSyncError, SupabaseSyncSecurityError) as exc:
+            return HTTPStatus.OK, {"ok": True, "result": {"ok": False, "error": str(exc)}}
 
     if method == "test_connection":
         payload = args[0] if args and isinstance(args[0], dict) else {}

@@ -17,9 +17,19 @@ from core.brain import Brain, BrainReply
 from database.database import (
     create_chat_session,
     delete_chat_session,
+    delete_conversation_history,
     fetch_all_conversation,
+    fetch_all_memory_facts,
     list_chat_sessions,
     rename_chat_session,
+    save_conversation_message,
+    upsert_memory_facts,
+)
+from database.supabase_sync import (
+    SupabaseSyncError,
+    SupabaseSyncSecurityError,
+    is_supabase_configured,
+    sync_state_with_supabase,
 )
 from interface.settings import (
     build_settings_from_payload,
@@ -666,8 +676,88 @@ class QuadrisBridge:
         data = self._settings.to_dict()
         data["allowed_apps_text"] = format_allowed_apps_text(self._settings.allowed_apps)
         data["cloud_key_configured"] = bool(get_cloud_api_key())
+        data["supabase_configured"] = is_supabase_configured()
         data["usage_limits"] = self._build_usage_limits()
         return data
+
+    def sync_with_cloud(self, creds: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Synchronize local SQLite chat sessions and cross-chat memory with Supabase."""
+        locked = self._require_unlocked()
+        if locked is not None:
+            return locked
+
+        raw_creds = creds if isinstance(creds, dict) else {}
+        local_sessions: list[dict[str, Any]] = []
+        local_facts: list[dict[str, Any]] = []
+        if self._db_path is not None:
+            for s in list_chat_sessions(self._db_path):
+                msgs = fetch_all_conversation(self._db_path, session_id=s["id"])
+                local_sessions.append(
+                    {
+                        "id": s["id"],
+                        "title": s["title"],
+                        "created_at": s["created_at"],
+                        "updated_at": s["updated_at"],
+                        "messages": [
+                            {
+                                "role": m["role"],
+                                "content": m["content"],
+                                "timestamp": m.get("timestamp", ""),
+                            }
+                            for m in msgs
+                        ],
+                    }
+                )
+            local_facts = fetch_all_memory_facts(self._db_path)
+
+        try:
+            synced = sync_state_with_supabase(
+                {
+                    "sessions": local_sessions,
+                    "memory_facts": local_facts,
+                    "routines": raw_creds.get("routines") or [],
+                    "reminders": raw_creds.get("reminders") or [],
+                },
+                url_override=str(raw_creds.get("supabase_url") or "").strip() or None,
+                key_override=str(raw_creds.get("supabase_key") or "").strip() or None,
+                sync_id_override=str(raw_creds.get("supabase_sync_id") or "").strip() or None,
+            )
+        except (SupabaseSyncError, SupabaseSyncSecurityError) as exc:
+            return {"ok": False, "error": str(exc)}
+
+        if self._db_path is not None:
+            if synced["memory_facts"]:
+                upsert_memory_facts(
+                    self._db_path,
+                    [
+                        {
+                            "key": str(f["key"]),
+                            "label": str(f.get("label") or f["key"]),
+                            "value": str(f["value"]),
+                        }
+                        for f in synced["memory_facts"]
+                    ],
+                )
+            existing_map = {s["id"]: len(s["messages"]) for s in local_sessions}
+            for sess in synced["sessions"]:
+                sid = str(sess["id"])
+                msgs = sess.get("messages") or []
+                if sid not in existing_map or len(msgs) > existing_map[sid]:
+                    create_chat_session(self._db_path, title=str(sess.get("title") or "New Chat"), session_id=sid)
+                    rename_chat_session(self._db_path, sid, str(sess.get("title") or "New Chat"))
+                    delete_conversation_history(self._db_path, session_id=sid)
+                    for m in msgs:
+                        save_conversation_message(
+                            self._db_path,
+                            role=str(m["role"]),
+                            content=str(m["content"]),
+                            timestamp=str(m.get("timestamp") or "") or None,
+                            session_id=sid,
+                        )
+            if self._brain.active_session_id:
+                self._brain.set_active_session(self._brain.active_session_id)
+
+        return {"ok": True, **synced}
 
     def reset_cloud_usage(self) -> dict[str, Any]:
         """Reset tracked Cloud API request counters and return refreshed limit stats."""

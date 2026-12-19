@@ -42,6 +42,7 @@ ALLOWED_BRIDGE_METHODS = frozenset(
         "reset_cloud_usage",
         "test_connection",
         "save_settings_form",
+        "sync_with_cloud",
     }
 )
 

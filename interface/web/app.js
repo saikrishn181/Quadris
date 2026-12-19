@@ -90,6 +90,11 @@
   const setSaveHistory = document.getElementById("set-save-history");
   const setCloudLimit = document.getElementById("set-cloud-limit");
   const setHistoryLimit = document.getElementById("set-history-limit");
+  const syncNowBtn = document.getElementById("sync-now-btn");
+  const supabaseSyncStatus = document.getElementById("supabase-sync-status");
+  const setSupabaseUrl = document.getElementById("set-supabase-url");
+  const setSupabaseKey = document.getElementById("set-supabase-key");
+  const setSupabaseSyncId = document.getElementById("set-supabase-sync-id");
   const cloudUsageText = document.getElementById("cloud-usage-text");
   const cloudUsageBar = document.getElementById("cloud-usage-bar");
   const cloudUsageNote = document.getElementById("cloud-usage-note");
@@ -100,6 +105,8 @@
   let isBusy = false;
   let activeConfirmId = null;
   let localConfirmCounter = 0;
+  let sessionSupabaseKey = "";
+  let supabaseConfiguredOnServer = false;
   const localPendingConfirms = new Map();
 
   function askLocalConfirm(summary) {
@@ -1860,7 +1867,8 @@
         if (!Array.isArray(payload.allowed_folders) || payload.allowed_folders.length === 0) {
           return { ok: false, message: "Enter at least one allowed folder." };
         }
-        Object.assign(state.settings, payload);
+        const { session_api_key: _ak, session_supabase_key: _sk, ...safePayload } = payload;
+        Object.assign(state.settings, safePayload);
         persist();
         window.quadrisOnEvent({
           type: "state",
@@ -1869,6 +1877,9 @@
           save_history_enabled: state.settings.save_history_enabled,
         });
         return { ok: true };
+      },
+      async sync_with_cloud() {
+        return { ok: false, error: "Connect Python backend or Vercel site to sync with Supabase." };
       },
     };
   }
@@ -2013,6 +2024,9 @@
       },
       async save_settings_form(payload) {
         return callRpc("save_settings_form", [payload]);
+      },
+      async sync_with_cloud(creds = {}) {
+        return callRpc("sync_with_cloud", [creds]);
       },
     };
   }
@@ -2320,11 +2334,12 @@
         }
         const replyText = String(res.reply || "");
         store.appendMessages([
-          { timestamp: new Date().toISOString(), role: "user", content: text },
+          { timestamp: new Date().toISOString(), role: "user", content: rawInput },
           { timestamp: new Date().toISOString(), role: "assistant", content: replyText },
         ]);
         window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: replyText, is_error: false });
         window.quadrisOnEvent({ type: "status", status: "Ready" });
+        scheduleQuietCloudSync();
         return { ok: true };
       },
       async toggle_microphone() {
@@ -2397,6 +2412,7 @@
         return {
           ...state.settings,
           cloud_key_configured: Boolean(pingInfo && pingInfo.cloud_key_configured) || Boolean(state.settings.session_api_key),
+          supabase_configured: Boolean(pingInfo && pingInfo.supabase_configured) || Boolean(state.settings.supabase_url && sessionSupabaseKey),
           usage_limits: buildUsageLimits(),
         };
       },
@@ -2409,7 +2425,8 @@
         return callVercelRpc("test_connection", [payload]);
       },
       async save_settings_form(payload) {
-        Object.assign(state.settings, payload);
+        const { session_api_key: _ak, session_supabase_key: _sk, ...safePayload } = payload;
+        Object.assign(state.settings, safePayload);
         persist();
         window.quadrisOnEvent({
           type: "state",
@@ -2418,6 +2435,45 @@
           save_history_enabled: state.settings.save_history_enabled,
         });
         return { ok: true };
+      },
+      async sync_with_cloud(creds = {}) {
+        const effectiveCreds = {
+          supabase_url: creds.supabase_url || state.settings.supabase_url || "",
+          supabase_key: creds.supabase_key || sessionSupabaseKey || "",
+          supabase_sync_id: creds.supabase_sync_id || state.settings.supabase_sync_id || "quadris_primary",
+        };
+        const res = await callVercelRpc(
+          "sync_with_cloud",
+          [
+            {
+              sessions: state.sessions || [],
+              memory_facts: state.memoryFacts || [],
+              routines: state.routines || [],
+              reminders: state.reminders || [],
+            },
+            effectiveCreds,
+          ]
+        );
+        if (!res || !res.ok) {
+          return res || { ok: false, error: "Supabase sync failed." };
+        }
+        if (Array.isArray(res.sessions) && res.sessions.length > 0) {
+          state.sessions = res.sessions;
+          if (!state.sessions.some((s) => s.id === state.activeSessionId)) {
+            state.activeSessionId = state.sessions[0].id;
+          }
+        }
+        if (Array.isArray(res.memory_facts)) {
+          state.memoryFacts = res.memory_facts;
+        }
+        if (Array.isArray(res.routines)) {
+          state.routines = res.routines;
+        }
+        if (Array.isArray(res.reminders)) {
+          state.reminders = res.reminders;
+        }
+        persist();
+        return { ok: true, ...res };
       },
       logDeviceScan(tool, status, detail) {
         pushLog(tool, status, detail);
@@ -3438,6 +3494,22 @@
     if (setMobileApps) {
       setMobileApps.value = data.allowed_mobile_apps_text || DEFAULT_MOBILE_APPS_TEXT;
     }
+    supabaseConfiguredOnServer = Boolean(data.supabase_configured);
+    if (setSupabaseUrl) {
+      setSupabaseUrl.value = data.supabase_url || "";
+    }
+    if (setSupabaseSyncId) {
+      setSupabaseSyncId.value = data.supabase_sync_id || "quadris_primary";
+    }
+    if (setSupabaseKey) {
+      setSupabaseKey.value = "";
+    }
+    if (supabaseSyncStatus) {
+      supabaseSyncStatus.textContent = supabaseConfiguredOnServer
+        ? "Server Supabase ready."
+        : (data.supabase_url && sessionSupabaseKey ? "Session Supabase ready." : "Enter URL/key or set Vercel env vars.");
+      supabaseSyncStatus.classList.remove("is-ok", "is-error");
+    }
     if (androidServerSection && setAndroidServerUrl) {
       const onAndroid = hasAndroidBridge() && typeof window.QuadrisAndroid.getServerUrl === "function";
       androidServerSection.classList.toggle("hidden", !onAndroid);
@@ -3597,7 +3669,82 @@
     if (pastedKey) {
       payload.session_api_key = pastedKey;
     }
+    if (setSupabaseUrl) {
+      let supaUrl = setSupabaseUrl.value.trim().replace(/\/+$/, "");
+      if (supaUrl && !/^https?:\/\//i.test(supaUrl)) supaUrl = "https://" + supaUrl;
+      payload.supabase_url = supaUrl;
+    }
+    if (setSupabaseSyncId) {
+      payload.supabase_sync_id = setSupabaseSyncId.value.trim() || "quadris_primary";
+    }
+    const pastedSupaKey = setSupabaseKey ? setSupabaseKey.value.trim() : "";
+    if (pastedSupaKey) {
+      sessionSupabaseKey = pastedSupaKey;
+      payload.session_supabase_key = pastedSupaKey;
+    }
     return payload;
+  }
+
+  let syncDebounceTimer = null;
+
+  async function runSupabaseSyncNow(isManual = false) {
+    if (!api() || typeof api().sync_with_cloud !== "function") return;
+    if (isManual && supabaseSyncStatus) {
+      supabaseSyncStatus.textContent = "Syncing...";
+      supabaseSyncStatus.classList.remove("is-ok", "is-error");
+    }
+    try {
+      let supaUrl = setSupabaseUrl ? setSupabaseUrl.value.trim().replace(/\/+$/, "") : "";
+      if (supaUrl && !/^https?:\/\//i.test(supaUrl)) supaUrl = "https://" + supaUrl;
+      const creds = {
+        supabase_url: supaUrl,
+        supabase_key: (setSupabaseKey ? setSupabaseKey.value.trim() : "") || sessionSupabaseKey,
+        supabase_sync_id: setSupabaseSyncId ? setSupabaseSyncId.value.trim() : "quadris_primary",
+      };
+      const res = await api().sync_with_cloud(creds);
+      if (res && res.ok) {
+        const sc = Array.isArray(res.sessions) ? res.sessions.length : 0;
+        const fc = Array.isArray(res.memory_facts) ? res.memory_facts.length : 0;
+        if (supabaseSyncStatus) {
+          supabaseSyncStatus.textContent = `Synced (${sc} chats, ${fc} facts).`;
+          supabaseSyncStatus.classList.add("is-ok");
+          supabaseSyncStatus.classList.remove("is-error");
+        }
+        const initial = await api().get_initial_state();
+        if (initial && initial.unlocked && Array.isArray(initial.active_messages)) {
+          replaceChatStreamMessages(initial.active_messages);
+        }
+      } else if (isManual && supabaseSyncStatus) {
+        supabaseSyncStatus.textContent = (res && res.error) || "Supabase sync failed.";
+        supabaseSyncStatus.classList.add("is-error");
+        supabaseSyncStatus.classList.remove("is-ok");
+      }
+    } catch (err) {
+      if (isManual && supabaseSyncStatus) {
+        supabaseSyncStatus.textContent = "Sync error: " + (err && err.message ? err.message : err);
+        supabaseSyncStatus.classList.add("is-error");
+      }
+    }
+  }
+
+  function scheduleQuietCloudSync() {
+    if (!supabaseConfiguredOnServer && !sessionSupabaseKey) return;
+    if (syncDebounceTimer) clearTimeout(syncDebounceTimer);
+    syncDebounceTimer = setTimeout(() => {
+      runSupabaseSyncNow(false);
+    }, 1200);
+  }
+
+  if (syncNowBtn) {
+    syncNowBtn.addEventListener("click", async () => {
+      syncNowBtn.disabled = true;
+      try {
+        await ensurePythonWebConnected();
+        await runSupabaseSyncNow(true);
+      } finally {
+        syncNowBtn.disabled = false;
+      }
+    });
   }
 
   testConnBtn.addEventListener("click", async () => {
@@ -3650,6 +3797,7 @@
         }
       }
       if (setCloudApiKey) setCloudApiKey.value = "";
+      if (setSupabaseKey) setSupabaseKey.value = "";
       settingsModal.classList.add("hidden");
     } catch (err) {
       setSettingsFeedback("Could not save settings: " + (err && err.message ? err.message : err), "error");
@@ -3706,6 +3854,7 @@
         }
         if (data && data.ok && data.mode === "vercel_web") {
           lastPingError = "";
+          supabaseConfiguredOnServer = Boolean(data.supabase_configured);
           vercelWebBridge = createVercelWebBridge(base, data);
           return true;
         }
@@ -3753,6 +3902,9 @@
       }
       renderActionLog(initial.action_log || []);
       setStatus(initial.status || "Ready");
+      if (initial.unlocked && (supabaseConfiguredOnServer || sessionSupabaseKey)) {
+        scheduleQuietCloudSync();
+      }
     } catch (_) {}
   }
 

@@ -312,6 +312,29 @@
         </details>
 
         <details class="settings-drawer">
+          <summary class="settings-drawer-summary">Cross-Device Sync (Supabase)</summary>
+          <div class="settings-drawer-body">
+            <div class="test-row">
+              <button id="sync-now-btn" class="primary-btn mini-btn" type="button">Sync Now</button>
+              <span id="supabase-sync-status" class="settings-status">Not synced yet.</span>
+            </div>
+            <label class="form-field">
+              <span>Supabase URL (optional if set on server)</span>
+              <input id="set-supabase-url" type="text" placeholder="your-project.supabase.co" autocomplete="off" />
+            </label>
+            <label class="form-field">
+              <span>Supabase Anon / API Key (session override only)</span>
+              <input id="set-supabase-key" type="password" placeholder="Loaded from server env or paste for this session" autocomplete="off" />
+            </label>
+            <label class="form-field">
+              <span>Sync Profile ID</span>
+              <input id="set-supabase-sync-id" type="text" placeholder="quadris_primary" autocomplete="off" />
+            </label>
+            <span class="limit-note">Run database/supabase_schema.sql once in Supabase SQL Editor to sync chats, memory, routines, and reminders across devices.</span>
+          </div>
+        </details>
+
+        <details class="settings-drawer">
           <summary class="settings-drawer-summary">Desktop Folders &amp; Apps</summary>
           <div class="settings-drawer-body">
             <label class="form-field">
