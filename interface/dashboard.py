@@ -1137,23 +1137,52 @@ class QuadrisBridge:
             summary = build_offline_explain_summary(content_text, source=clean_source)
             return {"ok": True, "explanation": summary, "source": clean_source}
 
-        prompt = build_explain_prompt(content_text, source=clean_source, language=language)
+        prompt = build_explain_prompt(
+            content_text,
+            source=clean_source,
+            language=language,
+            has_image=bool(shot_b64),
+        )
         user_msg: dict[str, Any] = {"role": "user", "content": prompt}
         if shot_b64:
             user_msg["image_base64"] = shot_b64
             user_msg["image_mime"] = "image/png"
+        target_connector = self._brain._connector
+        vision_override = os.environ.get("QUADRIS_VISION_MODEL", "").strip()
+        if shot_b64 and vision_override and self._settings.ai_provider == "cloud":
+            try:
+                vision_settings = Settings(
+                    ai_provider="cloud",
+                    cloud_model=vision_override,
+                    history_limit=self._settings.history_limit,
+                    save_history_enabled=False,
+                    device_authorized=True,
+                )
+                target_connector = self._connector_factory(vision_settings)
+            except Exception:
+                target_connector = self._brain._connector
         try:
-            resp = self._brain._connector.chat([user_msg], [])
+            resp = target_connector.chat([user_msg], [])
             text_out = str(getattr(resp, "text", "") or "").strip()
             if text_out:
                 return {"ok": True, "explanation": text_out, "source": clean_source}
         except Exception:
             if shot_b64:
                 try:
-                    resp = self._brain._connector.chat([{"role": "user", "content": prompt}], [])
+                    fb_prompt = build_explain_prompt(
+                        content_text,
+                        source=clean_source,
+                        language=language,
+                        has_image=False,
+                    )
+                    resp = self._brain._connector.chat([{"role": "user", "content": fb_prompt}], [])
                     text_out = str(getattr(resp, "text", "") or "").strip()
                     if text_out:
-                        return {"ok": True, "explanation": text_out, "source": clean_source}
+                        note = (
+                            "\n\n(Note: Read window UI text because the active Cloud model did not accept screenshots. "
+                            "Set QUADRIS_VISION_MODEL to a vision model for full visual image reading.)"
+                        )
+                        return {"ok": True, "explanation": text_out + note, "source": clean_source}
                 except Exception:
                     pass
         return {

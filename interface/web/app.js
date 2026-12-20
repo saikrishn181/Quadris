@@ -42,6 +42,7 @@
   const routinesBtn = document.getElementById("routines-btn");
   const dailyBriefBtn = document.getElementById("daily-brief-btn");
   const explainClipboardBtn = document.getElementById("explain-clipboard-btn");
+  const seeScreenBtn = document.getElementById("see-screen-btn");
   const deleteHistoryBtn = document.getElementById("delete-history-btn");
   const downloadAppBtn = document.getElementById("download-app-btn");
   const settingsBtn = document.getElementById("settings-btn");
@@ -270,6 +271,77 @@
   function closeTopMenu() {
     if (topMoreMenu) topMoreMenu.classList.add("hidden");
     if (topMoreBtn) topMoreBtn.setAttribute("aria-expanded", "false");
+  }
+
+  function isScreenQuestionJs(rawText) {
+    const cleaned = String(rawText || "").trim();
+    return /^(?:(?:hey|ok(?:ay)?|hi)\s+(?:quadris|qadris)[,:\s]*)?(?:(?:can|could|do|will)\s+(?:you|u)\s+|please\s+|bro\s+)?(?:(?:see|look\s+at|read|describe|check|analyze|analyse|inspect|view|watch|scan|explain|summarize|summarise)\s+(?:my|the|this)\s+screen|tell\s+me\s+what(?:'s|\s+is)\s+on\s+(?:my|the|this)\s+screen|what(?:'s|\s+is)\s+(?:on|visible\s+on|open\s+on|shown\s+on)\s+(?:my|the|this)\s+screen|what\s+am\s+i\s+looking\s+at|what\s+app\s+is\s+(?:open|on\s+my\s+screen|running)|(?:naa|na)\s+screen\s+(?:chudu|chuudu|lo\s+em\s+undi)|screen\s+(?:lo|me|mein|par)\s+(?:em\s+undi|kya\s+hai)|(?:mera|meri)\s+screen\s+(?:dekho|dekh|batao|padho))(?:\s+in\s+(?:telugu|hindi|english|tenglish|hinglish))?(?:\s+(?:please|bro))?[.!?]*$/i.test(
+      cleaned
+    );
+  }
+
+  async function captureBrowserFrameContext() {
+    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getDisplayMedia !== "function") {
+      return {
+        ok: false,
+        error: "Screen capture is not supported in this browser. Use the Quadris Android APK (with Accessibility) or Windows desktop app.",
+      };
+    }
+    let stream = null;
+    try {
+      stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+      const video = document.createElement("video");
+      video.srcObject = stream;
+      video.muted = true;
+      await video.play();
+      if (!video.videoWidth || !video.videoHeight) {
+        await new Promise((resolve) => {
+          video.onloadedmetadata = resolve;
+          setTimeout(resolve, 400);
+        });
+      }
+      const vw = video.videoWidth || 640;
+      const vh = video.videoHeight || 360;
+      const canvas = document.createElement("canvas");
+      const ctx = canvas.getContext("2d");
+      if (!ctx) {
+        return { ok: false, error: "Could not initialize canvas for screen frame." };
+      }
+      let encoded = "";
+      for (const targetW of [640, 480, 360]) {
+        const w = Math.min(targetW, vw);
+        const h = Math.max(1, Math.round((vh / Math.max(1, vw)) * w));
+        canvas.width = w;
+        canvas.height = h;
+        ctx.drawImage(video, 0, 0, w, h);
+        const dataUrl = canvas.toDataURL("image/jpeg", 0.6);
+        const idx = dataUrl.indexOf(",");
+        const b64 = idx >= 0 ? dataUrl.slice(idx + 1) : "";
+        if (b64 && b64.length <= 280000) {
+          encoded = b64;
+          break;
+        }
+      }
+      if (!encoded) {
+        return { ok: false, error: "Captured screen image was too large to send." };
+      }
+      return {
+        ok: true,
+        packageName: "Browser Screen Share",
+        hasPassword: false,
+        elements: [],
+        screenshot_base64: encoded,
+        screenshot_mime: "image/jpeg",
+      };
+    } catch (_) {
+      return { ok: false, error: "Screen sharing was cancelled or blocked." };
+    } finally {
+      if (stream) {
+        for (const track of stream.getTracks()) {
+          track.stop();
+        }
+      }
+    }
   }
 
   function isRetryCommandJs(rawText) {
@@ -2696,10 +2768,44 @@
         const recentHistory = priorMessages
           .slice(-hLimit)
           .map((item) => ({ role: item.role, content: item.content }));
+        const vercelSettings = { ...state.settings, routines: state.routines || [], reminders: state.reminders || [] };
+        if (isScreenQuestionJs(effectiveText)) {
+          if (hasAndroidBridge() && typeof window.QuadrisAndroid.captureScreenContext === "function") {
+            const cap = parseAndroidJson(window.QuadrisAndroid.captureScreenContext());
+            if (!cap || !cap.ok) {
+              const capErr = (cap && cap.error) || "Enable Quadris Cursor Accessibility so I can see your screen.";
+              store.appendMessages([
+                { timestamp: new Date().toISOString(), role: "user", content: rawInput },
+                { timestamp: new Date().toISOString(), role: "assistant", content: capErr },
+              ]);
+              setTaskSteps(effectiveText, [{ label: "Step 1: Read screen context", status: "error", detail: capErr }]);
+              window.quadrisOnEvent({ type: "busy", busy: false });
+              window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: capErr, is_error: true });
+              window.quadrisOnEvent({ type: "status", status: "Ready" });
+              return { ok: true };
+            }
+            vercelSettings.screen_context = cap;
+          } else {
+            const cap = await captureBrowserFrameContext();
+            if (!cap || !cap.ok) {
+              const capErr = (cap && cap.error) || "Screen sharing was cancelled.";
+              store.appendMessages([
+                { timestamp: new Date().toISOString(), role: "user", content: rawInput },
+                { timestamp: new Date().toISOString(), role: "assistant", content: capErr },
+              ]);
+              setTaskSteps(effectiveText, [{ label: "Step 1: Capture screen frame", status: "error", detail: capErr }]);
+              window.quadrisOnEvent({ type: "busy", busy: false });
+              window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: capErr, is_error: true });
+              window.quadrisOnEvent({ type: "status", status: "Ready" });
+              return { ok: true };
+            }
+            vercelSettings.screen_context = cap;
+          }
+        }
         const res = await callVercelRpc("send_message", [
           effectiveText,
           recentHistory,
-          { ...state.settings, routines: state.routines || [], reminders: state.reminders || [] },
+          vercelSettings,
           state.memoryFacts || [],
           store.buildPastChatSummaries(),
         ]);
@@ -4275,6 +4381,14 @@
         return;
       }
       chatInput.value = "Explain this in simple words: " + clip.slice(0, 1200);
+      sendCurrentMessage();
+    });
+  }
+
+  if (seeScreenBtn) {
+    seeScreenBtn.addEventListener("click", () => {
+      closeTopMenu();
+      chatInput.value = "What is on my screen?";
       sendCurrentMessage();
     });
   }

@@ -281,9 +281,27 @@ class QuadrisAccessibilityService : AccessibilityService() {
         return false
     }
 
+    private fun getTargetApplicationRoot(): AccessibilityNodeInfo? {
+        try {
+            val allWindows = windows
+            if (!allWindows.isNullOrEmpty()) {
+                for (win in allWindows) {
+                    if (win.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+                    val root = win.root ?: continue
+                    val pkg = root.packageName?.toString() ?: ""
+                    if (pkg.isNotEmpty() && pkg != packageName) {
+                        return root
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return rootInActiveWindow
+    }
+
     fun takeScreenshotBase64(maxWidth: Int = 720, jpegQuality: Int = 55): String? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
-        if (hasVisiblePasswordField(rootInActiveWindow)) return null
+        if (hasVisiblePasswordField(getTargetApplicationRoot()) || hasVisiblePasswordField(rootInActiveWindow)) return null
         val latch = CountDownLatch(1)
         var encodedResult: String? = null
         try {
@@ -351,8 +369,8 @@ class QuadrisAccessibilityService : AccessibilityService() {
         val interactive = ArrayList<JSONObject>()
         val passive = ArrayList<JSONObject>()
         var currentPkg = ""
-        val root = rootInActiveWindow
-        val hasPassword = hasVisiblePasswordField(root)
+        val root = getTargetApplicationRoot()
+        val hasPassword = hasVisiblePasswordField(root) || hasVisiblePasswordField(rootInActiveWindow)
         if (root != null) {
             currentPkg = root.packageName?.toString() ?: ""
             collectVisibleNodes(root, interactive, passive, 240, screenW, screenH)

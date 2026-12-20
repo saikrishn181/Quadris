@@ -494,7 +494,8 @@ object AndroidDeviceControl {
         serverUrl: String,
         messageText: String,
         history: JSONArray,
-        memoryFacts: JSONArray = JSONArray()
+        memoryFacts: JSONArray = JSONArray(),
+        screenContext: JSONObject? = null
     ): JSONObject {
         val base = serverUrl.trim().trimEnd('/')
         if (base.isEmpty()) {
@@ -510,10 +511,14 @@ object AndroidDeviceControl {
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
             }
+            val settingsPayload = JSONObject()
+            if (screenContext != null) {
+                settingsPayload.put("screen_context", screenContext)
+            }
             val args = JSONArray()
                 .put(messageText)
                 .put(history)
-                .put(JSONObject())
+                .put(settingsPayload)
                 .put(memoryFacts)
             val body = JSONObject()
                 .put("method", "send_message")

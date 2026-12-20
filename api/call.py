@@ -27,6 +27,7 @@ from core.daily_brief import build_daily_brief, is_daily_brief_request
 from core.explain import (
     build_explain_prompt,
     build_offline_explain_summary,
+    format_screen_elements_text,
     parse_explain_request,
     redact_sensitive_text,
 )
@@ -274,6 +275,50 @@ def _action_target_not_requested(goal: str, action: str, arguments: dict[str, An
     return False
 
 
+def _resolve_vision_connector(
+    connector: Any,
+    settings: Settings,
+    has_image: bool,
+) -> Any:
+    """Return a QUADRIS_VISION_MODEL connector when an image is attached and override is configured."""
+    vision_model_override = os.environ.get("QUADRIS_VISION_MODEL", "").strip()
+    if has_image and vision_model_override and settings.ai_provider == "cloud":
+        vision_settings = Settings(
+            ai_provider="cloud",
+            cloud_model=vision_model_override,
+            history_limit=settings.history_limit,
+            save_history_enabled=False,
+            device_authorized=True,
+        )
+        try:
+            return create_connector(vision_settings)
+        except ConnectorError:
+            return connector
+    return connector
+
+
+def _sanitize_screen_context(raw: Any) -> dict[str, Any]:
+    """Validate incoming screen metadata, redact UI text, and block password-screen images."""
+    if not isinstance(raw, dict):
+        return {"has_password": False, "summary_text": "", "screenshot_b64": "", "screenshot_mime": "image/jpeg"}
+    has_password = bool(raw.get("hasPassword", False))
+    summary_text = format_screen_elements_text(raw)
+    raw_shot = str(raw.get("screenshot_base64") or "").strip()
+    raw_mime = str(raw.get("screenshot_mime") or "image/jpeg").strip().lower()
+    safe_mime = raw_mime if raw_mime in {"image/jpeg", "image/png"} else "image/jpeg"
+    safe_shot = (
+        raw_shot
+        if (not has_password and raw_shot and len(raw_shot) <= 350_000 and re.fullmatch(r"[A-Za-z0-9+/=]+", raw_shot))
+        else ""
+    )
+    return {
+        "has_password": has_password,
+        "summary_text": summary_text,
+        "screenshot_b64": safe_shot,
+        "screenshot_mime": safe_mime,
+    }
+
+
 def _handle_mobile_control_step(args: list[Any]) -> tuple[HTTPStatus, dict[str, Any]]:
     goal = str(args[0] if len(args) > 0 else "").strip()
     screen_state = args[1] if len(args) > 1 and isinstance(args[1], dict) else {}
@@ -383,20 +428,7 @@ def _handle_mobile_control_step(args: list[Any]) -> tuple[HTTPStatus, dict[str, 
         user_message["image_base64"] = safe_shot_b64
         user_message["image_mime"] = safe_shot_mime
 
-    vision_connector = connector
-    vision_model_override = os.environ.get("QUADRIS_VISION_MODEL", "").strip()
-    if safe_shot_b64 and vision_model_override and settings.ai_provider == "cloud":
-        vision_settings = Settings(
-            ai_provider="cloud",
-            cloud_model=vision_model_override,
-            history_limit=settings.history_limit,
-            save_history_enabled=False,
-            device_authorized=True,
-        )
-        try:
-            vision_connector = create_connector(vision_settings)
-        except ConnectorError:
-            vision_connector = connector
+    vision_connector = _resolve_vision_connector(connector, settings, bool(safe_shot_b64))
 
     try:
         response = vision_connector.chat(
@@ -878,20 +910,82 @@ def handle_vercel_rpc(method: str, args: list[Any]) -> tuple[HTTPStatus, dict[st
             }
         explain_req = parse_explain_request(text)
         if explain_req is not None:
-            clip_text = redact_sensitive_text(str(settings_payload.get("clipboard_text") or ""))
-            if not clip_text:
-                msg = "Copy some text first (or click Explain Copied), then ask 'explain this'."
-            elif settings.ai_provider == "cloud":
-                prompt = build_explain_prompt(clip_text, source=explain_req["source"], language=explain_req["language"])
-                try:
-                    exp_conn = create_connector(settings)
-                    exp_resp = exp_conn.chat([{"role": "user", "content": prompt}], [])
-                    msg = str(exp_resp.text or "").strip() or build_offline_explain_summary(clip_text, explain_req["source"])
-                except Exception:
-                    msg = build_offline_explain_summary(clip_text, explain_req["source"])
+            if explain_req["source"] == "screen":
+                screen_ctx = _sanitize_screen_context(settings_payload.get("screen_context"))
+                screen_text = screen_ctx["summary_text"]
+                shot_b64 = screen_ctx["screenshot_b64"]
+                shot_mime = screen_ctx["screenshot_mime"]
+                has_pwd = screen_ctx["has_password"]
+                if not screen_text and not shot_b64:
+                    msg = (
+                        "I couldn't see your screen yet. On Android, enable Quadris Cursor Accessibility and ask "
+                        "from the floating bar (or tap Menu -> See My Screen). On Windows, run the Quadris desktop app. "
+                        "In a browser, allow screen sharing when prompted."
+                    )
+                elif settings.ai_provider == "cloud":
+                    prompt = build_explain_prompt(
+                        screen_text,
+                        source="screen",
+                        language=explain_req["language"],
+                        has_image=bool(shot_b64),
+                    )
+                    user_msg: dict[str, Any] = {"role": "user", "content": prompt}
+                    if shot_b64:
+                        user_msg["image_base64"] = shot_b64
+                        user_msg["image_mime"] = shot_mime
+                    try:
+                        base_conn = create_connector(settings)
+                        exp_conn = _resolve_vision_connector(base_conn, settings, bool(shot_b64))
+                        exp_resp = exp_conn.chat([user_msg], [])
+                        msg = str(exp_resp.text or "").strip()
+                        if not msg:
+                            msg = build_offline_explain_summary(screen_text, "screen")
+                    except Exception:
+                        if shot_b64 and screen_text:
+                            try:
+                                fallback_prompt = build_explain_prompt(
+                                    screen_text,
+                                    source="screen",
+                                    language=explain_req["language"],
+                                    has_image=False,
+                                )
+                                base_conn = create_connector(settings)
+                                fb_resp = base_conn.chat([{"role": "user", "content": fallback_prompt}], [])
+                                fb_text = str(fb_resp.text or "").strip()
+                                msg = (
+                                    f"{fb_text}\n\n(Note: Read on-screen UI text because the active Cloud model did not accept screenshots. Set QUADRIS_VISION_MODEL to a vision model for full visual image reading.)"
+                                    if fb_text
+                                    else build_offline_explain_summary(screen_text, "screen")
+                                )
+                            except Exception:
+                                msg = build_offline_explain_summary(screen_text, "screen")
+                        elif shot_b64:
+                            msg = (
+                                "I captured a screenshot, but the active Cloud model did not accept images. "
+                                "Set QUADRIS_VISION_MODEL to a vision-capable model (or switch to a vision model) so I can describe screenshots."
+                            )
+                        else:
+                            msg = build_offline_explain_summary(screen_text, "screen")
+                else:
+                    msg = build_offline_explain_summary(screen_text, "screen")
+                if has_pwd and screen_text:
+                    msg = f"{msg}\n\n(Screenshot skipped because a password field is visible on screen.)"
+                tool_events.append({"tool": "see_screen", "status": "ok", "detail": "Inspected screen context."})
             else:
-                msg = build_offline_explain_summary(clip_text, explain_req["source"])
-            tool_events.append({"tool": "explain", "status": "ok", "detail": f"Explained {explain_req['source']}."})
+                clip_text = redact_sensitive_text(str(settings_payload.get("clipboard_text") or ""))
+                if not clip_text:
+                    msg = "Copy some text first (or click Explain Copied), then ask 'explain this'."
+                elif settings.ai_provider == "cloud":
+                    prompt = build_explain_prompt(clip_text, source="clipboard", language=explain_req["language"])
+                    try:
+                        exp_conn = create_connector(settings)
+                        exp_resp = exp_conn.chat([{"role": "user", "content": prompt}], [])
+                        msg = str(exp_resp.text or "").strip() or build_offline_explain_summary(clip_text, "clipboard")
+                    except Exception:
+                        msg = build_offline_explain_summary(clip_text, "clipboard")
+                else:
+                    msg = build_offline_explain_summary(clip_text, "clipboard")
+                tool_events.append({"tool": "explain", "status": "ok", "detail": "Explained clipboard."})
             return HTTPStatus.OK, {
                 "ok": True,
                 "result": {

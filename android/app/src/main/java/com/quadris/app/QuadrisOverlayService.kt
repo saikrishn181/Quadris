@@ -1422,7 +1422,32 @@ class QuadrisOverlayService : Service() {
                 return
             }
             val memoryFacts = AndroidDeviceControl.getMemoryFactsJson(this)
-            val chatRes = AndroidDeviceControl.callVercelChat(serverUrl, cleaned, overlayChatHistory, memoryFacts)
+            var screenContextPayload: JSONObject? = null
+            if (isScreenQuestion(cleaned)) {
+                if (acc == null) {
+                    val needAccMsg = "Enable Quadris Cursor Accessibility in Settings so I can see your screen."
+                    appendOverlayChatTurn(cleaned, needAccMsg)
+                    showStatus(needAccMsg, false)
+                    return
+                }
+                val captured = acc.captureScreenContextJson()
+                if (!captured.optBoolean("hasPassword", false)) {
+                    val snapB64 = acc.takeScreenshotBase64()
+                    if (!snapB64.isNullOrEmpty()) {
+                        captured.put("screenshot_base64", snapB64)
+                        captured.put("screenshot_mime", "image/jpeg")
+                    }
+                }
+                screenContextPayload = captured
+                showStatus("Looking at screen...", false)
+            }
+            val chatRes = AndroidDeviceControl.callVercelChat(
+                serverUrl,
+                cleaned,
+                overlayChatHistory,
+                memoryFacts,
+                screenContextPayload
+            )
             if (chatRes.optBoolean("ok", false)) {
                 AndroidDeviceControl.mergeMemoryFacts(this, chatRes.optJSONArray("learned_facts"))
                 val replyText = chatRes.optString("reply", "").trim().ifEmpty { offlineGreeting ?: "Done." }
@@ -1452,6 +1477,27 @@ class QuadrisOverlayService : Service() {
 
         val finalOutcome = runCloudMultiStepControl(serverUrl, cleaned)
         appendOverlayChatTurn(cleaned, finalOutcome)
+    }
+
+    private fun isScreenQuestion(rawText: String): Boolean {
+        val cleaned = rawText.trim()
+        val pattern = Regex(
+            "^(?:(?:hey|ok(?:ay)?|hi)\\s+(?:quadris|qadris)[,:\\s]*)?" +
+                "(?:(?:can|could|do|will)\\s+(?:you|u)\\s+|please\\s+|bro\\s+)?" +
+                "(?:" +
+                "(?:see|look\\s+at|read|describe|check|analyze|analyse|inspect|view|watch|scan|explain|summarize|summarise)\\s+(?:my|the|this)\\s+screen" +
+                "|tell\\s+me\\s+what(?:'s|\\s+is)\\s+on\\s+(?:my|the|this)\\s+screen" +
+                "|what(?:'s|\\s+is)\\s+(?:on|visible\\s+on|open\\s+on|shown\\s+on)\\s+(?:my|the|this)\\s+screen" +
+                "|what\\s+am\\s+i\\s+looking\\s+at" +
+                "|what\\s+app\\s+is\\s+(?:open|on\\s+my\\s+screen|running)" +
+                "|(?:naa|na)\\s+screen\\s+(?:chudu|chuudu|lo\\s+em\\s+undi)" +
+                "|screen\\s+(?:lo|me|mein|par)\\s+(?:em\\s+undi|kya\\s+hai)" +
+                "|(?:mera|meri)\\s+screen\\s+(?:dekho|dekh|batao|padho)" +
+                ")" +
+                "(?:\\s+in\\s+(?:telugu|hindi|english|tenglish|hinglish))?(?:\\s+(?:please|bro))?[.!?]*$",
+            RegexOption.IGNORE_CASE
+        )
+        return pattern.matches(cleaned)
     }
 
     private fun isActionTargetExplicitlyAllowed(goalLower: String, action: String, args: JSONObject): Boolean {

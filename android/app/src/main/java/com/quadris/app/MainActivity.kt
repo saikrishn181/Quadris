@@ -421,6 +421,31 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun captureScreenContext(): String {
+            val acc = QuadrisAccessibilityService.instance
+                ?: return JSONObject()
+                    .put("ok", false)
+                    .put("error", "Enable Quadris Cursor Accessibility in Settings so I can see your screen.")
+                    .toString()
+            return try {
+                val screen = acc.captureScreenContextJson()
+                if (!screen.optBoolean("hasPassword", false)) {
+                    val snapB64 = acc.takeScreenshotBase64()
+                    if (!snapB64.isNullOrEmpty()) {
+                        screen.put("screenshot_base64", snapB64)
+                        screen.put("screenshot_mime", "image/jpeg")
+                    }
+                }
+                screen.put("ok", true).toString()
+            } catch (e: Exception) {
+                JSONObject()
+                    .put("ok", false)
+                    .put("error", e.message ?: "Could not capture screen context.")
+                    .toString()
+            }
+        }
+
+        @JavascriptInterface
         fun readClipboardText(): String {
             return try {
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
