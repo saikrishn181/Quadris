@@ -276,6 +276,12 @@
     if (topMoreBtn) topMoreBtn.setAttribute("aria-expanded", "false");
   }
 
+  function isExplicitBrowserRequestJs(rawText) {
+    return /\b(?:browser|website|web\s*page|webpage|site|url|http|https|www|web\s+search|google\s+search|search\s+google|search\s+online|search\s+the\s+web)\b|\.(?:com|org|net|in|io|edu|gov)\b/i.test(
+      String(rawText || "")
+    );
+  }
+
   function isScreenQuestionJs(rawText) {
     const cleaned = String(rawText || "").trim();
     return /^(?:(?:hey|ok(?:ay)?|hi)\s+(?:quadris|qadris)[,:\s]*)?(?:(?:can|could|do|will)\s+(?:you|u)\s+|please\s+|bro\s+)?(?:(?:see|look\s+at|read|describe|check|analyze|analyse|inspect|view|watch|scan|explain|summarize|summarise)\s+(?:my|the|this)\s+screen|tell\s+me\s+what(?:'s|\s+is)\s+on\s+(?:my|the|this)\s+screen|what(?:'s|\s+is)\s+(?:on|visible\s+on|open\s+on|shown\s+on)\s+(?:my|the|this)\s+screen|what\s+am\s+i\s+looking\s+at|what\s+app\s+is\s+(?:open|on\s+my\s+screen|running)|(?:naa|na)\s+screen\s+(?:chudu|chuudu|lo\s+em\s+undi)|screen\s+(?:lo|me|mein|par)\s+(?:em\s+undi|kya\s+hai)|(?:mera|meri)\s+screen\s+(?:dekho|dekh|batao|padho))(?:\s+in\s+(?:telugu|hindi|english|tenglish|hinglish))?(?:\s+(?:please|bro))?[.!?]*$/i.test(
@@ -2016,15 +2022,27 @@
               pushLog("open_mobile_app", "ok", "Opened " + androidApp.app + " (" + androidApp.packageName + ")");
               setTaskSteps(text, [{ label: "Step 1: Launch Android app " + androidApp.app, status: "done", detail: androidApp.packageName }]);
               reply = "Opened " + androidApp.app + " on your device.";
-            } else if (mobileApp && openMobileOrWebTarget(mobileApp.url)) {
-              pushLog("open_mobile_app", "ok", "Opened " + mobileApp.name + " (" + mobileApp.url + ")");
-              reply = "Opening " + mobileApp.name + " (" + mobileApp.url + ").";
+            } else if (mobileApp) {
+              const allowBrowser = isExplicitBrowserRequestJs(text) || (await askLocalConfirm("Allow opening browser for " + mobileApp.name + "?\n\n" + mobileApp.url));
+              if (allowBrowser && openMobileOrWebTarget(mobileApp.url)) {
+                pushLog("open_mobile_app", "ok", "Opened " + mobileApp.name + " (" + mobileApp.url + ")");
+                reply = "Opening " + mobileApp.name + " (" + mobileApp.url + ").";
+              } else {
+                pushLog("open_mobile_app", "cancelled", "Blocked browser launch without permission.");
+                reply = "Cancelled opening browser for " + mobileApp.name + ".";
+              }
             } else if (appName) {
               pushLog("open_application", "ok", "Verified desktop app: " + appName + " (desktop mode launches app).");
               reply = appName + " runs when launched from desktop python main.py.";
-            } else if (siteUrl && openMobileOrWebTarget(siteUrl)) {
-              pushLog("open_website", "ok", "Opened " + siteUrl);
-              reply = "Opened " + siteUrl + ".";
+            } else if (siteUrl) {
+              const allowSite = isExplicitBrowserRequestJs(text) || (await askLocalConfirm("Allow opening browser for:\n\n" + siteUrl));
+              if (allowSite && openMobileOrWebTarget(siteUrl)) {
+                pushLog("open_website", "ok", "Opened " + siteUrl);
+                reply = "Opened " + siteUrl + ".";
+              } else {
+                pushLog("open_website", "cancelled", "Blocked browser launch without permission.");
+                reply = "Cancelled opening browser for " + siteUrl + ".";
+              }
             } else {
               pushLog("open_application", "blocked", "Blocked unapproved target: " + target);
               reply = "'" + target + "' is not configured in Mobile App Links, desktop apps, or valid websites.";
@@ -2789,6 +2807,14 @@
         }
         if (Array.isArray(res.action_urls)) {
           for (const actionUrl of res.action_urls) {
+            const isBrowserUrl = /^https?:\/\//i.test(String(actionUrl || "").trim());
+            if (isBrowserUrl && !isExplicitBrowserRequestJs(effectiveText)) {
+              const allowBrowser = await askLocalConfirm("Allow opening browser for:\n\n" + actionUrl);
+              if (!allowBrowser) {
+                pushLog("open_website", "cancelled", "Blocked browser launch without permission.");
+                continue;
+              }
+            }
             openMobileOrWebTarget(actionUrl);
           }
         }

@@ -117,6 +117,14 @@ class TestVercelAPI(unittest.TestCase):
         self.assertTrue(pay_res["result"]["ok"])
         self.assertTrue(pay_res["result"]["needs_confirmation"])
 
+        with patch(
+            "api.call.create_connector",
+            return_value=_StepConn(ToolRequest("open_website", {"url": "https://open.spotify.com"})),
+        ):
+            _, web_res = handle_vercel_rpc("mobile_control_step", ["open spotify", screen, ["Spotify"], []])
+        self.assertTrue(web_res["result"]["ok"])
+        self.assertTrue(web_res["result"]["needs_confirmation"])
+
         with patch("api.call.create_connector", return_value=_StepConn(ToolRequest("tap_at", {"x": 99999, "y": 500}))):
             _, bad_res = handle_vercel_rpc("mobile_control_step", ["tap", screen, [], []])
         self.assertFalse(bad_res["result"]["ok"])

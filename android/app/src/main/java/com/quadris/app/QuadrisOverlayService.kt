@@ -1341,20 +1341,28 @@ class QuadrisOverlayService : Service() {
         val spotifyMatch = Regex("^(?:(?:open|launch)\\s+spotify\\s+(?:and|then)\\s+(?:play|search(?:\\s+for)?|listen\\s+to)|(?:play|listen\\s+to)\\s+(?:on\\s+)?spotify\\s*(?:for)?)\\s+(.+?)[.!?]*$", RegexOption.IGNORE_CASE).find(cleaned)
             ?: Regex("^(?:play|listen\\s+to)\\s+(.+?)\\s+(?:on|in)\\s+spotify[.!?]*$", RegexOption.IGNORE_CASE).find(cleaned)
         if (spotifyMatch != null) {
-            val query = spotifyMatch.groupValues[1].trim()
-            val url = AndroidDeviceControl.buildSpotifySearchUrl(query)
-            val res = AndroidDeviceControl.openExternalUrl(this, url)
-            showStatus(if (res.optBoolean("ok")) "Opened Spotify for '$query'." else res.optString("error"), false)
+            val serverUrl = AndroidDeviceControl.getSavedServerUrl(this)
+            if (serverUrl.isNotEmpty() && acc != null) {
+                val finalOutcome = runCloudMultiStepControl(serverUrl, cleaned)
+                appendOverlayChatTurn(cleaned, finalOutcome)
+                return
+            }
+            val opened = AndroidDeviceControl.openInstalledApp(this, "Spotify")
+            showStatus(opened.optString("message", opened.optString("error", "Could not open Spotify with cursor.")), false)
             return
         }
 
         val ytMatch = Regex("^(?:(?:open|launch)\\s+youtube\\s+(?:and|then)\\s+(?:play|search(?:\\s+for)?)|(?:play|search)\\s+(?:on\\s+)?youtube\\s*(?:for)?)\\s+(.+?)[.!?]*$", RegexOption.IGNORE_CASE).find(cleaned)
             ?: Regex("^(?:play|search(?:\\s+for)?)\\s+(.+?)\\s+(?:on|in)\\s+youtube[.!?]*$", RegexOption.IGNORE_CASE).find(cleaned)
         if (ytMatch != null) {
-            val query = ytMatch.groupValues[1].trim()
-            val url = AndroidDeviceControl.buildYouTubeSearchUrl(query)
-            val res = AndroidDeviceControl.openExternalUrl(this, url)
-            showStatus(if (res.optBoolean("ok")) "Opened YouTube for '$query'." else res.optString("error"), true)
+            val serverUrl = AndroidDeviceControl.getSavedServerUrl(this)
+            if (serverUrl.isNotEmpty() && acc != null) {
+                val finalOutcome = runCloudMultiStepControl(serverUrl, cleaned)
+                appendOverlayChatTurn(cleaned, finalOutcome)
+                return
+            }
+            val opened = AndroidDeviceControl.openInstalledApp(this, "YouTube")
+            showStatus(opened.optString("message", opened.optString("error", "Could not open YouTube with cursor.")), false)
             return
         }
 
@@ -1454,7 +1462,16 @@ class QuadrisOverlayService : Service() {
                 val actionUrls = chatRes.optJSONArray("action_urls")
                 if (actionUrls != null) {
                     for (i in 0 until actionUrls.length()) {
-                        AndroidDeviceControl.openExternalUrl(this, actionUrls.optString(i, ""))
+                        val candidateUrl = actionUrls.optString(i, "").trim()
+                        if (candidateUrl.isEmpty()) continue
+                        val lowerUrl = candidateUrl.lowercase()
+                        val isBrowserUrl = lowerUrl.startsWith("http://") || lowerUrl.startsWith("https://")
+                        if (isBrowserUrl && !isExplicitBrowserRequest(cleaned)) {
+                            if (!askConfirmationBlocking("Allow opening browser for $candidateUrl?")) {
+                                continue
+                            }
+                        }
+                        AndroidDeviceControl.openExternalUrl(this, candidateUrl)
                     }
                 }
                 appendOverlayChatTurn(cleaned, replyText)
@@ -1500,12 +1517,23 @@ class QuadrisOverlayService : Service() {
         return pattern.matches(cleaned)
     }
 
+    private fun isExplicitBrowserRequest(rawText: String): Boolean {
+        val pattern = Regex(
+            "\\b(?:browser|website|web\\s*page|webpage|site|url|http|https|www|web\\s+search|google\\s+search|search\\s+google|search\\s+online|search\\s+the\\s+web)\\b|\\.(?:com|org|net|in|io|edu|gov)\\b",
+            RegexOption.IGNORE_CASE
+        )
+        return pattern.containsMatchIn(rawText)
+    }
+
     private fun isActionTargetExplicitlyAllowed(goalLower: String, action: String, args: JSONObject): Boolean {
         if (action == "open_mobile_app") {
             val name = args.optString("name", "").trim().lowercase()
             return name.isNotEmpty() && goalLower.contains(name)
         }
         if (action == "open_website") {
+            if (!isExplicitBrowserRequest(goalLower)) {
+                return false
+            }
             val url = args.optString("url", "").trim().lowercase()
             return url.isNotEmpty() && (goalLower.contains(url) || Regex("[a-z0-9]{3,}").findAll(url).any { m ->
                 m.value !in setOf("http", "https", "www", "com", "org", "net", "open", "app") && goalLower.contains(m.value)

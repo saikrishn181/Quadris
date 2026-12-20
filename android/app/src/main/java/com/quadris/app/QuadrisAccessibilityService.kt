@@ -8,6 +8,7 @@ import android.animation.ValueAnimator
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Path
@@ -924,6 +925,152 @@ class QuadrisAccessibilityService : AccessibilityService() {
             return false
         }
         return completed
+    }
+
+    private fun sleepQuiet(ms: Long) {
+        try {
+            Thread.sleep(ms)
+        } catch (_: InterruptedException) {
+        }
+    }
+
+    private fun resolveLauncherPackageName(): String {
+        return try {
+            val homeIntent = Intent(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_HOME) }
+            packageManager.resolveActivity(homeIntent, 0)?.activityInfo?.packageName ?: ""
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    private fun findLauncherSearchBox(root: AccessibilityNodeInfo?, screenH: Int): AccessibilityNodeInfo? {
+        if (root == null) return null
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var checked = 0
+        while (queue.isNotEmpty() && checked < 180) {
+            val cur = queue.removeFirst()
+            checked += 1
+            if (cur.isVisibleToUser && !cur.isPassword) {
+                val rect = Rect()
+                cur.getBoundsInScreen(rect)
+                val label = (
+                    (cur.text?.toString() ?: "") + " " + (cur.contentDescription?.toString() ?: "")
+                    ).trim().lowercase()
+                val isSearchHint = label.contains("search app") || label == "search" || label.contains("find app")
+                if (cur.isEditable && (isSearchHint || rect.top < screenH * 0.35f)) {
+                    return cur
+                }
+                if (cur.isClickable && isSearchHint && rect.top < screenH * 0.4f) {
+                    return cur
+                }
+            }
+            for (i in 0 until cur.childCount) {
+                cur.getChild(i)?.let { queue.add(it) }
+            }
+        }
+        return null
+    }
+
+    private fun tryTapAppIconOnCurrentScreen(
+        appLabel: String,
+        targetPackage: String,
+        launcherPkg: String
+    ): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val (screenW, screenH) = getRealScreenSize()
+        val candidates = ArrayList<RankedNode>()
+        findRankedNodes(root, appLabel.lowercase(), screenW, screenH, candidates)
+        val filtered = candidates.filter { cand ->
+            !cand.node.isEditable && !(cand.node.className?.toString()?.lowercase()?.contains("edittext") ?: false)
+        }
+        val best = filtered.minWithOrNull(
+            compareByDescending<RankedNode> { it.score }.thenBy { it.area }
+        ) ?: return false
+        val tapped = tapAt(best.rect.centerX().toFloat(), best.rect.centerY().toFloat())
+        if (!tapped) return false
+        sleepQuiet(650L)
+        val fgPkg = getTargetApplicationRoot()?.packageName?.toString()
+            ?: rootInActiveWindow?.packageName?.toString()
+            ?: ""
+        if (targetPackage.isNotEmpty() && fgPkg == targetPackage) {
+            return true
+        }
+        return fgPkg.isNotEmpty() && fgPkg != launcherPkg && fgPkg != packageName
+    }
+
+    fun openAppViaCursor(appLabel: String, targetPackage: String): JSONObject {
+        val cleanLabel = appLabel.trim()
+        if (cleanLabel.isEmpty()) {
+            return JSONObject().put("ok", false).put("error", "App name is empty.")
+        }
+        val launcherPkg = resolveLauncherPackageName()
+        val (_, screenH) = getRealScreenSize()
+
+        performGlobalAction(GLOBAL_ACTION_HOME)
+        sleepQuiet(520L)
+
+        if (tryTapAppIconOnCurrentScreen(cleanLabel, targetPackage, launcherPkg)) {
+            return JSONObject()
+                .put("ok", true)
+                .put("app", cleanLabel)
+                .put("packageName", targetPackage)
+                .put("message", "Opened $cleanLabel using cursor accessibility.")
+        }
+
+        for (page in 0 until 2) {
+            swipeDirection("left")
+            sleepQuiet(450L)
+            if (tryTapAppIconOnCurrentScreen(cleanLabel, targetPackage, launcherPkg)) {
+                return JSONObject()
+                    .put("ok", true)
+                    .put("app", cleanLabel)
+                    .put("packageName", targetPackage)
+                    .put("message", "Opened $cleanLabel using cursor accessibility.")
+            }
+        }
+
+        performGlobalAction(GLOBAL_ACTION_HOME)
+        sleepQuiet(350L)
+        swipeDirection("up")
+        sleepQuiet(520L)
+
+        val drawerSearch = findLauncherSearchBox(rootInActiveWindow, screenH)
+        if (drawerSearch != null) {
+            val rect = Rect()
+            drawerSearch.getBoundsInScreen(rect)
+            if (rect.width() > 4 && rect.height() > 4) {
+                tapAt(rect.centerX().toFloat(), rect.centerY().toFloat())
+                sleepQuiet(280L)
+            }
+            val editableNode = findEditableNode(rootInActiveWindow, "") ?: drawerSearch
+            if (typeTextHumanPaced(editableNode, cleanLabel)) {
+                sleepQuiet(550L)
+                if (tryTapAppIconOnCurrentScreen(cleanLabel, targetPackage, launcherPkg)) {
+                    return JSONObject()
+                        .put("ok", true)
+                        .put("app", cleanLabel)
+                        .put("packageName", targetPackage)
+                        .put("message", "Opened $cleanLabel using cursor accessibility.")
+                }
+            }
+        }
+
+        for (scroll in 0 until 4) {
+            if (tryTapAppIconOnCurrentScreen(cleanLabel, targetPackage, launcherPkg)) {
+                return JSONObject()
+                    .put("ok", true)
+                    .put("app", cleanLabel)
+                    .put("packageName", targetPackage)
+                    .put("message", "Opened $cleanLabel using cursor accessibility.")
+            }
+            swipeDirection("up")
+            sleepQuiet(450L)
+        }
+
+        return JSONObject()
+            .put("ok", false)
+            .put("error", "Could not find '$cleanLabel' icon on Home screen or App Drawer using cursor accessibility.")
     }
 
     fun performSystemAction(actionName: String): Boolean {

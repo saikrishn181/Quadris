@@ -263,12 +263,25 @@ def _is_single_open_goal(goal: str) -> bool:
     return bool(re.fullmatch(r"(?:please\s+)?(?:open|launch|start)(?:\s+up)?\s+.+?[.!?]*", cleaned, re.IGNORECASE))
 
 
+def _is_explicit_browser_request(goal: str) -> bool:
+    """Return True only when the user explicitly requested opening a browser, website, URL, or web search."""
+    return bool(
+        re.search(
+            r"\b(?:browser|website|web\s*page|webpage|site|url|http|https|www|web\s+search|google\s+search|search\s+google|search\s+online|search\s+the\s+web)\b|\.(?:com|org|net|in|io|edu|gov)\b",
+            goal,
+            re.IGNORECASE,
+        )
+    )
+
+
 def _action_target_not_requested(goal: str, action: str, arguments: dict[str, Any]) -> bool:
     goal_lower = goal.lower()
     if action == "open_mobile_app":
         name = str(arguments.get("name", "")).strip().lower()
         return bool(name) and name not in goal_lower
     if action == "open_website":
+        if not _is_explicit_browser_request(goal):
+            return True
         url = str(arguments.get("url", "")).strip().lower()
         tokens = [t for t in re.findall(r"[a-z0-9]{3,}", url) if t not in {"http", "https", "www", "com", "org", "net", "open", "app"}]
         return bool(tokens) and not any(tok in goal_lower for tok in tokens)
@@ -406,6 +419,7 @@ def _handle_mobile_control_step(args: list[Any]) -> tuple[HTTPStatus, dict[str, 
         "VISUAL SCREENSHOT FALLBACK:\n"
         "- If a screenshot image is attached alongside elements, use it to locate unlabeled icons (like '+', Send, New document, or blank editor areas) and tap their exact (x, y) pixel coordinates scaled to screenWidth x screenHeight.\n"
         "GENERAL MOBILE RULES:\n"
+        "- STRICT NO-BROWSER RULE: NEVER call open_website to open a browser unless the user explicitly asked for a browser, website, URL, or web search. Always use open_mobile_app so Quadris opens the installed app manually with cursor accessibility.\n"
         "- When typing a search query or URL into Chrome or any search box, set submit=true on type_text so Enter/Search runs immediately after typing.\n"
         "- If search text is already typed in the input box and results have not opened yet, call press_key with key='enter' (or key='search') or tap the matching Go/Search suggestion, then finish_task once search results appear.\n"
         "- When the user wants to write/draft an email (e.g. 'open Gmail and write a mail...'), call draft_email directly with to, subject, and body in one step.\n"
