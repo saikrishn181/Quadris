@@ -10,6 +10,7 @@
   const windowsControlSection = document.getElementById("windows-control-section");
   const windowsControlStatus = document.getElementById("windows-control-status");
   const winReviewPermsBtn = document.getElementById("win-review-perms-btn");
+  const winTestCursorBtn = document.getElementById("win-test-cursor-btn");
   const authGate = document.getElementById("auth-gate");
   const authForm = document.getElementById("auth-form");
   const authPasswordInput = document.getElementById("auth-password-input");
@@ -2998,16 +2999,24 @@
     updateWindowsPermProgress();
   }
 
-  function refreshWindowsControlStatus() {
+  async function refreshWindowsControlStatus() {
     if (!windowsControlSection || !windowsControlStatus) return;
     const showWindows = desktopPermissionsRequired || hasPyWebView();
     windowsControlSection.classList.toggle("hidden", !showWindows);
     if (!showWindows) return;
     const items = getActivePermissionItems();
     const acceptedCount = items.filter((item) => Boolean(item.granted)).length;
-    const stateLabel = desktopPermissionsAccepted
+    let stateLabel = desktopPermissionsAccepted
       ? "All " + items.length + " Windows permissions accepted."
       : acceptedCount + " / " + items.length + " Windows permissions accepted (approval required).";
+    if (typeof api().get_windows_control_status === "function") {
+      try {
+        const winStatus = await api().get_windows_control_status();
+        if (winStatus && winStatus.message) {
+          stateLabel += " " + winStatus.message;
+        }
+      } catch (_) {}
+    }
     windowsControlStatus.textContent = stateLabel;
   }
 
@@ -4308,6 +4317,27 @@
       if (winPermError) winPermError.textContent = "";
       renderWindowsPermissionsList();
       if (winPermGate) winPermGate.classList.remove("hidden");
+    });
+  }
+
+  if (winTestCursorBtn) {
+    winTestCursorBtn.addEventListener("click", async () => {
+      if (typeof api().run_windows_cursor_test !== "function") {
+        setSettingsFeedback("Cursor test is available on Windows desktop.", "error");
+        return;
+      }
+      winTestCursorBtn.disabled = true;
+      try {
+        const res = await api().run_windows_cursor_test();
+        setSettingsFeedback(
+          (res && res.message) || "Cursor test finished.",
+          res && res.ok ? "ok" : "error"
+        );
+      } catch (err) {
+        setSettingsFeedback((err && err.message) || "Cursor test failed.", "error");
+      } finally {
+        winTestCursorBtn.disabled = false;
+      }
     });
   }
 

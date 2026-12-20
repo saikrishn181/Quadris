@@ -9,7 +9,10 @@ import os
 from pathlib import Path
 import sys
 import threading
+import time
 from typing import Any
+from urllib.parse import quote
+import webbrowser
 
 from config.settings import (
     REQUIRED_DESKTOP_PERMISSIONS,
@@ -20,8 +23,26 @@ from config.settings import (
     get_cloud_api_key,
 )
 from computer.web import build_email_draft_url, build_search_url, normalize_website_url
+from computer.windows_control import (
+    get_windows_control_capabilities,
+    move_cursor_smooth,
+    press_key as win_press_key,
+    read_active_window as win_read_active_window,
+    type_text_human,
+)
 from core.ai_connector import create_connector
 from core.brain import Brain, BrainReply
+from core.email_draft import (
+    build_email_composer_prompt,
+    build_email_detail_questions,
+    build_professional_email_draft,
+    detect_brief_email_draft_request,
+    extract_email_address,
+    is_email_draft_cancel,
+    is_email_draft_skip_details,
+    parse_ai_email_draft,
+)
+from core.memory import resolve_recipient_from_memory
 from core.routines import (
     find_routine_by_name,
     parse_list_command,
@@ -196,6 +217,8 @@ class QuadrisBridge:
         self._request_counter = 0
         self._cancelled_requests: set[int] = set()
         self._stt_cancel_event = threading.Event()
+        self._typing_cancel_event = threading.Event()
+        self._pending_email_draft: dict[str, str] | None = None
         self._confirm_counter = 0
         self._pending_confirms: dict[int, tuple[threading.Event, dict[str, bool]]] = {}
 
@@ -579,9 +602,183 @@ class QuadrisBridge:
 
         return False
 
+    def get_windows_control_status(self) -> dict[str, Any]:
+        """Return safe Windows cursor and screen-control availability details."""
+        return get_windows_control_capabilities()
+
+    def run_windows_cursor_test(self) -> dict[str, Any]:
+        """Smoothly glide the Windows cursor in a small diamond and return to start."""
+        locked = self._require_unlocked()
+        if locked is not None:
+            return {"ok": False, "message": str(locked["error"])}
+        caps = get_windows_control_capabilities()
+        if not caps.get("available"):
+            return {"ok": False, "message": str(caps.get("message") or "Available only on Windows.")}
+        width = int(caps.get("screenWidth") or 0)
+        height = int(caps.get("screenHeight") or 0)
+        cx = int(caps.get("cursorX") or width // 2)
+        cy = int(caps.get("cursorY") or height // 2)
+        span = 60
+        points = [
+            (min(max(10, cx + span), max(10, width - 10)), cy),
+            (cx, min(max(10, cy + span), max(10, height - 10))),
+            (max(10, cx - span), cy),
+            (cx, cy),
+        ]
+        for px, py in points:
+            res = move_cursor_smooth(px, py, duration_ms=170, steps=16)
+            if not res.get("ok"):
+                return {"ok": False, "message": str(res.get("error") or "Cursor move failed.")}
+        return {"ok": True, "message": f"Cursor test complete ({width}x{height})."}
+
+    def _compose_polished_email(
+        self,
+        topic: str,
+        details: str,
+        recipient: str,
+    ) -> tuple[str, str]:
+        """Compose a polished human-style email using the active AI model or clean local template."""
+        fallback_subject, fallback_body = build_professional_email_draft(
+            topic=topic,
+            details=details,
+            recipient=recipient,
+        )
+        if self._settings.ai_provider == "mock":
+            return fallback_subject, fallback_body
+        prompt = build_email_composer_prompt(topic=topic, details=details, recipient=recipient)
+        try:
+            response = self._brain._connector.chat(
+                [
+                    {
+                        "role": "system",
+                        "content": "You write crisp, natural, professional emails without copying prompts verbatim.",
+                    },
+                    {"role": "user", "content": prompt},
+                ],
+                [],
+            )
+            ai_text = str(getattr(response, "text", "") or "").strip()
+            if ai_text:
+                subject, body = parse_ai_email_draft(ai_text, fallback_subject)
+                if body:
+                    return subject, body
+        except Exception:
+            pass
+        return fallback_subject, fallback_body
+
+    def _handle_interactive_email_draft(self, request_id: int, user_text: str) -> bool:
+        """Ask for details on brief Gmail draft requests, then open Gmail and type naturally."""
+        pending = self._pending_email_draft
+        if pending is None:
+            brief = detect_brief_email_draft_request(user_text)
+            if brief is None:
+                return False
+            self._pending_email_draft = brief
+            questions = build_email_detail_questions(brief.get("topic", ""), brief.get("recipient", ""))
+            self._emit(
+                {
+                    "type": "task_steps",
+                    "goal": user_text,
+                    "steps": [
+                        {"label": "Step 1: Ask for email details", "status": "done", "detail": "Waiting for user details before opening Gmail."}
+                    ],
+                }
+            )
+            self._emit({"type": "chat_message", "sender": "Quadris", "text": questions, "is_error": False})
+            self._set_busy(False)
+            self._set_status(AppStatus.READY)
+            return True
+
+        if is_email_draft_cancel(user_text):
+            self._pending_email_draft = None
+            self._emit({"type": "chat_message", "sender": "Quadris", "text": "Cancelled the Gmail draft.", "is_error": False})
+            self._set_busy(False)
+            self._set_status(AppStatus.READY)
+            return True
+
+        self._pending_email_draft = None
+        topic = pending.get("topic", "")
+        raw_recipient = pending.get("recipient", "")
+        extracted_email = extract_email_address(user_text)
+        recipient = extracted_email or raw_recipient
+        if recipient and "@" not in recipient:
+            resolved = resolve_recipient_from_memory(recipient, self._brain.get_memory_facts())
+            if resolved:
+                recipient = resolved
+        if recipient and "@" not in recipient:
+            recipient = ""
+
+        details = "" if is_email_draft_skip_details(user_text) else user_text
+        subject, body = self._compose_polished_email(topic=topic, details=details, recipient=recipient)
+        steps: list[dict[str, str]] = [
+            {"label": "Step 1: Compose polished email", "status": "done", "detail": f"Subject: {subject}"},
+        ]
+
+        if sys.platform == "win32" and not getattr(self, "_web_mode", False):
+            compose_url = "https://mail.google.com/mail/?view=cm&fs=1"
+            if recipient:
+                compose_url += f"&to={quote(recipient)}"
+            try:
+                webbrowser.open(compose_url)
+                steps.append({"label": "Step 2: Open Gmail Compose", "status": "done", "detail": compose_url})
+            except Exception as exc:
+                steps.append({"label": "Step 2: Open Gmail Compose", "status": "error", "detail": str(exc)})
+            self._typing_cancel_event.clear()
+            waited = 0.0
+            while waited < 2.6 and not self._typing_cancel_event.is_set():
+                time.sleep(0.1)
+                waited += 0.1
+            ctx = win_read_active_window(max_elements=10)
+            if not ctx.get("hasPassword") and not self._typing_cancel_event.is_set():
+                sub_res = type_text_human(subject, cancel_event=self._typing_cancel_event)
+                tab_res = win_press_key("tab") if sub_res.get("ok") else {"ok": False}
+                body_res = (
+                    type_text_human(body, cancel_event=self._typing_cancel_event)
+                    if tab_res.get("ok")
+                    else {"ok": False, "error": "Typing stopped before body."}
+                )
+                typed_ok = bool(sub_res.get("ok") and body_res.get("ok"))
+                steps.append(
+                    {
+                        "label": "Step 3: Type subject & body naturally",
+                        "status": "done" if typed_ok else "error",
+                        "detail": str(body_res.get("message") or body_res.get("error") or ""),
+                    }
+                )
+                note_line = (
+                    "Opened Gmail and typed the draft naturally (no clipboard paste)."
+                    if typed_ok
+                    else "Opened Gmail Compose. If the cursor was not inside the compose box, copy the draft below."
+                )
+            else:
+                note_line = "Opened Gmail Compose. Typing paused for safety; review the draft below."
+        else:
+            gmail_url = build_email_draft_url(to=recipient, subject=subject, body=body, provider="gmail")
+            if getattr(self, "_web_mode", False):
+                self._emit({"type": "open_url", "url": gmail_url})
+            else:
+                try:
+                    webbrowser.open(gmail_url)
+                except Exception:
+                    pass
+            steps.append({"label": "Step 2: Open Gmail draft", "status": "done", "detail": gmail_url})
+            note_line = "Opened Gmail with the polished draft (live char-by-char typing runs on Windows)."
+
+        self._action_log.record("draft_email", {"to": recipient, "subject": subject}, True, "ok", note_line)
+        self._emit({"type": "action_log", "entries": self._action_log.recent(limit=50)})
+        self._emit({"type": "task_steps", "goal": f"Draft Gmail: {topic or subject}", "steps": steps})
+        if request_id not in self._cancelled_requests:
+            draft_preview = f"{note_line}\n\nSubject: {subject}\n\n{body}"
+            self._emit({"type": "chat_message", "sender": "Quadris", "text": draft_preview, "is_error": False})
+        self._set_busy(False)
+        self._set_status(AppStatus.READY)
+        return True
+
     def _run_brain_turn(self, request_id: int, user_text: str) -> None:
         """Run Brain.ask off the UI thread and push reply + action log back to JS."""
         if self._handle_routine_or_reminder_chat(user_text):
+            return
+        if self._handle_interactive_email_draft(request_id, user_text):
             return
         try:
             reply: BrainReply = self._brain.ask(user_text)
@@ -746,6 +943,7 @@ class QuadrisBridge:
             self._busy = False
 
         self._stt_cancel_event.set()
+        self._typing_cancel_event.set()
         if self._recorder.is_recording:
             self._recorder.cancel()
 

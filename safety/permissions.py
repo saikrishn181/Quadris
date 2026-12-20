@@ -9,6 +9,12 @@ from pathlib import Path, PurePath
 from typing import Any
 
 from computer.web import build_email_draft_url, normalize_website_url
+from computer.windows_control import (
+    MAX_SCROLL_NOTCHES,
+    MAX_TYPE_CHARS,
+    is_allowed_key_name,
+    is_sensitive_label,
+)
 from config.settings import Settings
 
 APPROVED_TOOL_SCHEMAS: dict[str, dict[str, tuple[type[Any], bool]]] = {
@@ -39,6 +45,30 @@ APPROVED_TOOL_SCHEMAS: dict[str, dict[str, tuple[type[Any], bool]]] = {
     "web_search": {
         "query": (str, True),
     },
+    "move_cursor": {
+        "x": (int, True),
+        "y": (int, True),
+    },
+    "click_screen": {
+        "x": (int, True),
+        "y": (int, True),
+        "button": (str, False),
+        "double": (bool, False),
+        "label": (str, False),
+    },
+    "type_text": {
+        "text": (str, True),
+        "press_enter": (bool, False),
+        "chars_per_second": (int, False),
+    },
+    "press_key": {
+        "key": (str, True),
+    },
+    "scroll_screen": {
+        "amount": (int, False),
+        "direction": (str, False),
+    },
+    "read_active_window": {},
 }
 
 TOOLS_REQUIRING_CONFIRMATION = frozenset({"create_folder", "create_note", "scan_device_programs"})
@@ -177,7 +207,15 @@ def is_app_allowed(app_name: str, allowed_apps: dict[str, str]) -> bool:
 
 def requires_confirmation(tool_name: str, arguments: dict[str, Any]) -> bool:
     """Return True when the tool requires explicit user confirmation before running."""
-    return tool_name in TOOLS_REQUIRING_CONFIRMATION
+    if tool_name in TOOLS_REQUIRING_CONFIRMATION:
+        return True
+    if tool_name == "click_screen" and is_sensitive_label(str(arguments.get("label", ""))):
+        return True
+    if tool_name == "press_key":
+        key_val = str(arguments.get("key", "")).strip().lower().replace(" ", "")
+        if key_val in {"delete", "ctrl+enter"}:
+            return True
+    return False
 
 
 def _validate_argument_types(tool_name: str, arguments: dict[str, Any]) -> tuple[bool, str]:
@@ -285,5 +323,41 @@ def validate_tool_request(
 
     if tool_name == "web_search":
         return True, "Web search query is valid."
+
+    if tool_name == "move_cursor":
+        if arguments["x"] < 0 or arguments["y"] < 0:
+            return False, "Cursor coordinates must be non-negative integers."
+        return True, "Cursor coordinates are valid."
+
+    if tool_name == "click_screen":
+        if arguments["x"] < 0 or arguments["y"] < 0:
+            return False, "Click coordinates must be non-negative integers."
+        button = str(arguments.get("button", "left")).strip().lower()
+        if button not in {"left", "right"}:
+            return False, "Click button must be 'left' or 'right'."
+        return True, "Click parameters are valid."
+
+    if tool_name == "type_text":
+        if len(arguments["text"]) > MAX_TYPE_CHARS:
+            return False, f"Text exceeds {MAX_TYPE_CHARS}-character safety limit."
+        return True, "Typing text is valid."
+
+    if tool_name == "press_key":
+        ok_key, reason_key = is_allowed_key_name(arguments["key"])
+        if not ok_key:
+            return False, reason_key
+        return True, f"Allowed key '{reason_key}'."
+
+    if tool_name == "scroll_screen":
+        direction = str(arguments.get("direction", "down")).strip().lower()
+        if direction not in {"up", "down"}:
+            return False, "Scroll direction must be 'up' or 'down'."
+        amount = int(arguments.get("amount", 4))
+        if abs(amount) < 1 or abs(amount) > MAX_SCROLL_NOTCHES:
+            return False, f"Scroll amount must be between 1 and {MAX_SCROLL_NOTCHES}."
+        return True, "Scroll parameters are valid."
+
+    if tool_name == "read_active_window":
+        return True, "Active window inspection is valid."
 
     return False, f"Unhandled tool '{tool_name}'."

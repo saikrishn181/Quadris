@@ -34,10 +34,18 @@ class TestTools(unittest.TestCase):
                 "draft_email",
                 "scan_device_programs",
                 "web_search",
+                "move_cursor",
+                "click_screen",
+                "type_text",
+                "press_key",
+                "scroll_screen",
+                "read_active_window",
             },
         )
         self.assertIsNone(get_tool_spec("delete_file"))
         self.assertIsNone(get_tool_spec("run_terminal"))
+        self.assertIsNone(get_tool_spec("run_command"))
+        self.assertIsNone(get_tool_spec("shell"))
         self.assertEqual(set(get_default_handlers().keys()), names)
 
     def test_rule_command_matches_open_notepad_without_model(self) -> None:

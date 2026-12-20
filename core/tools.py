@@ -9,6 +9,15 @@ from typing import Any
 from computer.apps import open_application
 from computer.files import create_folder, create_note, search_files
 from computer.system_scan import scan_device_summary
+from computer.windows_control import (
+    DEFAULT_CHARS_PER_SECOND,
+    click_screen,
+    move_cursor_smooth,
+    press_key,
+    read_active_window,
+    scroll_screen,
+    type_text_human,
+)
 from core.memory import resolve_recipient_from_memory
 from core.multilingual import normalize_multilingual_command
 from computer.web import (
@@ -102,6 +111,60 @@ _APPROVED_TOOLS: list[dict[str, Any]] = [
         "parameters": {},
         "needs_confirmation": True,
     },
+    {
+        "name": "move_cursor",
+        "description": "Smoothly move the Windows desktop cursor to exact pixel coordinates (x, y).",
+        "parameters": {
+            "x": {"type": "integer", "required": True},
+            "y": {"type": "integer", "required": True},
+        },
+        "needs_confirmation": False,
+    },
+    {
+        "name": "click_screen",
+        "description": "Smoothly move the cursor to (x, y) and perform a left, right, or double click.",
+        "parameters": {
+            "x": {"type": "integer", "required": True},
+            "y": {"type": "integer", "required": True},
+            "button": {"type": "string", "required": False},
+            "double": {"type": "boolean", "required": False},
+            "label": {"type": "string", "required": False},
+        },
+        "needs_confirmation": False,
+    },
+    {
+        "name": "type_text",
+        "description": "Type text naturally char-by-char at fast human speed without overwriting clipboard.",
+        "parameters": {
+            "text": {"type": "string", "required": True},
+            "press_enter": {"type": "boolean", "required": False},
+            "chars_per_second": {"type": "integer", "required": False},
+        },
+        "needs_confirmation": False,
+    },
+    {
+        "name": "press_key",
+        "description": "Press an allowlisted keyboard key or safe shortcut (enter, tab, escape, ctrl+s).",
+        "parameters": {
+            "key": {"type": "string", "required": True},
+        },
+        "needs_confirmation": False,
+    },
+    {
+        "name": "scroll_screen",
+        "description": "Scroll the active window up or down by a safe number of notches.",
+        "parameters": {
+            "amount": {"type": "integer", "required": False},
+            "direction": {"type": "string", "required": False},
+        },
+        "needs_confirmation": False,
+    },
+    {
+        "name": "read_active_window",
+        "description": "Inspect the active window title, bounds, safe controls, and password field status.",
+        "parameters": {},
+        "needs_confirmation": False,
+    },
 ]
 
 
@@ -141,6 +204,24 @@ def get_default_handlers() -> dict[str, ToolHandler]:
         ),
         "scan_device_programs": lambda args, cfg: scan_device_summary(),
         "web_search": lambda args, cfg: web_search(args["query"]),
+        "move_cursor": lambda args, cfg: move_cursor_smooth(args["x"], args["y"]),
+        "click_screen": lambda args, cfg: click_screen(
+            args["x"],
+            args["y"],
+            button=args.get("button", "left"),
+            double=bool(args.get("double", False)),
+        ),
+        "type_text": lambda args, cfg: type_text_human(
+            args["text"],
+            press_enter=bool(args.get("press_enter", False)),
+            chars_per_second=float(args.get("chars_per_second", DEFAULT_CHARS_PER_SECOND)),
+        ),
+        "press_key": lambda args, cfg: press_key(args["key"]),
+        "scroll_screen": lambda args, cfg: scroll_screen(
+            amount=int(args.get("amount", 4)),
+            direction=args.get("direction", "down"),
+        ),
+        "read_active_window": lambda args, cfg: read_active_window(),
     }
 
 
@@ -303,6 +384,74 @@ def match_rule_command(
         re.IGNORECASE,
     ):
         return ToolRequest(name="scan_device_programs", arguments={})
+
+    if re.fullmatch(
+        r"(?:read|inspect|check)\s+(?:the\s+)?(?:screen|active\s+window|current\s+window)[.!?]*",
+        cleaned,
+        re.IGNORECASE,
+    ):
+        return ToolRequest(name="read_active_window", arguments={})
+
+    move_match = re.fullmatch(
+        r"(?:move\s+(?:the\s+)?cursor(?:\s+to)?|point\s+(?:at|to))\s+(\d+)[,\s]+(\d+)[.!?]*",
+        cleaned,
+        re.IGNORECASE,
+    )
+    if move_match:
+        return ToolRequest(
+            name="move_cursor",
+            arguments={"x": int(move_match.group(1)), "y": int(move_match.group(2))},
+        )
+
+    click_match = re.fullmatch(
+        r"(?P<double>double\s+)?(?P<btn>right\s+)?(?:click|tap)(?:\s+at)?\s+(?P<x>\d+)[,\s]+(?P<y>\d+)[.!?]*",
+        cleaned,
+        re.IGNORECASE,
+    )
+    if click_match:
+        btn = "right" if click_match.group("btn") else "left"
+        return ToolRequest(
+            name="click_screen",
+            arguments={
+                "x": int(click_match.group("x")),
+                "y": int(click_match.group("y")),
+                "button": btn,
+                "double": bool(click_match.group("double")),
+            },
+        )
+
+    scroll_match = re.fullmatch(
+        r"scroll\s+(?P<dir>up|down)(?:\s+(?P<amt>\d+))?[.!?]*",
+        cleaned,
+        re.IGNORECASE,
+    )
+    if scroll_match:
+        amt = int(scroll_match.group("amt")) if scroll_match.group("amt") else 4
+        return ToolRequest(
+            name="scroll_screen",
+            arguments={"direction": scroll_match.group("dir").lower(), "amount": max(1, min(20, amt))},
+        )
+
+    key_match = re.fullmatch(
+        r"press\s+(?:the\s+)?(?P<key>enter|return|tab|escape|esc|backspace|space|up|down|left|right|home|end|ctrl\+[a-z]|ctrl\+enter)[.!?]*",
+        cleaned,
+        re.IGNORECASE,
+    )
+    if key_match:
+        return ToolRequest(name="press_key", arguments={"key": key_match.group("key").lower()})
+
+    type_match = re.fullmatch(
+        r"type\s+(?P<text>.+?)(?P<enter>\s+and\s+press\s+enter)?$",
+        cleaned,
+        re.IGNORECASE,
+    )
+    if type_match:
+        typed_text = type_match.group("text").strip().strip("\"'")
+        if typed_text:
+            return ToolRequest(
+                name="type_text",
+                arguments={"text": typed_text, "press_enter": bool(type_match.group("enter"))},
+            )
 
     note_req = _match_note_command(cleaned)
     if note_req is not None:

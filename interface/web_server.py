@@ -53,6 +53,8 @@ ALLOWED_BRIDGE_METHODS = frozenset(
         "get_desktop_permissions_status",
         "accept_desktop_permissions",
         "open_windows_permission_settings",
+        "get_windows_control_status",
+        "run_windows_cursor_test",
     }
 )
 
