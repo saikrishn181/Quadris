@@ -7,6 +7,7 @@ from enum import Enum
 import json
 import os
 from pathlib import Path
+import sys
 import threading
 from typing import Any
 
@@ -57,7 +58,17 @@ from safety.permissions import verify_access_password
 from voice.recorder import PushToTalkRecorder, RecorderError
 from voice.speech_to_text import SpeechToTextEngine, TranscriptionResult
 
-WEB_DIR = Path(__file__).resolve().parent / "web"
+def _resolve_web_dir() -> Path:
+    """Locate frontend web assets both from source and inside a PyInstaller bundle."""
+    frozen_root = getattr(sys, "_MEIPASS", None)
+    if frozen_root:
+        bundled = Path(frozen_root) / "interface" / "web"
+        if bundled.is_dir():
+            return bundled
+    return Path(__file__).resolve().parent / "web"
+
+
+WEB_DIR = _resolve_web_dir()
 INDEX_HTML_PATH = WEB_DIR / "index.html"
 
 

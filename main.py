@@ -5,7 +5,9 @@ from __future__ import annotations
 import argparse
 from collections.abc import Sequence
 from dataclasses import dataclass
+import os
 from pathlib import Path
+import sys
 
 from config.settings import Settings, load_settings
 from core.ai_connector import create_connector
@@ -30,13 +32,41 @@ class QuadrisAppContext:
     bridge: QuadrisBridge
 
 
+def _ensure_stdio_streams() -> None:
+    """Redirect missing stdout/stderr streams in windowed frozen builds."""
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")
+
+
+def resolve_runtime_paths(
+    config_path: Path | None = DEFAULT_CONFIG_PATH,
+    db_path_override: Path | None = None,
+) -> tuple[Path | None, Path | None]:
+    """Use per-user LocalAppData storage when running from a frozen Windows executable."""
+    if not getattr(sys, "frozen", False):
+        return config_path, db_path_override
+
+    local_app_data = os.environ.get("LOCALAPPDATA", "").strip()
+    base_dir = (
+        Path(local_app_data) / "Quadris"
+        if local_app_data
+        else Path.home() / "AppData" / "Local" / "Quadris"
+    )
+    resolved_config = base_dir / "settings.json" if config_path == DEFAULT_CONFIG_PATH else config_path
+    resolved_db = db_path_override if db_path_override is not None else base_dir / "quadris.db"
+    return resolved_config, resolved_db
+
+
 def initialize_app(
     config_path: Path | None = DEFAULT_CONFIG_PATH,
     db_path_override: Path | None = None,
 ) -> QuadrisAppContext:
     """Load settings, initialize SQLite storage, and wire Brain, Voice, and QuadrisBridge."""
-    settings = load_settings(config_path)
-    db_path = db_path_override if db_path_override is not None else Path(settings.db_path)
+    resolved_config, resolved_db = resolve_runtime_paths(config_path, db_path_override)
+    settings = load_settings(resolved_config)
+    db_path = resolved_db if resolved_db is not None else Path(settings.db_path)
     initialize_database(db_path)
 
     action_log = ActionLog(db_path=db_path)
@@ -66,7 +96,7 @@ def initialize_app(
         action_log=action_log,
         recorder=recorder,
         stt_engine=stt_engine,
-        config_path=config_path,
+        config_path=resolved_config,
         db_path=db_path,
     )
     bridge_holder["bridge"] = bridge
@@ -103,6 +133,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Launch the Quadris application in desktop pywebview mode or --web browser mode."""
+    if getattr(sys, "frozen", False):
+        _ensure_stdio_streams()
     args = parse_args(argv)
     context = initialize_app()
     if args.web:
