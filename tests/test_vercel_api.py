@@ -325,3 +325,27 @@ class TestVercelAPI(unittest.TestCase):
         self.assertEqual(upgraded_step["result"]["action"], "type_text")
         self.assertGreater(len(upgraded_step["result"]["arguments"]["text"]), 200)
         self.assertIn("Purpose of Quadris", upgraded_step["result"]["arguments"]["text"])
+
+    def test_vercel_brief_gmail_draft_asks_details_then_composes(self) -> None:
+        """Verify brief holiday Gmail draft asks clarifying details first, then returns polished mail."""
+        _, q_res = handle_vercel_rpc(
+            "send_message",
+            ["Draft a Gmail about tomorrow is a holiday", [], {}],
+        )
+        self.assertTrue(q_res["result"]["ok"])
+        self.assertEqual(q_res["result"]["action_urls"], [])
+        self.assertIn("occasion or reason", q_res["result"]["reply"].lower())
+
+        history = [
+            {"role": "user", "content": "Draft a Gmail about tomorrow is a holiday"},
+            {"role": "assistant", "content": q_res["result"]["reply"]},
+        ]
+        _, draft_res = handle_vercel_rpc(
+            "send_message",
+            ["Sankranti festival, classes resume Monday, team@example.com, thanks Sai", history, {}],
+        )
+        self.assertTrue(draft_res["result"]["ok"])
+        self.assertTrue(draft_res["result"]["action_urls"][0].startswith("https://mail.google.com/mail/"))
+        self.assertIn("to=team%40example.com", draft_res["result"]["action_urls"][0])
+        self.assertIn("Sankranti festival", draft_res["result"]["reply"])
+        self.assertIn("I am writing to inform you", draft_res["result"]["reply"])

@@ -114,6 +114,7 @@ class TestAndroidProject(unittest.TestCase):
         self.assertIn("hasVisiblePasswordField", acc_kt)
         self.assertIn("takeScreenshotBase64", acc_kt)
         self.assertIn("hardwareBuffer.close()", acc_kt)
+        self.assertIn("typeTextHumanPaced", acc_kt)
         self.assertIn("screenshot_base64", overlay_kt)
         self.assertIn("Quadris-debug-apk", workflow_text)
         self.assertIn("gradle -p android assembleDebug", workflow_text)

@@ -22,6 +22,16 @@ from computer.web import (
 from config.settings import DEFAULT_CLOUD_MODEL, Settings, SettingsError, get_cloud_api_key
 from core.ai_connector import CloudConnector, ConnectorError, create_connector
 from core.brain import Brain
+from core.email_draft import (
+    build_email_composer_prompt,
+    build_email_detail_questions,
+    build_professional_email_draft,
+    detect_brief_email_draft_request,
+    extract_email_address,
+    is_email_draft_cancel,
+    is_email_draft_skip_details,
+    parse_ai_email_draft,
+)
 from core.memory import (
     extract_memory_facts,
     format_memory_context,
@@ -610,6 +620,113 @@ def handle_vercel_rpc(method: str, args: list[Any]) -> tuple[HTTPStatus, dict[st
 
         mobile_match = _extract_mobile_open_target(text, custom_apps)
         rule_req = match_rule_command(text, settings, memory_facts=all_facts)
+
+        prev_assistant = ""
+        prev_user = ""
+        for idx in range(len(history) - 1, -1, -1):
+            item = history[idx]
+            if not isinstance(item, dict):
+                continue
+            r = str(item.get("role", "")).lower()
+            if not prev_assistant and r == "assistant":
+                prev_assistant = str(item.get("content", ""))
+            elif prev_assistant and not prev_user and r == "user":
+                prev_user = str(item.get("content", ""))
+                break
+
+        if "please share a few quick details:" in prev_assistant.lower() and prev_user:
+            orig_brief = detect_brief_email_draft_request(prev_user) or {"topic": "", "recipient": ""}
+            if is_email_draft_cancel(text):
+                msg = "Cancelled the Gmail draft."
+                tool_events.append({"tool": "draft_email", "status": "cancelled", "detail": msg})
+                return HTTPStatus.OK, {
+                    "ok": True,
+                    "result": {
+                        "ok": True,
+                        "reply": msg,
+                        "action_urls": [],
+                        "tool_events": tool_events,
+                        "created_notes": [],
+                        "learned_facts": newly_learned,
+                        "usage": None,
+                    },
+                }
+            extracted_to = extract_email_address(text) or orig_brief.get("recipient", "")
+            if extracted_to and "@" not in extracted_to:
+                resolved_mem = resolve_recipient_from_memory(extracted_to, all_facts)
+                extracted_to = resolved_mem or ""
+            details_txt = "" if is_email_draft_skip_details(text) else text
+            subject, body = build_professional_email_draft(
+                topic=orig_brief.get("topic", ""),
+                details=details_txt,
+                recipient=extracted_to,
+            )
+            if settings.ai_provider == "cloud":
+                try:
+                    composer = create_connector(settings)
+                    ai_draft = composer.chat(
+                        [
+                            {
+                                "role": "system",
+                                "content": "Write a crisp, natural, professional email draft without copying the prompt verbatim.",
+                            },
+                            {
+                                "role": "user",
+                                "content": build_email_composer_prompt(
+                                    orig_brief.get("topic", ""), details_txt, extracted_to
+                                ),
+                            },
+                        ],
+                        [],
+                    )
+                    if ai_draft.text:
+                        subject, body = parse_ai_email_draft(ai_draft.text, subject)
+                except Exception:
+                    pass
+            gmail_url = build_email_draft_url(to=extracted_to, subject=subject, body=body, provider="gmail")
+            action_urls.append(gmail_url)
+            msg = f"Opened Gmail with your polished draft.\n\nSubject: {subject}\n\n{body}"
+            tool_events.append({"tool": "draft_email", "status": "ok", "detail": f"Drafted '{subject}'"})
+            return HTTPStatus.OK, {
+                "ok": True,
+                "result": {
+                    "ok": True,
+                    "reply": msg,
+                    "action_urls": action_urls,
+                    "tool_events": tool_events,
+                    "created_notes": [],
+                    "learned_facts": newly_learned,
+                    "usage": None,
+                },
+            }
+
+        brief_email = detect_brief_email_draft_request(text)
+        if brief_email is not None:
+            raw_rec = brief_email.get("recipient", "")
+            resolved_rec = raw_rec
+            if raw_rec and "@" not in raw_rec:
+                resolved_rec = resolve_recipient_from_memory(raw_rec, all_facts) or ""
+            topic_low = brief_email.get("topic", "").lower()
+            vague_topic = (
+                not topic_low
+                or any(k in topic_low for k in ("holiday", "leave", "closed", "meeting", "announcement"))
+                or not resolved_rec
+            )
+            if vague_topic:
+                questions = build_email_detail_questions(brief_email.get("topic", ""), raw_rec)
+                tool_events.append({"tool": "ask_email_details", "status": "ok", "detail": "Asked for missing email details."})
+                return HTTPStatus.OK, {
+                    "ok": True,
+                    "result": {
+                        "ok": True,
+                        "reply": questions,
+                        "action_urls": [],
+                        "tool_events": tool_events,
+                        "created_notes": [],
+                        "learned_facts": newly_learned,
+                        "usage": None,
+                    },
+                }
 
         save_routine_req = parse_save_routine_command(text)
         if save_routine_req is not None:

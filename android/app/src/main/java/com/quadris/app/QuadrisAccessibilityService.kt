@@ -659,10 +659,7 @@ class QuadrisAccessibilityService : AccessibilityService() {
             target
         }
         activeTarget.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-        val args = Bundle().apply {
-            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
-        }
-        var ok = activeTarget.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        var ok = typeTextHumanPaced(activeTarget, text)
         if (!ok) {
             ok = pasteWithClipboardRestore(activeTarget, text)
         }
@@ -673,10 +670,54 @@ class QuadrisAccessibilityService : AccessibilityService() {
             val submitted = submitInputOrPressEnter(activeTarget, text, rect)
             return JSONObject().put("ok", true).put(
                 "message",
-                if (submitted) "Typed and submitted text." else "Entered text into field."
+                if (submitted) "Typed and submitted text." else "Typed text naturally into field."
             )
         }
-        return JSONObject().put("ok", true).put("message", "Entered text into field.")
+        return JSONObject().put("ok", true).put("message", "Typed text naturally into field.")
+    }
+
+    private fun typeTextHumanPaced(target: AccessibilityNodeInfo, fullText: String): Boolean {
+        val total = fullText.length
+        if (total == 0) return false
+        val stepSize = when {
+            total <= 120 -> 1
+            total <= 320 -> 2
+            else -> 4
+        }
+        var end = 0
+        var firstAttempt = true
+        while (end < total) {
+            end = min(total, end + stepSize)
+            if (end < total && Character.isHighSurrogate(fullText[end - 1])) {
+                end = min(total, end + 1)
+            }
+            val partial = fullText.substring(0, end)
+            val bundle = Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, partial)
+            }
+            val ok = target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, bundle)
+            if (!ok) {
+                if (firstAttempt) return false
+                break
+            }
+            firstAttempt = false
+            if (end < total) {
+                val lastChar = partial[partial.length - 1]
+                val delayMs = when (lastChar) {
+                    '\n', '\r' -> 75L
+                    '.', '!', '?' -> 58L
+                    ',', ';', ':' -> 40L
+                    ' ' -> 20L
+                    else -> if (total <= 120) 28L else 22L
+                }
+                try {
+                    Thread.sleep(delayMs)
+                } catch (_: InterruptedException) {
+                    return true
+                }
+            }
+        }
+        return true
     }
 
     fun pressEnterOrSearch(queryHint: String = ""): Boolean {
