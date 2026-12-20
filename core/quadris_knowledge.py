@@ -17,7 +17,7 @@ QUADRIS_PIN_TO_PIN_SPEC = (
     "(auto, en-IN, te-IN, hi-IN), history limits, cloud request quota, and safety allowlists.\n"
     "  3. core/ai_connector.py: Replaceable AIConnector.chat(messages, tools) adapter supporting MockConnector "
     "(offline/rule mode), OllamaConnector (local PC LLM), and CloudConnector (NVIDIA NIM "
-    "nvidia/nemotron-3.5-lightning-30b-a3b and Google Gemini).\n"
+    "nemotron-3.5-super-vl-120b-a12b and Google Gemini).\n"
     "  4. core/brain.py, core/tools.py, core/multilingual.py, core/memory.py: Multilingual command normalization, "
     "rule bypass, tool execution loop (up to 5 steps), long-term cross-chat memory_facts, and recipient resolution.\n"
     "  5. safety/permissions.py & safety/action_log.py: Strict no-terminal/no-shell policy (the AI never gets raw "
