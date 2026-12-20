@@ -25,6 +25,7 @@ object AndroidDeviceControl {
     const val KEY_BAR_SCALE = "overlay_bar_scale_idx"
     const val KEY_FLOATING_BAR_ENABLED = "floating_bar_enabled"
     const val KEY_SPEECH_LANGUAGE = "speech_language"
+    const val KEY_VOICE_REPLY_ENABLED = "voice_reply_enabled"
 
     private val SENSITIVE_ACTION_WORDS = listOf(
         "pay",
@@ -131,6 +132,37 @@ object AndroidDeviceControl {
             .edit()
             .putString(KEY_SPEECH_LANGUAGE, clean)
             .apply()
+    }
+
+    fun isVoiceReplyEnabled(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_VOICE_REPLY_ENABLED, false)
+    }
+
+    fun setVoiceReplyEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_VOICE_REPLY_ENABLED, enabled)
+            .apply()
+    }
+
+    fun cleanTextForSpeech(rawText: String): String {
+        val stripped = rawText
+            .replace(Regex("https?://\\S+"), "link")
+            .replace(Regex("[*_`#]+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        return stripped.take(450)
+    }
+
+    fun resolveTtsLocaleTag(text: String, speechMode: String): String {
+        if (Regex("[\\u0C00-\\u0C7F]").containsMatchIn(text)) return "te-IN"
+        if (Regex("[\\u0900-\\u097F]").containsMatchIn(text)) return "hi-IN"
+        return when (speechMode.trim().lowercase()) {
+            "te-in", "te" -> "te-IN"
+            "hi-in", "hi" -> "hi-IN"
+            else -> "en-IN"
+        }
     }
 
     fun queryLauncherApps(context: Context): List<Pair<String, String>> {

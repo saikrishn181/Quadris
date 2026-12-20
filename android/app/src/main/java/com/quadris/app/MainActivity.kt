@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.speech.tts.TextToSpeech
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
@@ -18,11 +19,15 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
 
 class MainActivity : Activity() {
 
     private lateinit var webView: WebView
     private var pendingWebPermission: PermissionRequest? = null
+    private var ttsEngine: TextToSpeech? = null
+    @Volatile
+    private var ttsReady: Boolean = false
 
     companion object {
         private const val LOCAL_ASSET_URL = "file:///android_asset/index.html"
@@ -86,6 +91,21 @@ class MainActivity : Activity() {
 
         val initialUrl = AndroidDeviceControl.getSavedServerUrl(this).ifEmpty { LOCAL_ASSET_URL }
         webView.loadUrl(initialUrl)
+
+        ttsEngine = TextToSpeech(this) { status ->
+            ttsReady = status == TextToSpeech.SUCCESS
+        }
+    }
+
+    override fun onDestroy() {
+        try {
+            ttsEngine?.stop()
+            ttsEngine?.shutdown()
+        } catch (_: Exception) {
+        }
+        ttsEngine = null
+        ttsReady = false
+        super.onDestroy()
     }
 
     override fun onRequestPermissionsResult(
@@ -221,6 +241,7 @@ class MainActivity : Activity() {
                 .put("accessibilityEnabled", QuadrisAccessibilityService.isReady())
                 .put("overlayRunning", QuadrisOverlayService.isRunning)
                 .put("wakeEnabled", AndroidDeviceControl.isWakeWordEnabled(this@MainActivity))
+                .put("voiceReplyEnabled", AndroidDeviceControl.isVoiceReplyEnabled(this@MainActivity))
                 .put("unlocked", AndroidDeviceControl.isDeviceUnlocked(this@MainActivity))
                 .put("androidApi", Build.VERSION.SDK_INT)
                 .toString()
@@ -319,6 +340,56 @@ class MainActivity : Activity() {
             val clean = mode.trim().ifEmpty { "auto" }
             AndroidDeviceControl.setSpeechLanguage(this@MainActivity, clean)
             return JSONObject().put("ok", true).put("speechLanguage", clean).toString()
+        }
+
+        @JavascriptInterface
+        fun isVoiceReplyEnabled(): Boolean {
+            return AndroidDeviceControl.isVoiceReplyEnabled(this@MainActivity)
+        }
+
+        @JavascriptInterface
+        fun setVoiceReplyEnabled(enabled: Boolean): String {
+            AndroidDeviceControl.setVoiceReplyEnabled(this@MainActivity, enabled)
+            if (!enabled) {
+                try {
+                    ttsEngine?.stop()
+                } catch (_: Exception) {
+                }
+            }
+            return JSONObject().put("ok", true).put("voiceReplyEnabled", enabled).toString()
+        }
+
+        @JavascriptInterface
+        fun speakText(rawText: String, mode: String): String {
+            val clean = AndroidDeviceControl.cleanTextForSpeech(rawText)
+            if (clean.isEmpty()) {
+                return JSONObject().put("ok", false).put("error", "Nothing to speak.").toString()
+            }
+            val engine = ttsEngine
+            if (engine == null || !ttsReady) {
+                return JSONObject().put("ok", false).put("error", "Voice engine is initializing.").toString()
+            }
+            val langTag = AndroidDeviceControl.resolveTtsLocaleTag(
+                clean,
+                mode.ifBlank { AndroidDeviceControl.getSpeechLanguage(this@MainActivity) }
+            )
+            return try {
+                engine.language = Locale.forLanguageTag(langTag)
+                engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "quadris_main_${System.currentTimeMillis()}")
+                JSONObject().put("ok", true).put("locale", langTag).toString()
+            } catch (exc: Exception) {
+                JSONObject().put("ok", false).put("error", exc.message ?: "Speech output failed.").toString()
+            }
+        }
+
+        @JavascriptInterface
+        fun stopSpeaking(): String {
+            return try {
+                ttsEngine?.stop()
+                JSONObject().put("ok", true).toString()
+            } catch (exc: Exception) {
+                JSONObject().put("ok", false).put("error", exc.message ?: "Could not stop speech.").toString()
+            }
         }
 
         @JavascriptInterface

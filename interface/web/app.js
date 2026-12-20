@@ -16,6 +16,7 @@
   const topMoreBtn = document.getElementById("top-more-btn");
   const topMoreMenu = document.getElementById("top-more-menu");
   const saveHistoryToggle = document.getElementById("save-history-toggle");
+  const voiceReplyToggle = document.getElementById("voice-reply-toggle");
   const stepsBtn = document.getElementById("steps-btn");
   const logsToggleBtn = document.getElementById("logs-toggle-btn");
   const logsCloseBtn = document.getElementById("logs-close-btn");
@@ -88,6 +89,7 @@
   const deviceAllowBtn = document.getElementById("device-allow-btn");
   const deviceSkipBtn = document.getElementById("device-skip-btn");
   const setSaveHistory = document.getElementById("set-save-history");
+  const setVoiceReply = document.getElementById("set-voice-reply");
   const setCloudLimit = document.getElementById("set-cloud-limit");
   const setHistoryLimit = document.getElementById("set-history-limit");
   const syncNowBtn = document.getElementById("sync-now-btn");
@@ -107,7 +109,87 @@
   let localConfirmCounter = 0;
   let sessionSupabaseKey = "";
   let supabaseConfiguredOnServer = false;
+  const VOICE_REPLY_STORAGE_KEY = "quadris_voice_reply_enabled_v1";
+  let voiceReplyEnabled = false;
+  try {
+    voiceReplyEnabled = localStorage.getItem(VOICE_REPLY_STORAGE_KEY) === "true";
+  } catch (_) {}
   const localPendingConfirms = new Map();
+
+  function cleanTextForSpeechJs(rawText) {
+    return String(rawText || "")
+      .replace(/https?:\/\/\S+/g, "link")
+      .replace(/[*_`#]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 450);
+  }
+
+  function resolveSpeechLocaleForTextJs(text, mode) {
+    if (/[\u0C00-\u0C7F]/.test(text)) return "te-IN";
+    if (/[\u0900-\u097F]/.test(text)) return "hi-IN";
+    const m = String(mode || "auto").trim().toLowerCase();
+    if (m === "te-in" || m === "te") return "te-IN";
+    if (m === "hi-in" || m === "hi") return "hi-IN";
+    return "en-IN";
+  }
+
+  function createTalkBackSpeaker() {
+    function stop() {
+      if (hasAndroidBridge() && typeof window.QuadrisAndroid.stopSpeaking === "function") {
+        try {
+          window.QuadrisAndroid.stopSpeaking();
+        } catch (_) {}
+      }
+      if (typeof window.speechSynthesis !== "undefined" && window.speechSynthesis) {
+        try {
+          window.speechSynthesis.cancel();
+        } catch (_) {}
+      }
+    }
+
+    function speak(rawText) {
+      if (!voiceReplyEnabled) return;
+      const clean = cleanTextForSpeechJs(rawText);
+      if (!clean) return;
+      const mode = (setSpeechLanguage && setSpeechLanguage.value) || "auto";
+      if (hasAndroidBridge() && typeof window.QuadrisAndroid.speakText === "function") {
+        try {
+          const res = parseAndroidJson(window.QuadrisAndroid.speakText(clean, mode));
+          if (res && res.ok) return;
+        } catch (_) {}
+      }
+      if (typeof window.speechSynthesis === "undefined" || typeof window.SpeechSynthesisUtterance === "undefined") {
+        return;
+      }
+      try {
+        window.speechSynthesis.cancel();
+        const utter = new window.SpeechSynthesisUtterance(clean);
+        utter.lang = resolveSpeechLocaleForTextJs(clean, mode);
+        utter.rate = 1.0;
+        window.speechSynthesis.speak(utter);
+      } catch (_) {}
+    }
+
+    function setEnabled(enabled) {
+      voiceReplyEnabled = Boolean(enabled);
+      try {
+        localStorage.setItem(VOICE_REPLY_STORAGE_KEY, voiceReplyEnabled ? "true" : "false");
+      } catch (_) {}
+      if (voiceReplyToggle) voiceReplyToggle.checked = voiceReplyEnabled;
+      if (setVoiceReply) setVoiceReply.checked = voiceReplyEnabled;
+      if (hasAndroidBridge() && typeof window.QuadrisAndroid.setVoiceReplyEnabled === "function") {
+        try {
+          window.QuadrisAndroid.setVoiceReplyEnabled(voiceReplyEnabled);
+        } catch (_) {}
+      }
+      if (!voiceReplyEnabled) stop();
+    }
+
+    return { speak, stop, setEnabled };
+  }
+
+  const talkBack = createTalkBackSpeaker();
 
   function askLocalConfirm(summary) {
     return new Promise((resolve) => {
@@ -2897,9 +2979,16 @@
       case "busy":
         setBusy(Boolean(event.busy));
         break;
-      case "chat_message":
-        appendMessage(event.sender || "Quadris", event.text || "", Boolean(event.is_error));
+      case "chat_message": {
+        const sender = event.sender || "Quadris";
+        const msgText = event.text || "";
+        const isErr = Boolean(event.is_error);
+        appendMessage(sender, msgText, isErr);
+        if (sender !== "You" && !isErr && msgText.trim()) {
+          talkBack.speak(msgText);
+        }
         break;
+      }
       case "action_log":
         renderActionLog(event.entries || []);
         break;
@@ -3002,6 +3091,7 @@
 
   lockBtn.addEventListener("click", async () => {
     closeTopMenu();
+    talkBack.stop();
     try {
       await api().lock_app();
     } catch (_) {
@@ -3034,6 +3124,7 @@
   });
 
   micBtn.addEventListener("click", async () => {
+    talkBack.stop();
     try {
       await api().toggle_microphone();
     } catch (err) {
@@ -3048,6 +3139,7 @@
   }
 
   stopBtn.addEventListener("click", async () => {
+    talkBack.stop();
     activeConfirmId = null;
     confirmModal.classList.add("hidden");
     try {
@@ -3066,6 +3158,23 @@
       await api().set_save_history(saveHistoryToggle.checked);
     } catch (_) {}
   });
+
+  if (voiceReplyToggle) {
+    voiceReplyToggle.checked = voiceReplyEnabled;
+    voiceReplyToggle.addEventListener("change", () => {
+      talkBack.setEnabled(voiceReplyToggle.checked);
+      if (voiceReplyToggle.checked) {
+        talkBack.speak("Voice talk-back is enabled.");
+      }
+    });
+  }
+
+  if (setVoiceReply) {
+    setVoiceReply.checked = voiceReplyEnabled;
+    setVoiceReply.addEventListener("change", () => {
+      talkBack.setEnabled(setVoiceReply.checked);
+    });
+  }
 
   let activeHistorySessionId = null;
 
@@ -3464,11 +3573,17 @@
     const status = parseAndroidJson(window.QuadrisAndroid.getDeviceControlStatus());
     if (!status || !status.ok) return;
     browserMedia.setWakeEnabledState(Boolean(status.wakeEnabled));
+    if (typeof status.voiceReplyEnabled === "boolean") {
+      voiceReplyEnabled = status.voiceReplyEnabled;
+      if (voiceReplyToggle) voiceReplyToggle.checked = voiceReplyEnabled;
+      if (setVoiceReply) setVoiceReply.checked = voiceReplyEnabled;
+    }
     androidControlStatus.textContent =
       `Display Over Apps: ${status.overlayGranted ? "Allowed" : "Needs Permission"}\n` +
       `Cursor Accessibility: ${status.accessibilityEnabled ? "Enabled" : "Off"}\n` +
       `Floating Bottom Bar: ${status.overlayRunning ? "Running" : "Stopped"}\n` +
-      `Wake Word 'Quadris': ${status.wakeEnabled ? "On" : "Off"}`;
+      `Wake Word 'Quadris': ${status.wakeEnabled ? "On" : "Off"}\n` +
+      `Voice Talk-Back: ${voiceReplyEnabled ? "On" : "Off"}`;
   }
 
   function populateSettingsForm(data) {
@@ -3520,6 +3635,8 @@
     }
     refreshDeviceSummaryBox();
     setSaveHistory.checked = Boolean(data.save_history_enabled);
+    if (setVoiceReply) setVoiceReply.checked = voiceReplyEnabled;
+    if (voiceReplyToggle) voiceReplyToggle.checked = voiceReplyEnabled;
     setSettingsFeedback("", null);
     updateProviderFieldsVisibility();
   }
@@ -3795,6 +3912,9 @@
             return;
           }
         }
+      }
+      if (setVoiceReply) {
+        talkBack.setEnabled(setVoiceReply.checked);
       }
       if (setCloudApiKey) setCloudApiKey.value = "";
       if (setSupabaseKey) setSupabaseKey.value = "";

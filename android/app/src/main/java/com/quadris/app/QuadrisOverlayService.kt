@@ -23,6 +23,7 @@ import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
 import android.text.InputType
 import android.view.Gravity
 import android.view.MotionEvent
@@ -36,6 +37,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -100,6 +102,9 @@ class QuadrisOverlayService : Service() {
     private val overlayChatHistory = JSONArray()
 
     private var speechRecognizer: SpeechRecognizer? = null
+    private var ttsEngine: TextToSpeech? = null
+    @Volatile
+    private var ttsReady = false
     private var isManualListening = false
     private var isWakeListening = false
     private var awaitingWakeCommand = false
@@ -154,6 +159,9 @@ class QuadrisOverlayService : Service() {
         isRunning = true
         instance = this
         startServiceForeground()
+        ttsEngine = TextToSpeech(this) { status ->
+            ttsReady = status == TextToSpeech.SUCCESS
+        }
         if (Settings.canDrawOverlays(this)) {
             setupOverlayBar()
             syncWakeFromPrefs()
@@ -216,6 +224,13 @@ class QuadrisOverlayService : Service() {
         mainHandler.removeCallbacks(restartWakeRunnable)
         mainHandler.post {
             stopRecognizer()
+            stopSpeaking()
+            try {
+                ttsEngine?.shutdown()
+            } catch (_: Exception) {
+            }
+            ttsEngine = null
+            ttsReady = false
             removeOverlayBar()
         }
         workerExecutor.shutdownNow()
@@ -728,7 +743,33 @@ class QuadrisOverlayService : Service() {
 
     private var replyDismissToken: Int = 0
 
+    private fun stopSpeaking() {
+        try {
+            ttsEngine?.stop()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun speakIfEnabled(text: String) {
+        if (!AndroidDeviceControl.isVoiceReplyEnabled(this)) return
+        val engine = ttsEngine
+        if (engine == null || !ttsReady) return
+        val trimmed = text.trim()
+        if (trimmed.isEmpty() || trimmed == "Thinking..." || trimmed == "Working..." || trimmed.startsWith("Listening")) {
+            return
+        }
+        val clean = AndroidDeviceControl.cleanTextForSpeech(trimmed)
+        if (clean.isEmpty()) return
+        val langTag = AndroidDeviceControl.resolveTtsLocaleTag(clean, AndroidDeviceControl.getSpeechLanguage(this))
+        try {
+            engine.language = Locale.forLanguageTag(langTag)
+            engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "quadris_overlay_${System.currentTimeMillis()}")
+        } catch (_: Exception) {
+        }
+    }
+
     private fun showStatus(text: String, autoHide: Boolean) {
+        speakIfEnabled(text)
         mainHandler.post {
             if (appInForeground || collapsedButton?.visibility == View.VISIBLE) {
                 return@post
@@ -832,6 +873,7 @@ class QuadrisOverlayService : Service() {
             return
         }
         stopRecognizer()
+        stopSpeaking()
         mainHandler.removeCallbacks(restartWakeRunnable)
         isManualListening = true
         isWakeListening = false
@@ -1029,6 +1071,7 @@ class QuadrisOverlayService : Service() {
         toggleSettingsMenu(false)
         commandInput?.setText("")
         stopRecognizer()
+        stopSpeaking()
         mainHandler.removeCallbacks(restartWakeRunnable)
 
         if (!AndroidDeviceControl.isDeviceUnlocked(this)) {

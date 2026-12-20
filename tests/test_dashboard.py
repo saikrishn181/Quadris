@@ -122,6 +122,10 @@ class TestDashboard(unittest.TestCase):
         self.assertIn("resolveRetryCommandJs", js_text)
         self.assertIn("answerQuadrisQuestionOfflineJs", js_text)
         self.assertIn("isMultiStepAndroidTaskJs", js_text)
+        self.assertIn("voice-reply-toggle", html_text)
+        self.assertIn("set-voice-reply", html_text)
+        self.assertIn("createTalkBackSpeaker", js_text)
+        self.assertIn("speechSynthesis", js_text)
         self.assertIn("SpeechRecognition", js_text)
         self.assertIn("sha256Hex", js_text)
         self.assertNotIn("<!--", html_text)
@@ -130,7 +134,6 @@ class TestDashboard(unittest.TestCase):
         self.assertNotIn("connect-src 'none'", html_text)
         self.assertIn("connect-src 'self' http://localhost:* http://127.0.0.1:*", html_text)
         self.assertNotIn("vrhs.sai.ai.2026-2027", js_text)
-        self.assertNotIn("speechSynthesis", js_text)
         self.assertNotIn("browser_speak", js_text)
         self.assertNotIn("https://", html_text)
 
