@@ -125,6 +125,27 @@ def initialize_database(db_path: Path) -> None:
                 )
                 """
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS routines (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    steps_json TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS reminders (
+                    id TEXT PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    due_at TEXT NOT NULL,
+                    done INTEGER NOT NULL DEFAULT 0,
+                    updated_at TEXT NOT NULL
+                )
+                """
+            )
 
 
 def save_conversation_message(
@@ -629,3 +650,125 @@ def reset_cloud_usage(db_path: Path) -> dict[str, int | None]:
                 (now,),
             )
     return fetch_cloud_usage(db_path)
+
+
+def upsert_routine(db_path: Path, routine: dict[str, Any]) -> dict[str, Any]:
+    """Insert or update a named quick routine in SQLite."""
+    initialize_database(db_path)
+    rid = str(routine.get("id") or "").strip()
+    name = str(routine.get("name") or "").strip()
+    steps = [str(s).strip() for s in (routine.get("steps") or []) if str(s).strip()][:12]
+    if not rid or not name or not steps:
+        raise ValueError("Routine requires id, name, and at least one step.")
+    updated_at = str(routine.get("updated_at") or _now_utc())
+    _assert_no_forbidden_data(steps, "routines")
+    with closing(get_connection(db_path)) as conn:
+        with conn:
+            conn.execute(
+                """
+                INSERT INTO routines (id, name, steps_json, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    name = excluded.name,
+                    steps_json = excluded.steps_json,
+                    updated_at = excluded.updated_at
+                """,
+                (rid, name, json.dumps(steps), updated_at),
+            )
+    return {"id": rid, "name": name, "steps": steps, "updated_at": updated_at}
+
+
+def list_routines(db_path: Path) -> list[dict[str, Any]]:
+    """Return all saved quick routines ordered by name."""
+    initialize_database(db_path)
+    with closing(get_connection(db_path)) as conn:
+        rows = conn.execute(
+            "SELECT id, name, steps_json, updated_at FROM routines ORDER BY name COLLATE NOCASE ASC"
+        ).fetchall()
+    return [
+        {
+            "id": row["id"],
+            "name": row["name"],
+            "steps": json.loads(row["steps_json"]),
+            "updated_at": row["updated_at"],
+        }
+        for row in rows
+    ]
+
+
+def delete_routine(db_path: Path, routine_id: str) -> bool:
+    """Delete a saved routine by ID."""
+    initialize_database(db_path)
+    with closing(get_connection(db_path)) as conn:
+        with conn:
+            cursor = conn.execute("DELETE FROM routines WHERE id = ?", (routine_id,))
+            return cursor.rowcount > 0
+
+
+def upsert_reminder(db_path: Path, reminder: dict[str, Any]) -> dict[str, Any]:
+    """Insert or update a scheduled reminder in SQLite."""
+    initialize_database(db_path)
+    rid = str(reminder.get("id") or "").strip()
+    title = str(reminder.get("title") or "").strip()
+    due_at = str(reminder.get("due_at") or "").strip()
+    if not rid or not title or not due_at:
+        raise ValueError("Reminder requires id, title, and due_at.")
+    done = 1 if bool(reminder.get("done", False)) else 0
+    updated_at = str(reminder.get("updated_at") or _now_utc())
+    _assert_no_forbidden_data(title, "reminders")
+    with closing(get_connection(db_path)) as conn:
+        with conn:
+            conn.execute(
+                """
+                INSERT INTO reminders (id, title, due_at, done, updated_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    title = excluded.title,
+                    due_at = excluded.due_at,
+                    done = excluded.done,
+                    updated_at = excluded.updated_at
+                """,
+                (rid, title, due_at, done, updated_at),
+            )
+    return {"id": rid, "title": title, "due_at": due_at, "done": bool(done), "updated_at": updated_at}
+
+
+def list_reminders(db_path: Path) -> list[dict[str, Any]]:
+    """Return all saved reminders ordered by due time ascending."""
+    initialize_database(db_path)
+    with closing(get_connection(db_path)) as conn:
+        rows = conn.execute(
+            "SELECT id, title, due_at, done, updated_at FROM reminders ORDER BY done ASC, due_at ASC"
+        ).fetchall()
+    return [
+        {
+            "id": row["id"],
+            "title": row["title"],
+            "due_at": row["due_at"],
+            "done": bool(row["done"]),
+            "updated_at": row["updated_at"],
+        }
+        for row in rows
+    ]
+
+
+def mark_reminder_done(db_path: Path, reminder_id: str, done: bool = True) -> bool:
+    """Update done status for a reminder."""
+    initialize_database(db_path)
+    now = _now_utc()
+    with closing(get_connection(db_path)) as conn:
+        with conn:
+            cursor = conn.execute(
+                "UPDATE reminders SET done = ?, updated_at = ? WHERE id = ?",
+                (1 if done else 0, now, reminder_id),
+            )
+            return cursor.rowcount > 0
+
+
+def delete_reminder(db_path: Path, reminder_id: str) -> bool:
+    """Delete a saved reminder by ID."""
+    initialize_database(db_path)
+    with closing(get_connection(db_path)) as conn:
+        with conn:
+            cursor = conn.execute("DELETE FROM reminders WHERE id = ?", (reminder_id,))
+            return cursor.rowcount > 0

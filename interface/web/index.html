@@ -76,6 +76,7 @@
           <button id="new-chat-btn" class="menu-item-btn" type="button" role="menuitem" title="Start a new chat">+ New Chat</button>
           <button id="steps-btn" class="menu-item-btn" type="button" role="menuitem" title="View calculated steps">Steps (0)</button>
           <button id="view-history-btn" class="menu-item-btn" type="button" role="menuitem">History</button>
+          <button id="routines-btn" class="menu-item-btn" type="button" role="menuitem">Routines &amp; Reminders</button>
           <button id="logs-toggle-btn" class="menu-item-btn logs-toggle-btn" type="button" role="menuitem">Activity</button>
           <button id="devices-btn" class="menu-item-btn" type="button" role="menuitem">Devices</button>
           <a id="download-app-btn" class="menu-item-btn" href="/download" role="menuitem" title="Download Android APK">App Download</a>
@@ -171,6 +172,40 @@
       </div>
       <div id="steps-summary" class="device-summary-box">No task run yet.</div>
       <div id="steps-list" class="history-list"></div>
+    </div>
+  </div>
+
+  <div id="routines-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="routines-title">
+    <div class="modal-sheet modal-wide surface-card">
+      <div class="modal-header">
+        <h3 id="routines-title">Routines &amp; Reminders</h3>
+        <div class="test-row">
+          <button id="notif-perm-btn" class="outline-btn mini-btn" type="button">Allow Alerts</button>
+          <button id="routines-close-btn" class="outline-btn" type="button">Close</button>
+        </div>
+      </div>
+      <div class="history-memory-header">Quick Routines</div>
+      <form id="routine-add-form" class="settings-form">
+        <div class="form-grid">
+          <input id="routine-name-input" type="text" placeholder="Name (e.g. Morning)" autocomplete="off" required />
+          <input id="routine-steps-input" type="text" placeholder="Steps separated by ; (e.g. open youtube; open gmail)" autocomplete="off" required />
+        </div>
+        <div class="test-row">
+          <button class="primary-btn mini-btn" type="submit">Save Routine</button>
+        </div>
+      </form>
+      <div id="routines-list" class="history-list"></div>
+      <div class="history-memory-header">Scheduled Reminders</div>
+      <form id="reminder-add-form" class="settings-form">
+        <div class="form-grid">
+          <input id="reminder-title-input" type="text" placeholder="Reminder text" autocomplete="off" required />
+          <input id="reminder-due-input" type="datetime-local" required />
+        </div>
+        <div class="test-row">
+          <button class="primary-btn mini-btn" type="submit">Add Reminder</button>
+        </div>
+      </form>
+      <div id="reminders-list" class="history-list"></div>
     </div>
   </div>
 
@@ -383,6 +418,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=36"></script>
+  <script src="app.js?v=37"></script>
 </body>
 </html>

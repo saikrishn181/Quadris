@@ -393,6 +393,16 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun showNotification(title: String, body: String): String {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIF_REQ_CODE)
+            }
+            return AndroidDeviceControl.showLocalNotification(this@MainActivity, title, body).toString()
+        }
+
+        @JavascriptInterface
         fun runMobileTask(rawGoal: String): String {
             val goal = rawGoal.trim()
             if (goal.isEmpty()) {

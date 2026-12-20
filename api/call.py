@@ -33,6 +33,13 @@ from core.quadris_knowledge import (
     is_retry_command,
     resolve_retry_command,
 )
+from core.routines import (
+    find_routine_by_name,
+    parse_list_command,
+    parse_reminder_command,
+    parse_run_routine_command,
+    parse_save_routine_command,
+)
 from core.tools import get_tool_spec, match_rule_command
 from database.supabase_sync import (
     SupabaseSyncError,
@@ -562,6 +569,98 @@ def handle_vercel_rpc(method: str, args: list[Any]) -> tuple[HTTPStatus, dict[st
 
         mobile_match = _extract_mobile_open_target(text, custom_apps)
         rule_req = match_rule_command(text, settings, memory_facts=all_facts)
+
+        save_routine_req = parse_save_routine_command(text)
+        if save_routine_req is not None:
+            steps_txt = ", ".join(save_routine_req["steps"])
+            msg = f"Saved routine '{save_routine_req['name']}' ({len(save_routine_req['steps'])} step(s)): {steps_txt}"
+            tool_events.append({"tool": "save_routine", "status": "ok", "detail": msg})
+            return HTTPStatus.OK, {
+                "ok": True,
+                "result": {
+                    "ok": True,
+                    "reply": msg,
+                    "action_urls": [],
+                    "tool_events": tool_events,
+                    "created_notes": [],
+                    "routine_saved": save_routine_req,
+                    "learned_facts": newly_learned,
+                    "usage": None,
+                },
+            }
+
+        reminder_req = parse_reminder_command(text)
+        if reminder_req is not None:
+            due_short = str(reminder_req["due_at"])[:16].replace("T", " ")
+            msg = f"Reminder set: '{reminder_req['title']}' at {due_short}."
+            tool_events.append({"tool": "create_reminder", "status": "ok", "detail": msg})
+            return HTTPStatus.OK, {
+                "ok": True,
+                "result": {
+                    "ok": True,
+                    "reply": msg,
+                    "action_urls": [],
+                    "tool_events": tool_events,
+                    "created_notes": [],
+                    "created_reminder": reminder_req,
+                    "learned_facts": newly_learned,
+                    "usage": None,
+                },
+            }
+
+        run_routine_name = parse_run_routine_command(text)
+        if run_routine_name is not None:
+            known_routines = settings_payload.get("routines") if isinstance(settings_payload.get("routines"), list) else []
+            found_routine = find_routine_by_name(known_routines, run_routine_name)
+            if found_routine is None:
+                msg = f"No saved routine matched '{run_routine_name}'."
+                tool_events.append({"tool": "run_routine", "status": "error", "detail": msg})
+                return HTTPStatus.OK, {
+                    "ok": True,
+                    "result": {
+                        "ok": True,
+                        "reply": msg,
+                        "action_urls": [],
+                        "tool_events": tool_events,
+                        "created_notes": [],
+                        "learned_facts": newly_learned,
+                        "usage": None,
+                    },
+                }
+            steps = list(found_routine.get("steps") or [])
+            msg = f"Running routine '{found_routine['name']}' ({len(steps)} step(s))."
+            tool_events.append({"tool": "run_routine", "status": "ok", "detail": msg})
+            return HTTPStatus.OK, {
+                "ok": True,
+                "result": {
+                    "ok": True,
+                    "reply": msg,
+                    "action_urls": [],
+                    "tool_events": tool_events,
+                    "created_notes": [],
+                    "run_routine_steps": steps,
+                    "run_routine_name": str(found_routine["name"]),
+                    "learned_facts": newly_learned,
+                    "usage": None,
+                },
+            }
+
+        list_kind = parse_list_command(text)
+        if list_kind is not None:
+            msg = "Open Menu -> Routines to view and manage your saved routines and reminders."
+            return HTTPStatus.OK, {
+                "ok": True,
+                "result": {
+                    "ok": True,
+                    "reply": msg,
+                    "action_urls": [],
+                    "tool_events": [],
+                    "created_notes": [],
+                    "open_modal": "routines",
+                    "learned_facts": newly_learned,
+                    "usage": None,
+                },
+            }
 
         if rule_req is not None and rule_req.name == "scan_device_programs":
             msg = (

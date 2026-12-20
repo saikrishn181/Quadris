@@ -101,6 +101,8 @@ class TestAndroidProject(unittest.TestCase):
         self.assertIn("speakText", main_kt)
         self.assertIn("stopSpeaking", main_kt)
         self.assertIn("setVoiceReplyEnabled", main_kt)
+        self.assertIn("showNotification", main_kt)
+        self.assertIn("showLocalNotification", control_kt)
         self.assertIn("TextToSpeech", overlay_kt)
         self.assertIn("speakIfEnabled", overlay_kt)
         self.assertIn("ACTION_RUN_TASK", overlay_kt)

@@ -43,6 +43,13 @@ ALLOWED_BRIDGE_METHODS = frozenset(
         "test_connection",
         "save_settings_form",
         "sync_with_cloud",
+        "list_routines",
+        "save_routine",
+        "delete_routine",
+        "list_reminders",
+        "add_reminder",
+        "complete_reminder",
+        "delete_reminder",
     }
 )
 

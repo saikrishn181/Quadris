@@ -24,6 +24,7 @@
   const devicesBtn = document.getElementById("devices-btn");
   const newChatBtn = document.getElementById("new-chat-btn");
   const viewHistoryBtn = document.getElementById("view-history-btn");
+  const routinesBtn = document.getElementById("routines-btn");
   const deleteHistoryBtn = document.getElementById("delete-history-btn");
   const downloadAppBtn = document.getElementById("download-app-btn");
   const settingsBtn = document.getElementById("settings-btn");
@@ -57,6 +58,18 @@
   const stepsSummary = document.getElementById("steps-summary");
   const stepsList = document.getElementById("steps-list");
   const stepsCloseBtn = document.getElementById("steps-close-btn");
+
+  const routinesModal = document.getElementById("routines-modal");
+  const routinesCloseBtn = document.getElementById("routines-close-btn");
+  const notifPermBtn = document.getElementById("notif-perm-btn");
+  const routineAddForm = document.getElementById("routine-add-form");
+  const routineNameInput = document.getElementById("routine-name-input");
+  const routineStepsInput = document.getElementById("routine-steps-input");
+  const routinesList = document.getElementById("routines-list");
+  const reminderAddForm = document.getElementById("reminder-add-form");
+  const reminderTitleInput = document.getElementById("reminder-title-input");
+  const reminderDueInput = document.getElementById("reminder-due-input");
+  const remindersList = document.getElementById("reminders-list");
 
   const settingsModal = document.getElementById("settings-modal");
   const settingsForm = document.getElementById("settings-form");
@@ -251,6 +264,86 @@
     return /^(?:please\s+|can\s+you\s+)?(?:(?:open|launch|start)\s+.+?\s+(?:and|then)\s+(?:create|write|make|type|click|tap|press|scroll|swipe|open|edit|save)|(?:click|tap|press|type|scroll|swipe|move\s+cursor)\b)/i.test(
       cleaned
     );
+  }
+
+  function parseSaveRoutineJs(rawText) {
+    const cleaned = String(rawText || "").trim().replace(/^(?:hey\s+(?:quadris|qadris)|quadris|qadris|please|bro)\b[\s,:-]*/i, "");
+    const m = cleaned.match(/^(?:save|create|add|make)\s+(?:a\s+)?(?:quick\s+)?routine\s+(?:called\s+|named\s+)?([a-z0-9 _-]{2,40}?)\s*[:=-]\s*(.+)$/i);
+    if (!m) return null;
+    const name = m[1].trim();
+    const raw = m[2].trim();
+    const sep = raw.includes(";") ? ";" : raw.includes("|") ? "|" : raw.includes(",") ? "," : null;
+    const parts = (sep ? raw.split(sep) : raw.split(/\s+then\s+/i)).map((p) => p.trim()).filter(Boolean).slice(0, 12);
+    if (!name || parts.length === 0) return null;
+    const id = name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 48) || "routine";
+    return { id, name, steps: parts, updated_at: new Date().toISOString() };
+  }
+
+  function parseRunRoutineJs(rawText) {
+    const cleaned = String(rawText || "").trim().replace(/^(?:hey\s+(?:quadris|qadris)|quadris|qadris|please|bro)\b[\s,:-]*/i, "");
+    const m =
+      cleaned.match(/^(?:run|start|execute|trigger)\s+(?:my\s+)?routine\s+([a-z0-9 _-]{2,40}?)[.!?]*$/i) ||
+      cleaned.match(/^(?:run|start|execute|trigger)\s+(?:my\s+)?([a-z0-9 _-]{2,40}?)\s+routine[.!?]*$/i);
+    return m ? m[1].trim() : null;
+  }
+
+  function parseReminderJs(rawText) {
+    const cleaned = String(rawText || "").trim().replace(/^(?:hey\s+(?:quadris|qadris)|quadris|qadris|please|bro)\b[\s,:-]*/i, "");
+    const now = new Date();
+    const rel = cleaned.match(/^(?:remind\s+me|set\s+(?:a\s+)?reminder)\s+in\s+(\d{1,4})\s+(second|seconds|sec|secs|minute|minutes|min|mins|hour|hours|hr|hrs)\s+(?:to\s+|about\s+|for\s+)?(.+?)[.!?]*$/i);
+    if (rel) {
+      const amount = Math.max(1, Number(rel[1]));
+      const unit = rel[2].toLowerCase();
+      const title = rel[3].trim();
+      if (!title) return null;
+      const ms = unit.startsWith("sec") ? amount * 1000 : unit.startsWith("h") ? amount * 3600000 : amount * 60000;
+      const due = new Date(now.getTime() + ms);
+      return {
+        id: "rem_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+        title: title.slice(0, 160),
+        due_at: due.toISOString(),
+        done: false,
+        updated_at: now.toISOString(),
+      };
+    }
+    const abs = cleaned.match(/^(?:remind\s+me|set\s+(?:a\s+)?reminder)\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s+(?:to\s+|about\s+|for\s+)?(.+?)[.!?]*$/i);
+    if (abs) {
+      let hour = Number(abs[1]);
+      const minute = Number(abs[2] || 0);
+      const ampm = (abs[3] || "").toLowerCase();
+      const title = abs[4].trim();
+      if (!title || minute < 0 || minute > 59) return null;
+      if (ampm) {
+        if (hour < 1 || hour > 12) return null;
+        if (ampm === "pm" && hour !== 12) hour += 12;
+        if (ampm === "am" && hour === 12) hour = 0;
+      } else if (hour < 0 || hour > 23) {
+        return null;
+      }
+      const due = new Date(now);
+      due.setHours(hour, minute, 0, 0);
+      if (due.getTime() <= now.getTime()) due.setDate(due.getDate() + 1);
+      return {
+        id: "rem_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+        title: title.slice(0, 160),
+        due_at: due.toISOString(),
+        done: false,
+        updated_at: now.toISOString(),
+      };
+    }
+    return null;
+  }
+
+  function showReminderAlert(title, body) {
+    if (hasAndroidBridge() && typeof window.QuadrisAndroid.showNotification === "function") {
+      try {
+        window.QuadrisAndroid.showNotification(title, body);
+      } catch (_) {}
+    } else if (typeof window.Notification !== "undefined" && window.Notification.permission === "granted") {
+      try {
+        new window.Notification(title, { body });
+      } catch (_) {}
+    }
   }
 
   function clearLocalConfirms() {
@@ -1386,6 +1479,8 @@
       sessions: [],
       activeSessionId: null,
       memoryFacts: [],
+      routines: [],
+      reminders: [],
       actionLog: [],
     };
 
@@ -1400,6 +1495,8 @@
           sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
           activeSessionId: parsed.activeSessionId || null,
           memoryFacts: Array.isArray(parsed.memoryFacts) ? parsed.memoryFacts : [],
+          routines: Array.isArray(parsed.routines) ? parsed.routines : [],
+          reminders: Array.isArray(parsed.reminders) ? parsed.reminders : [],
           actionLog: Array.isArray(parsed.actionLog) ? parsed.actionLog : [],
         };
       } catch (_) {
@@ -1420,6 +1517,8 @@
             sessions: state.sessions,
             activeSessionId: state.activeSessionId,
             memoryFacts: state.memoryFacts,
+            routines: state.routines || [],
+            reminders: state.reminders || [],
             actionLog: state.actionLog,
           })
         );
@@ -1675,6 +1774,32 @@
             reply = "You are welcome.";
           } else if (offlineKnowledge) {
             reply = offlineKnowledge;
+          } else if (parseSaveRoutineJs(cleaned)) {
+            const rt = parseSaveRoutineJs(cleaned);
+            state.routines = (state.routines || []).filter((r) => r.id !== rt.id);
+            state.routines.push(rt);
+            persist();
+            reply = "Saved routine '" + rt.name + "' (" + rt.steps.length + " step(s)): " + rt.steps.join(", ");
+            window.quadrisOnEvent({ type: "routines_updated", routines: state.routines });
+          } else if (parseReminderJs(cleaned)) {
+            const rem = parseReminderJs(cleaned);
+            state.reminders = state.reminders || [];
+            state.reminders.push(rem);
+            persist();
+            reply = "Reminder set: '" + rem.title + "' at " + rem.due_at.slice(0, 16).replace("T", " ") + ".";
+            window.quadrisOnEvent({ type: "reminders_updated", reminders: state.reminders });
+          } else if (parseRunRoutineJs(cleaned)) {
+            const reqName = parseRunRoutineJs(cleaned).toLowerCase();
+            const found = (state.routines || []).find(
+              (r) => String(r.name || "").toLowerCase() === reqName || String(r.name || "").toLowerCase().includes(reqName)
+            );
+            if (!found) {
+              reply = "No saved routine matched '" + reqName + "'.";
+              isError = true;
+            } else {
+              reply = "Running routine '" + found.name + "' (" + found.steps.length + " step(s)).";
+              setTimeout(() => runRoutineStepsSequential(found.steps), 250);
+            }
           } else if (hasAndroidBridge() && isMultiStepAndroidTaskJs(cleaned) && typeof window.QuadrisAndroid.runMobileTask === "function") {
             const androidRun = parseAndroidJson(window.QuadrisAndroid.runMobileTask(effectiveInput));
             if (androidRun && androidRun.ok) {
@@ -1881,6 +2006,63 @@
         state.memoryFacts = (state.memoryFacts || []).filter((item) => item.key !== key);
         persist();
         return { ok: true };
+      },
+      async list_routines() {
+        return state.unlocked ? state.routines || [] : [];
+      },
+      async save_routine(name, steps) {
+        if (!state.unlocked) return { ok: false, error: "Locked." };
+        const cleanName = String(name || "").trim();
+        const stepArr = Array.isArray(steps)
+          ? steps.map((s) => String(s).trim()).filter(Boolean)
+          : String(steps || "").split(/[;\n]/).map((s) => s.trim()).filter(Boolean);
+        if (!cleanName || stepArr.length === 0) return { ok: false, error: "Name and steps are required." };
+        const id = cleanName.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 48) || "routine";
+        const entry = { id, name: cleanName, steps: stepArr.slice(0, 12), updated_at: new Date().toISOString() };
+        state.routines = (state.routines || []).filter((r) => r.id !== id);
+        state.routines.push(entry);
+        persist();
+        return { ok: true, routine: entry, routines: state.routines };
+      },
+      async delete_routine(id) {
+        if (!state.unlocked) return { ok: false };
+        state.routines = (state.routines || []).filter((r) => r.id !== id);
+        persist();
+        return { ok: true, routines: state.routines };
+      },
+      async list_reminders() {
+        return state.unlocked ? state.reminders || [] : [];
+      },
+      async add_reminder(title, dueAt) {
+        if (!state.unlocked) return { ok: false, error: "Locked." };
+        const cleanTitle = String(title || "").trim();
+        const cleanDue = String(dueAt || "").trim();
+        if (!cleanTitle || !cleanDue) return { ok: false, error: "Title and time are required." };
+        const entry = {
+          id: "rem_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+          title: cleanTitle.slice(0, 160),
+          due_at: new Date(cleanDue).toISOString(),
+          done: false,
+          updated_at: new Date().toISOString(),
+        };
+        state.reminders = state.reminders || [];
+        state.reminders.push(entry);
+        persist();
+        return { ok: true, reminder: entry, reminders: state.reminders };
+      },
+      async complete_reminder(id, done = true) {
+        if (!state.unlocked) return { ok: false };
+        state.reminders = (state.reminders || []).map((r) =>
+          r.id === id ? { ...r, done: Boolean(done), updated_at: new Date().toISOString() } : r
+        );
+        persist();
+        return { ok: true, reminders: state.reminders };
+      },
+      async delete_reminder(id) {
+        if (!state.unlocked) return { ok: false };
+        state.reminders = (state.reminders || []).filter((r) => r.id !== id);
+        persist();
+        return { ok: true, reminders: state.reminders };
       },
       async rewind_chat_from_message(userMsgIndex) {
         if (!state.unlocked) return { ok: false, error: "Locked." };
@@ -2110,6 +2292,27 @@
       async sync_with_cloud(creds = {}) {
         return callRpc("sync_with_cloud", [creds]);
       },
+      async list_routines() {
+        return callRpc("list_routines");
+      },
+      async save_routine(name, steps) {
+        return callRpc("save_routine", [name, steps]);
+      },
+      async delete_routine(id) {
+        return callRpc("delete_routine", [id]);
+      },
+      async list_reminders() {
+        return callRpc("list_reminders");
+      },
+      async add_reminder(title, dueAt) {
+        return callRpc("add_reminder", [title, dueAt]);
+      },
+      async complete_reminder(id, done = true) {
+        return callRpc("complete_reminder", [id, done]);
+      },
+      async delete_reminder(id) {
+        return callRpc("delete_reminder", [id]);
+      },
     };
   }
 
@@ -2131,6 +2334,8 @@
       sessions: [],
       activeSessionId: null,
       memoryFacts: [],
+      routines: [],
+      reminders: [],
       actionLog: [],
       cloudUsage: { requests_used: 0, total_units: 0 },
     };
@@ -2146,6 +2351,8 @@
           sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
           activeSessionId: parsed.activeSessionId || null,
           memoryFacts: Array.isArray(parsed.memoryFacts) ? parsed.memoryFacts : [],
+          routines: Array.isArray(parsed.routines) ? parsed.routines : [],
+          reminders: Array.isArray(parsed.reminders) ? parsed.reminders : [],
           actionLog: Array.isArray(parsed.actionLog) ? parsed.actionLog : [],
           cloudUsage: { ...defaults.cloudUsage, ...(parsed.cloudUsage || {}) },
         };
@@ -2166,6 +2373,8 @@
             sessions: state.sessions,
             activeSessionId: state.activeSessionId,
             memoryFacts: state.memoryFacts,
+            routines: state.routines || [],
+            reminders: state.reminders || [],
             actionLog: state.actionLog,
             cloudUsage: state.cloudUsage,
           })
@@ -2363,7 +2572,7 @@
         const res = await callVercelRpc("send_message", [
           effectiveText,
           recentHistory,
-          state.settings,
+          { ...state.settings, routines: state.routines || [] },
           state.memoryFacts || [],
           store.buildPastChatSummaries(),
         ]);
@@ -2413,6 +2622,27 @@
           for (const note of res.created_notes) {
             shareOrDownloadNote(note.title, note.content);
           }
+        }
+        if (res.routine_saved && res.routine_saved.id) {
+          state.routines = (state.routines || []).filter((r) => r.id !== res.routine_saved.id);
+          state.routines.push(res.routine_saved);
+          persist();
+          window.quadrisOnEvent({ type: "routines_updated", routines: state.routines });
+        }
+        if (res.created_reminder && res.created_reminder.id) {
+          state.reminders = state.reminders || [];
+          state.reminders.push(res.created_reminder);
+          persist();
+          window.quadrisOnEvent({ type: "reminders_updated", reminders: state.reminders });
+        }
+        if (Array.isArray(res.run_routine_steps) && res.run_routine_steps.length > 0) {
+          setTimeout(() => runRoutineStepsSequential(res.run_routine_steps), 250);
+        }
+        if (res.open_modal === "routines" && routinesModal) {
+          setTimeout(async () => {
+            await renderRoutinesModalContent();
+            routinesModal.classList.remove("hidden");
+          }, 120);
         }
         const replyText = String(res.reply || "");
         store.appendMessages([
@@ -2470,6 +2700,68 @@
         state.memoryFacts = (state.memoryFacts || []).filter((item) => item.key !== key);
         persist();
         return { ok: true };
+      },
+      async list_routines() {
+        return state.unlocked ? state.routines || [] : [];
+      },
+      async save_routine(name, steps) {
+        if (!state.unlocked) return { ok: false, error: "Locked." };
+        const cleanName = String(name || "").trim();
+        const stepArr = Array.isArray(steps)
+          ? steps.map((s) => String(s).trim()).filter(Boolean)
+          : String(steps || "").split(/[;\n]/).map((s) => s.trim()).filter(Boolean);
+        if (!cleanName || stepArr.length === 0) return { ok: false, error: "Name and steps are required." };
+        const id = cleanName.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 48) || "routine";
+        const entry = { id, name: cleanName, steps: stepArr.slice(0, 12), updated_at: new Date().toISOString() };
+        state.routines = (state.routines || []).filter((r) => r.id !== id);
+        state.routines.push(entry);
+        persist();
+        scheduleQuietCloudSync();
+        return { ok: true, routine: entry, routines: state.routines };
+      },
+      async delete_routine(id) {
+        if (!state.unlocked) return { ok: false };
+        state.routines = (state.routines || []).filter((r) => r.id !== id);
+        persist();
+        scheduleQuietCloudSync();
+        return { ok: true, routines: state.routines };
+      },
+      async list_reminders() {
+        return state.unlocked ? state.reminders || [] : [];
+      },
+      async add_reminder(title, dueAt) {
+        if (!state.unlocked) return { ok: false, error: "Locked." };
+        const cleanTitle = String(title || "").trim();
+        const cleanDue = String(dueAt || "").trim();
+        if (!cleanTitle || !cleanDue) return { ok: false, error: "Title and time are required." };
+        const entry = {
+          id: "rem_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+          title: cleanTitle.slice(0, 160),
+          due_at: new Date(cleanDue).toISOString(),
+          done: false,
+          updated_at: new Date().toISOString(),
+        };
+        state.reminders = state.reminders || [];
+        state.reminders.push(entry);
+        persist();
+        scheduleQuietCloudSync();
+        return { ok: true, reminder: entry, reminders: state.reminders };
+      },
+      async complete_reminder(id, done = true) {
+        if (!state.unlocked) return { ok: false };
+        state.reminders = (state.reminders || []).map((r) =>
+          r.id === id ? { ...r, done: Boolean(done), updated_at: new Date().toISOString() } : r
+        );
+        persist();
+        scheduleQuietCloudSync();
+        return { ok: true, reminders: state.reminders };
+      },
+      async delete_reminder(id) {
+        if (!state.unlocked) return { ok: false };
+        state.reminders = (state.reminders || []).filter((r) => r.id !== id);
+        persist();
+        scheduleQuietCloudSync();
+        return { ok: true, reminders: state.reminders };
       },
       async rewind_chat_from_message(userMsgIndex) {
         if (!state.unlocked) return { ok: false, error: "Locked." };
@@ -3016,6 +3308,12 @@
       case "note_created":
         shareOrDownloadNote(event.title, event.content);
         break;
+      case "routines_updated":
+      case "reminders_updated":
+        if (routinesModal && !routinesModal.classList.contains("hidden")) {
+          renderRoutinesModalContent();
+        }
+        break;
       case "stt_text": {
         const existing = chatInput.value.trim();
         const incoming = String(event.text || "").trim();
@@ -3481,6 +3779,176 @@
     stepsCloseBtn.addEventListener("click", () => stepsModal.classList.add("hidden"));
   }
 
+  async function runRoutineStepsSequential(steps) {
+    const queue = Array.isArray(steps) ? steps.slice(0, 12) : [];
+    for (const cmd of queue) {
+      while (isBusy) {
+        await new Promise((r) => setTimeout(r, 250));
+      }
+      await sendTextToQuadris(cmd);
+    }
+  }
+
+  async function renderRoutinesModalContent() {
+    if (!routinesList || !remindersList) return;
+    await ensurePythonWebConnected();
+    const routines = (typeof api().list_routines === "function" ? await api().list_routines() : []) || [];
+    const reminders = (typeof api().list_reminders === "function" ? await api().list_reminders() : []) || [];
+
+    routinesList.textContent = "";
+    if (!Array.isArray(routines) || routines.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "log-empty";
+      empty.textContent = "No quick routines saved yet.";
+      routinesList.appendChild(empty);
+    } else {
+      for (const rt of routines) {
+        const row = document.createElement("div");
+        row.className = "memory-row";
+        const info = document.createElement("span");
+        info.textContent = `${rt.name}: ${(rt.steps || []).join(" -> ")}`;
+        const actions = document.createElement("div");
+        actions.className = "test-row";
+        const runBtn = document.createElement("button");
+        runBtn.type = "button";
+        runBtn.className = "primary-btn mini-btn";
+        runBtn.textContent = "Run";
+        runBtn.addEventListener("click", () => {
+          if (routinesModal) routinesModal.classList.add("hidden");
+          runRoutineStepsSequential(rt.steps || []);
+        });
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "outline-btn mini-btn";
+        delBtn.textContent = "Delete";
+        delBtn.addEventListener("click", async () => {
+          await api().delete_routine(rt.id);
+          await renderRoutinesModalContent();
+        });
+        actions.appendChild(runBtn);
+        actions.appendChild(delBtn);
+        row.appendChild(info);
+        row.appendChild(actions);
+        routinesList.appendChild(row);
+      }
+    }
+
+    remindersList.textContent = "";
+    if (!Array.isArray(reminders) || reminders.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "log-empty";
+      empty.textContent = "No reminders scheduled yet.";
+      remindersList.appendChild(empty);
+    } else {
+      for (const rem of reminders) {
+        const row = document.createElement("div");
+        row.className = "memory-row";
+        const dueLabel = String(rem.due_at || "").slice(0, 16).replace("T", " ");
+        const info = document.createElement("span");
+        info.textContent = `${rem.done ? "[Done] " : ""}${rem.title} · ${dueLabel}`;
+        const actions = document.createElement("div");
+        actions.className = "test-row";
+        if (!rem.done) {
+          const doneBtn = document.createElement("button");
+          doneBtn.type = "button";
+          doneBtn.className = "outline-btn mini-btn";
+          doneBtn.textContent = "Done";
+          doneBtn.addEventListener("click", async () => {
+            await api().complete_reminder(rem.id, true);
+            await renderRoutinesModalContent();
+          });
+          actions.appendChild(doneBtn);
+        }
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "outline-btn mini-btn";
+        delBtn.textContent = "Delete";
+        delBtn.addEventListener("click", async () => {
+          await api().delete_reminder(rem.id);
+          await renderRoutinesModalContent();
+        });
+        actions.appendChild(delBtn);
+        row.appendChild(info);
+        row.appendChild(actions);
+        remindersList.appendChild(row);
+      }
+    }
+  }
+
+  if (routinesBtn && routinesModal) {
+    routinesBtn.addEventListener("click", async () => {
+      closeTopMenu();
+      await renderRoutinesModalContent();
+      routinesModal.classList.remove("hidden");
+    });
+  }
+
+  if (routinesCloseBtn && routinesModal) {
+    routinesCloseBtn.addEventListener("click", () => routinesModal.classList.add("hidden"));
+  }
+
+  if (notifPermBtn) {
+    notifPermBtn.addEventListener("click", async () => {
+      if (hasAndroidBridge() && typeof window.QuadrisAndroid.showNotification === "function") {
+        window.QuadrisAndroid.showNotification("Quadris Alerts", "Reminder alerts are enabled.");
+        return;
+      }
+      if (typeof window.Notification !== "undefined") {
+        await window.Notification.requestPermission();
+      }
+    });
+  }
+
+  if (routineAddForm) {
+    routineAddForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const name = routineNameInput ? routineNameInput.value.trim() : "";
+      const steps = routineStepsInput ? routineStepsInput.value.trim() : "";
+      if (!name || !steps) return;
+      await api().save_routine(name, steps);
+      if (routineNameInput) routineNameInput.value = "";
+      if (routineStepsInput) routineStepsInput.value = "";
+      await renderRoutinesModalContent();
+    });
+  }
+
+  if (reminderAddForm) {
+    reminderAddForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const title = reminderTitleInput ? reminderTitleInput.value.trim() : "";
+      const due = reminderDueInput ? reminderDueInput.value.trim() : "";
+      if (!title || !due) return;
+      await api().add_reminder(title, new Date(due).toISOString());
+      if (reminderTitleInput) reminderTitleInput.value = "";
+      if (reminderDueInput) reminderDueInput.value = "";
+      await renderRoutinesModalContent();
+    });
+  }
+
+  async function checkDueReminders() {
+    if (!api() || typeof api().list_reminders !== "function") return;
+    if (appShell.classList.contains("app-locked")) return;
+    try {
+      const reminders = await api().list_reminders();
+      if (!Array.isArray(reminders)) return;
+      const nowMs = Date.now();
+      for (const rem of reminders) {
+        if (!rem || rem.done) continue;
+        const dueMs = Date.parse(String(rem.due_at || ""));
+        if (!Number.isFinite(dueMs) || dueMs > nowMs) continue;
+        await api().complete_reminder(rem.id, true);
+        const msg = "Reminder: " + String(rem.title || "");
+        window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: msg, is_error: false });
+        showReminderAlert("Quadris Reminder", String(rem.title || ""));
+        if (routinesModal && !routinesModal.classList.contains("hidden")) {
+          await renderRoutinesModalContent();
+        }
+      }
+    } catch (_) {}
+  }
+
+  setInterval(checkDueReminders, 15000);
+
   deleteHistoryBtn.addEventListener("click", async () => {
     closeTopMenu();
     try {
@@ -3938,6 +4406,8 @@
       historyModal.classList.add("hidden");
     } else if (stepsModal && !stepsModal.classList.contains("hidden")) {
       stepsModal.classList.add("hidden");
+    } else if (routinesModal && !routinesModal.classList.contains("hidden")) {
+      routinesModal.classList.add("hidden");
     }
   });
 

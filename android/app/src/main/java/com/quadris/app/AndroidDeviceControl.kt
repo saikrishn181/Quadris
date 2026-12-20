@@ -1,5 +1,8 @@
 package com.quadris.app
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -162,6 +165,36 @@ object AndroidDeviceControl {
             "te-in", "te" -> "te-IN"
             "hi-in", "hi" -> "hi-IN"
             else -> "en-IN"
+        }
+    }
+
+    fun showLocalNotification(context: Context, title: String, body: String): JSONObject {
+        val cleanTitle = title.trim().ifEmpty { "Quadris Reminder" }
+        val cleanBody = body.trim().ifEmpty { cleanTitle }
+        return try {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                ?: return JSONObject().put("ok", false).put("error", "Notification service unavailable.")
+            val channelId = "quadris_reminders_channel"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val ch = NotificationChannel(channelId, "Quadris Reminders", NotificationManager.IMPORTANCE_HIGH)
+                nm.createNotificationChannel(ch)
+            }
+            @Suppress("DEPRECATION")
+            val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Notification.Builder(context, channelId)
+            } else {
+                Notification.Builder(context)
+            }
+            val notif = builder
+                .setContentTitle(cleanTitle)
+                .setContentText(cleanBody)
+                .setSmallIcon(android.R.drawable.ic_popup_reminder)
+                .setAutoCancel(true)
+                .build()
+            nm.notify((System.currentTimeMillis() and 0x7FFFFFFF).toInt(), notif)
+            JSONObject().put("ok", true).put("message", "Shown reminder notification.")
+        } catch (exc: Exception) {
+            JSONObject().put("ok", false).put("error", exc.message ?: "Could not show notification.")
         }
     }
 

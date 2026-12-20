@@ -14,16 +14,30 @@ from config.settings import Settings, SettingsError, get_cloud_api_key
 from computer.web import build_email_draft_url, build_search_url, normalize_website_url
 from core.ai_connector import create_connector
 from core.brain import Brain, BrainReply
+from core.routines import (
+    find_routine_by_name,
+    parse_list_command,
+    parse_reminder_command,
+    parse_run_routine_command,
+    parse_save_routine_command,
+)
 from database.database import (
     create_chat_session,
     delete_chat_session,
     delete_conversation_history,
+    delete_reminder as db_delete_reminder,
+    delete_routine as db_delete_routine,
     fetch_all_conversation,
     fetch_all_memory_facts,
     list_chat_sessions,
+    list_reminders as db_list_reminders,
+    list_routines as db_list_routines,
+    mark_reminder_done as db_mark_reminder_done,
     rename_chat_session,
     save_conversation_message,
     upsert_memory_facts,
+    upsert_reminder as db_upsert_reminder,
+    upsert_routine as db_upsert_routine,
 )
 from database.supabase_sync import (
     SupabaseSyncError,
@@ -324,8 +338,101 @@ class QuadrisBridge:
         thread.start()
         return {"ok": True, "request_id": req_id}
 
+    def _handle_routine_or_reminder_chat(self, user_text: str) -> bool:
+        """Intercept save/run/list routine and reminder chat commands cleanly."""
+        save_req = parse_save_routine_command(user_text)
+        if save_req is not None:
+            saved = self.save_routine(save_req["name"], save_req["steps"])
+            if saved.get("ok"):
+                steps_txt = ", ".join(save_req["steps"])
+                reply_txt = f"Saved routine '{save_req['name']}' ({len(save_req['steps'])} step(s)): {steps_txt}"
+                self._emit({"type": "routines_updated", "routines": self.list_routines()})
+                self._emit({"type": "chat_message", "sender": "Quadris", "text": reply_txt, "is_error": False})
+                self._set_busy(False)
+                self._set_status(AppStatus.READY)
+                return True
+
+        rem_req = parse_reminder_command(user_text)
+        if rem_req is not None:
+            added = self.add_reminder(rem_req["title"], rem_req["due_at"])
+            if added.get("ok"):
+                due_short = str(rem_req["due_at"])[:16].replace("T", " ")
+                reply_txt = f"Reminder set: '{rem_req['title']}' at {due_short}."
+                self._emit({"type": "reminders_updated", "reminders": self.list_reminders()})
+                self._emit({"type": "chat_message", "sender": "Quadris", "text": reply_txt, "is_error": False})
+                self._set_busy(False)
+                self._set_status(AppStatus.READY)
+                return True
+
+        list_kind = parse_list_command(user_text)
+        if list_kind == "routines":
+            items = self.list_routines()
+            if not items:
+                reply_txt = "No saved routines yet. Say: 'save routine morning: open youtube; open gmail'."
+            else:
+                lines = [f"- {r['name']}: {' -> '.join(r.get('steps') or [])}" for r in items]
+                reply_txt = "Saved routines:\n" + "\n".join(lines)
+            self._emit({"type": "chat_message", "sender": "Quadris", "text": reply_txt, "is_error": False})
+            self._set_busy(False)
+            self._set_status(AppStatus.READY)
+            return True
+
+        if list_kind == "reminders":
+            items = [r for r in self.list_reminders() if not r.get("done")]
+            if not items:
+                reply_txt = "No active reminders. Say: 'remind me in 10 minutes to drink water'."
+            else:
+                lines = [f"- {r['title']} ({str(r.get('due_at', ''))[:16].replace('T', ' ')})" for r in items]
+                reply_txt = "Active reminders:\n" + "\n".join(lines)
+            self._emit({"type": "chat_message", "sender": "Quadris", "text": reply_txt, "is_error": False})
+            self._set_busy(False)
+            self._set_status(AppStatus.READY)
+            return True
+
+        run_name = parse_run_routine_command(user_text)
+        if run_name is not None:
+            routine = find_routine_by_name(self.list_routines(), run_name)
+            if routine is None:
+                self._emit(
+                    {
+                        "type": "chat_message",
+                        "sender": "Quadris",
+                        "text": f"No saved routine matched '{run_name}'.",
+                        "is_error": True,
+                    }
+                )
+                self._set_busy(False)
+                self._set_status(AppStatus.ERROR)
+                return True
+            steps = list(routine.get("steps") or [])
+            summary_lines: list[str] = []
+            step_records: list[dict[str, str]] = []
+            for idx, step_cmd in enumerate(steps, 1):
+                res = self._brain.ask(step_cmd)
+                summary_lines.append(f"{idx}. {step_cmd} -> {res.text}")
+                step_records.append(
+                    {"label": f"Step {idx}: {step_cmd}", "status": "done" if res.ok else "error", "detail": res.text}
+                )
+            self._emit({"type": "task_steps", "goal": f"Run routine: {routine['name']}", "steps": step_records})
+            self._emit({"type": "action_log", "entries": self._action_log.recent(limit=50)})
+            self._emit(
+                {
+                    "type": "chat_message",
+                    "sender": "Quadris",
+                    "text": f"Ran routine '{routine['name']}':\n" + "\n".join(summary_lines),
+                    "is_error": False,
+                }
+            )
+            self._set_busy(False)
+            self._set_status(AppStatus.READY)
+            return True
+
+        return False
+
     def _run_brain_turn(self, request_id: int, user_text: str) -> None:
         """Run Brain.ask off the UI thread and push reply + action log back to JS."""
+        if self._handle_routine_or_reminder_chat(user_text):
+            return
         try:
             reply: BrainReply = self._brain.ask(user_text)
         except Exception as exc:
@@ -680,8 +787,87 @@ class QuadrisBridge:
         data["usage_limits"] = self._build_usage_limits()
         return data
 
+    def list_routines(self) -> list[dict[str, Any]]:
+        """Return saved quick routines from SQLite."""
+        if not self.is_unlocked or self._db_path is None:
+            return []
+        return db_list_routines(self._db_path)
+
+    def save_routine(self, name: str, steps: list[str] | str) -> dict[str, Any]:
+        """Save or update a named quick routine."""
+        locked = self._require_unlocked()
+        if locked is not None:
+            return locked
+        if self._db_path is None:
+            return {"ok": False, "error": "No database configured."}
+        clean_name = str(name or "").strip()
+        if isinstance(steps, str):
+            raw_parts = [p.strip() for p in steps.replace(";", "\n").splitlines() if p.strip()]
+        else:
+            raw_parts = [str(p).strip() for p in (steps or []) if str(p).strip()]
+        if not clean_name or not raw_parts:
+            return {"ok": False, "error": "Routine name and at least one step are required."}
+        slug = "".join(ch if ch.isalnum() else "_" for ch in clean_name.lower()).strip("_")[:48] or "routine"
+        saved = db_upsert_routine(self._db_path, {"id": slug, "name": clean_name, "steps": raw_parts[:12]})
+        return {"ok": True, "routine": saved, "routines": db_list_routines(self._db_path)}
+
+    def delete_routine(self, routine_id: str) -> dict[str, Any]:
+        """Delete a saved routine."""
+        locked = self._require_unlocked()
+        if locked is not None:
+            return locked
+        if self._db_path is None:
+            return {"ok": False, "error": "No database configured."}
+        ok = db_delete_routine(self._db_path, str(routine_id))
+        return {"ok": ok, "routines": db_list_routines(self._db_path)}
+
+    def list_reminders(self) -> list[dict[str, Any]]:
+        """Return saved reminders from SQLite."""
+        if not self.is_unlocked or self._db_path is None:
+            return []
+        return db_list_reminders(self._db_path)
+
+    def add_reminder(self, title: str, due_at: str) -> dict[str, Any]:
+        """Create a scheduled reminder in SQLite."""
+        locked = self._require_unlocked()
+        if locked is not None:
+            return locked
+        if self._db_path is None:
+            return {"ok": False, "error": "No database configured."}
+        import uuid as _uuid
+
+        clean_title = str(title or "").strip()
+        clean_due = str(due_at or "").strip()
+        if not clean_title or not clean_due:
+            return {"ok": False, "error": "Reminder title and due time are required."}
+        saved = db_upsert_reminder(
+            self._db_path,
+            {"id": f"rem_{_uuid.uuid4().hex[:10]}", "title": clean_title[:160], "due_at": clean_due, "done": False},
+        )
+        return {"ok": True, "reminder": saved, "reminders": db_list_reminders(self._db_path)}
+
+    def complete_reminder(self, reminder_id: str, done: bool = True) -> dict[str, Any]:
+        """Toggle completion status on a reminder."""
+        locked = self._require_unlocked()
+        if locked is not None:
+            return locked
+        if self._db_path is None:
+            return {"ok": False, "error": "No database configured."}
+        ok = db_mark_reminder_done(self._db_path, str(reminder_id), bool(done))
+        return {"ok": ok, "reminders": db_list_reminders(self._db_path)}
+
+    def delete_reminder(self, reminder_id: str) -> dict[str, Any]:
+        """Delete a reminder."""
+        locked = self._require_unlocked()
+        if locked is not None:
+            return locked
+        if self._db_path is None:
+            return {"ok": False, "error": "No database configured."}
+        ok = db_delete_reminder(self._db_path, str(reminder_id))
+        return {"ok": ok, "reminders": db_list_reminders(self._db_path)}
+
     def sync_with_cloud(self, creds: dict[str, Any] | None = None) -> dict[str, Any]:
-        """Synchronize local SQLite chat sessions and cross-chat memory with Supabase."""
+        """Synchronize local SQLite chat sessions, memory, routines, and reminders with Supabase."""
         locked = self._require_unlocked()
         if locked is not None:
             return locked
@@ -689,6 +875,8 @@ class QuadrisBridge:
         raw_creds = creds if isinstance(creds, dict) else {}
         local_sessions: list[dict[str, Any]] = []
         local_facts: list[dict[str, Any]] = []
+        local_routines: list[dict[str, Any]] = list(raw_creds.get("routines") or [])
+        local_reminders: list[dict[str, Any]] = list(raw_creds.get("reminders") or [])
         if self._db_path is not None:
             for s in list_chat_sessions(self._db_path):
                 msgs = fetch_all_conversation(self._db_path, session_id=s["id"])
@@ -709,14 +897,16 @@ class QuadrisBridge:
                     }
                 )
             local_facts = fetch_all_memory_facts(self._db_path)
+            local_routines = db_list_routines(self._db_path) + local_routines
+            local_reminders = db_list_reminders(self._db_path) + local_reminders
 
         try:
             synced = sync_state_with_supabase(
                 {
                     "sessions": local_sessions,
                     "memory_facts": local_facts,
-                    "routines": raw_creds.get("routines") or [],
-                    "reminders": raw_creds.get("reminders") or [],
+                    "routines": local_routines,
+                    "reminders": local_reminders,
                 },
                 url_override=str(raw_creds.get("supabase_url") or "").strip() or None,
                 key_override=str(raw_creds.get("supabase_key") or "").strip() or None,
@@ -738,6 +928,10 @@ class QuadrisBridge:
                         for f in synced["memory_facts"]
                     ],
                 )
+            for rt in synced.get("routines") or []:
+                db_upsert_routine(self._db_path, rt)
+            for rem in synced.get("reminders") or []:
+                db_upsert_reminder(self._db_path, rem)
             existing_map = {s["id"]: len(s["messages"]) for s in local_sessions}
             for sess in synced["sessions"]:
                 sid = str(sess["id"])
