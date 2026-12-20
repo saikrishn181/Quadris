@@ -3290,7 +3290,7 @@
   window.quadrisRefreshPermissions = () => {
     if (!isAndroidPermGateMode()) return;
     const st = refreshAndroidPermissionsSnapshot();
-    if (st && st.allGranted && !st.accepted && typeof window.QuadrisAndroid.completeAndroidPermissionsSetup === "function") {
+    if (lastUnlockedState && st && st.allGranted && !st.accepted && typeof window.QuadrisAndroid.completeAndroidPermissionsSetup === "function") {
       const done = parseAndroidJson(window.QuadrisAndroid.completeAndroidPermissionsSetup());
       if (done && done.accepted) {
         androidPermissionsAccepted = true;

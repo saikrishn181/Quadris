@@ -931,11 +931,14 @@ def handle_vercel_rpc(method: str, args: list[Any]) -> tuple[HTTPStatus, dict[st
                 shot_mime = screen_ctx["screenshot_mime"]
                 has_pwd = screen_ctx["has_password"]
                 if not screen_text and not shot_b64:
-                    msg = (
-                        "I couldn't see your screen yet. On Android, enable Quadris Cursor Accessibility and ask "
-                        "from the floating bar (or tap Menu -> See My Screen). On Windows, run the Quadris desktop app. "
-                        "In a browser, allow screen sharing when prompted."
-                    )
+                    if has_pwd:
+                        msg = "I skipped reading this screen because a password field is visible for your privacy."
+                    else:
+                        msg = (
+                            "I couldn't see your screen yet. On Android, complete the one-time Accessibility setup "
+                            "in Menu -> Devices and ask from the floating bar (or Menu -> See My Screen). "
+                            "On Windows, run the Quadris desktop app."
+                        )
                 elif settings.ai_provider == "cloud":
                     prompt = build_explain_prompt(
                         screen_text,

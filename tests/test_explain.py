@@ -122,6 +122,14 @@ class TestExplainCopilot(unittest.TestCase):
         _, missing_res = handle_vercel_rpc("send_message", ["can you see my screen?", [], {}])
         self.assertTrue(missing_res["result"]["ok"])
         self.assertIn("couldn't see your screen", missing_res["result"]["reply"].lower())
+        self.assertNotIn("screen sharing when prompted", missing_res["result"]["reply"].lower())
+
+        _, empty_pwd_res = handle_vercel_rpc(
+            "send_message",
+            ["what is on my screen?", [], {"screen_context": {"hasPassword": True, "elements": [], "screenshot_base64": "AAAA"}}],
+        )
+        self.assertTrue(empty_pwd_res["result"]["ok"])
+        self.assertIn("password field", empty_pwd_res["result"]["reply"].lower())
 
         _, pwd_res = handle_vercel_rpc(
             "send_message",

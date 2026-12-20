@@ -740,7 +740,7 @@ class QuadrisAccessibilityService : AccessibilityService() {
     }
 
     fun pressEnterOrSearch(queryHint: String = ""): Boolean {
-        val root = rootInActiveWindow ?: return false
+        val root = getTargetApplicationRoot() ?: rootInActiveWindow ?: return false
         val target = findEditableNode(root, "")
         val rect = Rect()
         if (target != null) {
@@ -977,7 +977,7 @@ class QuadrisAccessibilityService : AccessibilityService() {
         targetPackage: String,
         launcherPkg: String
     ): Boolean {
-        val root = rootInActiveWindow ?: return false
+        val root = getTargetApplicationRoot() ?: rootInActiveWindow ?: return false
         val (screenW, screenH) = getRealScreenSize()
         val candidates = ArrayList<RankedNode>()
         findRankedNodes(root, appLabel.lowercase(), screenW, screenH, candidates)
@@ -1035,7 +1035,7 @@ class QuadrisAccessibilityService : AccessibilityService() {
         swipeDirection("up")
         sleepQuiet(520L)
 
-        val drawerSearch = findLauncherSearchBox(rootInActiveWindow, screenH)
+        val drawerSearch = findLauncherSearchBox(getTargetApplicationRoot() ?: rootInActiveWindow, screenH)
         if (drawerSearch != null) {
             val rect = Rect()
             drawerSearch.getBoundsInScreen(rect)
@@ -1043,7 +1043,8 @@ class QuadrisAccessibilityService : AccessibilityService() {
                 tapAt(rect.centerX().toFloat(), rect.centerY().toFloat())
                 sleepQuiet(280L)
             }
-            val editableNode = findEditableNode(rootInActiveWindow, "") ?: drawerSearch
+            val searchRoot = getTargetApplicationRoot() ?: rootInActiveWindow
+            val editableNode = findEditableNode(searchRoot, "") ?: drawerSearch
             if (typeTextHumanPaced(editableNode, cleanLabel)) {
                 sleepQuiet(550L)
                 if (tryTapAppIconOnCurrentScreen(cleanLabel, targetPackage, launcherPkg)) {
