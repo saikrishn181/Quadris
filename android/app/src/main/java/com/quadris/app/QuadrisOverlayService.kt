@@ -1417,8 +1417,10 @@ class QuadrisOverlayService : Service() {
                 }
                 return
             }
-            val chatRes = AndroidDeviceControl.callVercelChat(serverUrl, cleaned, overlayChatHistory)
+            val memoryFacts = AndroidDeviceControl.getMemoryFactsJson(this)
+            val chatRes = AndroidDeviceControl.callVercelChat(serverUrl, cleaned, overlayChatHistory, memoryFacts)
             if (chatRes.optBoolean("ok", false)) {
+                AndroidDeviceControl.mergeMemoryFacts(this, chatRes.optJSONArray("learned_facts"))
                 val replyText = chatRes.optString("reply", "").trim().ifEmpty { offlineGreeting ?: "Done." }
                 val actionUrls = chatRes.optJSONArray("action_urls")
                 if (actionUrls != null) {
@@ -1494,12 +1496,14 @@ class QuadrisOverlayService : Service() {
             }
 
             showStatus("Working...", false)
+            val savedMemory = AndroidDeviceControl.getMemoryFactsJson(this)
             val decision = AndroidDeviceControl.callVercelMobileStep(
                 serverUrl,
                 goal,
                 screenState,
                 appNames,
-                stepHistory
+                stepHistory,
+                savedMemory
             )
             if (!decision.optBoolean("ok", false)) {
                 val errMsg = decision.optString("error", "Cloud control error.")

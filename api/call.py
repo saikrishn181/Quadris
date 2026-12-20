@@ -48,6 +48,7 @@ from core.email_draft import (
 )
 from core.memory import (
     extract_memory_facts,
+    find_unverified_phone_in_text,
     format_memory_context,
     resolve_recipient_from_memory,
 )
@@ -55,6 +56,7 @@ from core.quadris_knowledge import (
     QUADRIS_PIN_TO_PIN_SPEC,
     build_quadris_script_document,
     is_retry_command,
+    needs_quadris_spec,
     resolve_retry_command,
 )
 from core.routines import (
@@ -277,6 +279,10 @@ def _handle_mobile_control_step(args: list[Any]) -> tuple[HTTPStatus, dict[str, 
     screen_state = args[1] if len(args) > 1 and isinstance(args[1], dict) else {}
     installed_apps = args[2] if len(args) > 2 and isinstance(args[2], list) else []
     step_history = args[3] if len(args) > 3 and isinstance(args[3], list) else []
+    raw_memory = args[4] if len(args) > 4 and isinstance(args[4], list) else []
+    memory_facts = [item for item in raw_memory if isinstance(item, dict)]
+    raw_past_chats = args[5] if len(args) > 5 and isinstance(args[5], list) else []
+    past_chats = [item for item in raw_past_chats if isinstance(item, dict)]
 
     if not goal:
         return HTTPStatus.OK, {"ok": True, "result": {"ok": False, "error": "Command goal is empty."}}
@@ -338,14 +344,19 @@ def _handle_mobile_control_step(args: list[Any]) -> tuple[HTTPStatus, dict[str, 
     compact_apps = [str(item) for item in installed_apps[:80]]
     compact_history = list(step_history[-6:])
 
+    memory_context = format_memory_context(memory_facts, past_chats=past_chats)
+    spec_block = f"\n\n{QUADRIS_PIN_TO_PIN_SPEC}" if needs_quadris_spec(goal) else ""
+    mem_block = f"\n\n{memory_context}" if memory_context else ""
     system_prompt = (
         "You are Quadris Mobile Control. STRICT RULE: Do ONLY what the user explicitly ordered—never perform extra unrequested actions, "
         "never open unmentioned apps or sites, and never click unrequested buttons without permission.\n"
+        "CRITICAL ANTI-HALLUCINATION RULE: NEVER invent, guess, or type any fake phone number, email address, or personal detail. "
+        "Use ONLY exact phone numbers/emails present in the user's goal or Saved User Memory below. If missing, call finish_task and ask the user for it!\n"
         "APP DOCUMENT CREATION (Google Docs / Word / Docs):\n"
         "- If the user asks to open Docs and create a file / write content:\n"
         "  Step 1: Open 'Docs' using open_mobile_app.\n"
         "  Step 2: On the Docs home/file list screen, NEVER call type_text on 'Search in Docs'. Instead tap the '+' / 'Create' FAB (check elements near bottom-right for 'Create', 'New', '+', or 'New document'), then tap 'New docs file' / 'New document' if a menu appears so a blank document editor actually opens.\n"
-        "  Step 3: Inside the blank document editor, focus the document page if needed (tap_at near middle of screen) and call type_text (submit=false) with the FULL requested written content. Never type only a short phrase like 'script Quadris' when asked to explain Quadris—write the complete explanation using the Quadris details below.\n"
+        "  Step 3: Inside the blank document editor, focus the document page if needed (tap_at near middle of screen) and call type_text (submit=false) with the FULL requested written content. Never type only a short phrase like 'script Quadris' when asked to explain Quadris—write the complete explanation.\n"
         "  Step 4: Only call finish_task after type_text succeeded inside the document editor.\n"
         "VISUAL SCREENSHOT FALLBACK:\n"
         "- If a screenshot image is attached alongside elements, use it to locate unlabeled icons (like '+', Send, New document, or blank editor areas) and tap their exact (x, y) pixel coordinates scaled to screenWidth x screenHeight.\n"
@@ -355,8 +366,8 @@ def _handle_mobile_control_step(args: list[Any]) -> tuple[HTTPStatus, dict[str, 
         "- When the user wants to write/draft an email (e.g. 'open Gmail and write a mail...'), call draft_email directly with to, subject, and body in one step.\n"
         "- When the user explicitly asks to create a quick note in Notes/Keep, call create_note directly.\n"
         "- If the user said only 'open <app>', open only that app and immediately call finish_task on the next step.\n"
-        "Choose EXACTLY ONE next tool call using draft_email, create_note, open_mobile_app, click_text, tap_at (cx, cy from elements), type_text, swipe, press_key, or finish_task.\n\n"
-        f"{QUADRIS_PIN_TO_PIN_SPEC}"
+        "Choose EXACTLY ONE next tool call using draft_email, create_note, open_mobile_app, click_text, tap_at (cx, cy from elements), type_text, swipe, press_key, or finish_task."
+        f"{mem_block}{spec_block}"
     )
     user_payload = json.dumps(
         {
@@ -438,6 +449,26 @@ def _handle_mobile_control_step(args: list[Any]) -> tuple[HTTPStatus, dict[str, 
                 "reply": str(clean_args.get("summary") or "Task completed."),
             },
         }
+
+    if raw_action == "type_text":
+        fake_phone = find_unverified_phone_in_text(
+            str(clean_args.get("text", "")),
+            goal,
+            memory_facts,
+        )
+        if fake_phone:
+            return HTTPStatus.OK, {
+                "ok": True,
+                "result": {
+                    "ok": True,
+                    "action": "finish_task",
+                    "arguments": {
+                        "summary": f"Stopped before typing unverified number ({fake_phone}). Please share the exact phone number and tell me to remember it."
+                    },
+                    "needs_confirmation": False,
+                    "reply": "I stopped before typing a number that was not in your message or saved memory. Please share the exact phone number and say 'remember this number'.",
+                },
+            }
 
     if (
         raw_action == "type_text"
@@ -624,6 +655,8 @@ def handle_vercel_rpc(method: str, args: list[Any]) -> tuple[HTTPStatus, dict[st
             item for item in raw_past_chats if isinstance(item, dict)
         ] if isinstance(raw_past_chats, list) else []
         memory_block = format_memory_context(all_facts, past_chats=past_chats)
+        if needs_quadris_spec(text) and "QUADRIS PIN-TO-PIN IDENTITY" not in settings.system_prompt:
+            settings.system_prompt = f"{settings.system_prompt}\n\n{QUADRIS_PIN_TO_PIN_SPEC}"
         if memory_block:
             settings.system_prompt = f"{settings.system_prompt}\n\n{memory_block}"
 

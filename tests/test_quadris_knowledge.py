@@ -22,15 +22,22 @@ class TestQuadrisKnowledge(unittest.TestCase):
     """Tests for pin-to-pin Quadris knowledge and retry resolution."""
 
     def test_system_prompt_contains_pin_to_pin_quadris_knowledge(self) -> None:
-        """Verify DEFAULT_SYSTEM_PROMPT embeds core Quadris architecture details."""
+        """Verify QUADRIS_PIN_TO_PIN_SPEC holds architecture details and injects on demand for speed."""
         self.assertIn("Quadris", DEFAULT_SYSTEM_PROMPT)
-        self.assertIn("QuadrisOverlayService.kt", DEFAULT_SYSTEM_PROMPT)
-        self.assertIn("QuadrisAccessibilityService.kt", DEFAULT_SYSTEM_PROMPT)
-        self.assertIn("api/call.py", DEFAULT_SYSTEM_PROMPT)
-        self.assertIn("main.py", DEFAULT_SYSTEM_PROMPT)
-        self.assertIn("QUADRIS PIN-TO-PIN IDENTITY", DEFAULT_SYSTEM_PROMPT)
-        self.assertIn("no-terminal", DEFAULT_SYSTEM_PROMPT.lower())
+        self.assertIn("NEVER invent, guess, or make up any phone number", DEFAULT_SYSTEM_PROMPT)
+        self.assertIn("QuadrisOverlayService.kt", QUADRIS_PIN_TO_PIN_SPEC)
+        self.assertIn("QuadrisAccessibilityService.kt", QUADRIS_PIN_TO_PIN_SPEC)
+        self.assertIn("api/call.py", QUADRIS_PIN_TO_PIN_SPEC)
+        self.assertIn("main.py", QUADRIS_PIN_TO_PIN_SPEC)
+        self.assertIn("QUADRIS PIN-TO-PIN IDENTITY", QUADRIS_PIN_TO_PIN_SPEC)
+        self.assertIn("no-terminal", QUADRIS_PIN_TO_PIN_SPEC.lower())
         self.assertIn("Replaceable", QUADRIS_PIN_TO_PIN_SPEC)
+
+        brain = Brain(MockConnector(), Settings())
+        fast_msgs = brain._build_model_messages([{"role": "user", "content": "hello"}])
+        self.assertNotIn("QUADRIS PIN-TO-PIN IDENTITY", fast_msgs[0]["content"])
+        spec_msgs = brain._build_model_messages([{"role": "user", "content": "explain the script of Quadris"}])
+        self.assertIn("QUADRIS PIN-TO-PIN IDENTITY", spec_msgs[0]["content"])
 
     def test_mock_connector_answers_quadris_questions_accurately(self) -> None:
         """Verify offline MockConnector answers purpose and script questions without placeholder echo."""

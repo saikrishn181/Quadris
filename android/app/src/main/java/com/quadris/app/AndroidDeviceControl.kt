@@ -29,6 +29,7 @@ object AndroidDeviceControl {
     const val KEY_FLOATING_BAR_ENABLED = "floating_bar_enabled"
     const val KEY_SPEECH_LANGUAGE = "speech_language"
     const val KEY_VOICE_REPLY_ENABLED = "voice_reply_enabled"
+    const val KEY_MEMORY_FACTS = "memory_facts_json"
 
     private val SENSITIVE_ACTION_WORDS = listOf(
         "pay",
@@ -360,12 +361,70 @@ object AndroidDeviceControl {
         }
     }
 
+    fun getMemoryFactsJson(context: Context): JSONArray {
+        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_MEMORY_FACTS, "[]") ?: "[]"
+        return try {
+            JSONArray(raw)
+        } catch (_: Exception) {
+            JSONArray()
+        }
+    }
+
+    fun saveMemoryFactsJson(context: Context, facts: JSONArray) {
+        val capped = JSONArray()
+        val start = maxOf(0, facts.length() - 60)
+        for (i in start until facts.length()) {
+            val obj = facts.optJSONObject(i) ?: continue
+            val k = obj.optString("key", "").trim()
+            val v = obj.optString("value", "").trim()
+            if (k.isNotEmpty() && v.isNotEmpty()) {
+                capped.put(
+                    JSONObject()
+                        .put("key", k)
+                        .put("label", obj.optString("label", k))
+                        .put("value", v.take(240))
+                )
+            }
+        }
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_MEMORY_FACTS, capped.toString())
+            .apply()
+    }
+
+    fun mergeMemoryFacts(context: Context, incoming: JSONArray?) {
+        if (incoming == null || incoming.length() == 0) return
+        val existing = getMemoryFactsJson(context)
+        val merged = LinkedHashMap<String, JSONObject>()
+        for (i in 0 until existing.length()) {
+            val item = existing.optJSONObject(i) ?: continue
+            val key = item.optString("key", "").trim()
+            if (key.isNotEmpty()) merged[key] = item
+        }
+        for (i in 0 until incoming.length()) {
+            val item = incoming.optJSONObject(i) ?: continue
+            val key = item.optString("key", "").trim()
+            val value = item.optString("value", "").trim()
+            if (key.isNotEmpty() && value.isNotEmpty()) {
+                merged[key] = JSONObject()
+                    .put("key", key)
+                    .put("label", item.optString("label", key))
+                    .put("value", value.take(240))
+            }
+        }
+        val out = JSONArray()
+        for (obj in merged.values) out.put(obj)
+        saveMemoryFactsJson(context, out)
+    }
+
     fun callVercelMobileStep(
         serverUrl: String,
         goal: String,
         screenState: JSONObject,
         appNames: List<String>,
-        stepHistory: JSONArray
+        stepHistory: JSONArray,
+        memoryFacts: JSONArray = JSONArray()
     ): JSONObject {
         val base = serverUrl.trim().trimEnd('/')
         if (base.isEmpty()) {
@@ -390,6 +449,7 @@ object AndroidDeviceControl {
                 .put(screenState)
                 .put(appsJson)
                 .put(stepHistory)
+                .put(memoryFacts)
             val body = JSONObject()
                 .put("method", "mobile_control_step")
                 .put("args", args)
@@ -433,7 +493,8 @@ object AndroidDeviceControl {
     fun callVercelChat(
         serverUrl: String,
         messageText: String,
-        history: JSONArray
+        history: JSONArray,
+        memoryFacts: JSONArray = JSONArray()
     ): JSONObject {
         val base = serverUrl.trim().trimEnd('/')
         if (base.isEmpty()) {
@@ -453,6 +514,7 @@ object AndroidDeviceControl {
                 .put(messageText)
                 .put(history)
                 .put(JSONObject())
+                .put(memoryFacts)
             val body = JSONObject()
                 .put("method", "send_message")
                 .put("args", args)

@@ -1015,6 +1015,43 @@
         facts.set("contact:" + person.toLowerCase(), { key: "contact:" + person.toLowerCase(), label: person, value: email });
       }
     }
+    const phoneRe = /(?<!\d)(?:\+?\d{1,3}[\s-]?)?(?:\d[\s-]?){9,12}\d(?!\d)/g;
+    let pm;
+    while ((pm = phoneRe.exec(cleaned)) !== null) {
+      const rawPhone = pm[0].trim();
+      const plus = rawPhone.startsWith("+") ? "+" : "";
+      const digits = rawPhone.replace(/\D/g, "");
+      if (digits.length < 10 || digits.length > 15) continue;
+      const phone = plus + digits;
+      const prefix = cleaned.slice(Math.max(0, pm.index - 70), pm.index).trim();
+      let matchedRel = null;
+      let rm;
+      relRe.lastIndex = 0;
+      while ((rm = relRe.exec(prefix)) !== null) matchedRel = rm;
+      if (matchedRel) {
+        const rel = matchedRel[1].trim().toLowerCase().replace(/\s+/g, " ");
+        let personName = (matchedRel[2] || "").trim();
+        if (stopNames.has(personName.toLowerCase()) || /^(phone|number|mobile|contact|whatsapp)$/i.test(personName)) personName = "";
+        const relKey = "phone:my " + rel;
+        const relLabel = "My " + rel.charAt(0).toUpperCase() + rel.slice(1) + " Phone" + (personName ? " (" + personName + ")" : "");
+        facts.set(relKey, { key: relKey, label: relLabel, value: phone });
+        if (personName) facts.set("phone:" + personName.toLowerCase(), { key: "phone:" + personName.toLowerCase(), label: personName + " Phone", value: phone });
+        continue;
+      }
+      if (/(?:this\s+is\s+my|my\s+own|my)\s+(?:phone|mobile|whatsapp|contact)?\s*(?:number|num|no)?(?:\s+is|:)?\s*$/i.test(prefix)) {
+        facts.set("my_phone", { key: "my_phone", label: "My Phone Number", value: phone });
+        continue;
+      }
+      const namedP = prefix.match(/\b([A-Za-z]{2,24})(?:'s)?\s+(?:phone|mobile|whatsapp|contact)?\s*(?:number|num|no)(?:\s+is|:)?\s*$/i);
+      if (namedP && !stopNames.has(namedP[1].toLowerCase())) {
+        const person = namedP[1].trim();
+        facts.set("phone:" + person.toLowerCase(), { key: "phone:" + person.toLowerCase(), label: person + " Phone", value: phone });
+        continue;
+      }
+      if (/\b(?:remember|save|store|keep|note|forever|whatsapp|number|phone|mobile|contact)\b/i.test(cleaned)) {
+        facts.set("phone:saved", { key: "phone:saved", label: "Saved Phone Number", value: phone });
+      }
+    }
     const nameMatch = cleaned.match(/\bmy\s+name\s+is\s+([A-Za-z][A-Za-z\s]{1,30}?)(?:[.!,\n]|$)/i);
     if (nameMatch) {
       const uname = nameMatch[1].replace(/\s+/g, " ").trim();
@@ -1022,11 +1059,15 @@
         facts.set("user_name", { key: "user_name", label: "User Name", value: uname });
       }
     }
-    const remMatch = cleaned.match(/^(?:hey\s+(?:qadris|quadris)|qadris|quadris|please)?[\s,]*(?:remember|note\s+down|keep\s+in\s+mind|from\s+now\s+on|next\s+time)(?:\s+that)?[\s,:]*(.+)$/i);
+    const remMatch = cleaned.match(/\b(?:remember|note\s+down|keep\s+in\s+mind|store\s+(?:this|that)|save\s+(?:this|that)|from\s+now\s+on|next\s+time)(?:\s+(?:this|that|it|forever|always))?[\s,:]+(.+)$/i);
     if (remMatch && remMatch[1] && remMatch[1].trim()) {
-      const val = remMatch[1].trim().slice(0, 220);
+      let val = remMatch[1].trim().slice(0, 220);
+      if (/^(?:forever|always|in\s+the\s+app|this\s+forever|this\s+forever\s+in\s+the\s+app)$/i.test(val)) val = cleaned.slice(0, 220);
       const slug = val.slice(0, 40).toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || "note";
       facts.set("fact:" + slug, { key: "fact:" + slug, label: "Remembered", value: val });
+    } else if (/\bremember\b.*\bforever\b/i.test(cleaned)) {
+      const slug = cleaned.slice(0, 40).toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || "note";
+      facts.set("fact:" + slug, { key: "fact:" + slug, label: "Remembered", value: cleaned.slice(0, 220) });
     }
     const lessonMatch = cleaned.match(/\b(?:you\s+made\s+a\s+mistake|that\s+was\s+(?:wrong|a\s+mistake)|learn\s+from\s+(?:this|your\s+mistake)|don't\s+do|do\s+not\s+do|never\s+do|instead\s+of)\b(.+)$/i);
     if (lessonMatch && cleaned.length <= 260) {
@@ -1113,10 +1154,19 @@
       persistFn();
     }
 
+    function syncAndroidMemory(factsList) {
+      if (hasAndroidBridge() && typeof window.QuadrisAndroid.syncMemoryFacts === "function") {
+        try {
+          window.QuadrisAndroid.syncMemoryFacts(JSON.stringify(factsList || []));
+        } catch (_) {}
+      }
+    }
+
     function learnFromText(rawText) {
       const learned = extractMemoryFactsJs(rawText);
       if (learned.length > 0 && state.settings.save_history_enabled) {
         state.memoryFacts = mergeMemoryFactsJs(state.memoryFacts, learned);
+        syncAndroidMemory(state.memoryFacts);
         persistFn();
       }
       return learned;
@@ -2649,7 +2699,7 @@
         const res = await callVercelRpc("send_message", [
           effectiveText,
           recentHistory,
-          { ...state.settings, routines: state.routines || [] },
+          { ...state.settings, routines: state.routines || [], reminders: state.reminders || [] },
           state.memoryFacts || [],
           store.buildPastChatSummaries(),
         ]);
@@ -2669,6 +2719,12 @@
 
         if (Array.isArray(res.learned_facts) && res.learned_facts.length > 0 && state.settings.save_history_enabled) {
           state.memoryFacts = mergeMemoryFactsJs(state.memoryFacts, res.learned_facts);
+          if (hasAndroidBridge() && typeof window.QuadrisAndroid.syncMemoryFacts === "function") {
+            try {
+              window.QuadrisAndroid.syncMemoryFacts(JSON.stringify(state.memoryFacts));
+            } catch (_) {}
+          }
+          persist();
         }
 
         if (Array.isArray(res.tool_events) && res.tool_events.length > 0) {

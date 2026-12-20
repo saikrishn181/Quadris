@@ -14,7 +14,12 @@ from core.memory import (
     format_memory_context,
     resolve_recipient_from_memory,
 )
-from core.quadris_knowledge import is_retry_command, resolve_retry_command
+from core.quadris_knowledge import (
+    QUADRIS_PIN_TO_PIN_SPEC,
+    is_retry_command,
+    needs_quadris_spec,
+    resolve_retry_command,
+)
 from core.tools import get_approved_tools, get_default_handlers, match_rule_command
 from database.database import (
     create_chat_session,
@@ -333,6 +338,13 @@ class Brain:
         )
         memory_block = format_memory_context(facts, past_chats=past_chats)
         sys_prompt = self._settings.system_prompt
+        last_user = ""
+        for item in reversed(trimmed):
+            if item.get("role") == "user":
+                last_user = str(item.get("content", ""))
+                break
+        if needs_quadris_spec(last_user) and "QUADRIS PIN-TO-PIN IDENTITY" not in sys_prompt:
+            sys_prompt = f"{sys_prompt}\n\n{QUADRIS_PIN_TO_PIN_SPEC}"
         if memory_block:
             sys_prompt = f"{sys_prompt}\n\n{memory_block}"
         return [{"role": "system", "content": sys_prompt}, *trimmed]

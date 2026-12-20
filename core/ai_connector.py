@@ -571,8 +571,8 @@ class CloudConnector(AIConnector):
         body: dict[str, Any] = {
             "model": self.model,
             "messages": oai_messages,
-            "temperature": 0.2,
-            "max_tokens": 1024,
+            "temperature": 0.45,
+            "max_tokens": 768,
         }
         if self.model.startswith("nvidia/"):
             body["chat_template_kwargs"] = {"enable_thinking": False}
@@ -634,7 +634,7 @@ class CloudConnector(AIConnector):
 
         body: dict[str, Any] = {
             "contents": contents,
-            "generationConfig": {"temperature": 0.2},
+            "generationConfig": {"temperature": 0.45, "maxOutputTokens": 768},
         }
         if system_instruction is not None:
             body["systemInstruction"] = system_instruction

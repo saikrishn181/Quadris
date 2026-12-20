@@ -107,6 +107,22 @@ def build_quadris_script_document() -> str:
     return QUADRIS_SCRIPT_DOCUMENT
 
 
+def needs_quadris_spec(text: str) -> bool:
+    """Return True only when the user asks about Quadris identity, purpose, or script/architecture."""
+    cleaned = str(text or "").strip()
+    if not cleaned:
+        return False
+    if _QUADRIS_QUESTION_PATTERN.search(cleaned):
+        return True
+    return bool(
+        re.search(
+            r"\b(?:quadris\s+script|script\s+of\s+quadris|quadris\s+architecture|about\s+quadris|purpose\s+of\s+quadris|docs.*quadris|quadris.*docs)\b",
+            cleaned,
+            re.IGNORECASE,
+        )
+    )
+
+
 def answer_quadris_question_offline(text: str) -> str | None:
     """Answer direct questions about Quadris identity, purpose, or script offline."""
     cleaned = text.strip()

@@ -405,6 +405,22 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun syncMemoryFacts(rawJson: String): String {
+            return try {
+                val arr = JSONArray(rawJson)
+                AndroidDeviceControl.saveMemoryFactsJson(this@MainActivity, arr)
+                JSONObject().put("ok", true).put("count", arr.length()).toString()
+            } catch (e: Exception) {
+                JSONObject().put("ok", false).put("error", e.message ?: "Invalid memory JSON.").toString()
+            }
+        }
+
+        @JavascriptInterface
+        fun getMemoryFacts(): String {
+            return AndroidDeviceControl.getMemoryFactsJson(this@MainActivity).toString()
+        }
+
+        @JavascriptInterface
         fun readClipboardText(): String {
             return try {
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
