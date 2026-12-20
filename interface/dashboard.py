@@ -23,11 +23,13 @@ from config.settings import (
     get_cloud_api_key,
 )
 from computer.web import build_email_draft_url, build_search_url, normalize_website_url
+from computer.windows_agent import run_windows_multistep_task
 from computer.windows_control import (
     get_windows_control_capabilities,
     move_cursor_smooth,
     press_key as win_press_key,
     read_active_window as win_read_active_window,
+    show_desktop_notification,
     type_text_human,
 )
 from core.ai_connector import create_connector
@@ -85,6 +87,7 @@ from safety.action_log import ActionLog
 from safety.permissions import verify_access_password
 from voice.recorder import PushToTalkRecorder, RecorderError
 from voice.speech_to_text import SpeechToTextEngine, TranscriptionResult
+from voice.wake_word import WindowsWakeWordListener
 
 def _resolve_web_dir() -> Path:
     """Locate frontend web assets both from source and inside a PyInstaller bundle."""
@@ -229,6 +232,8 @@ class QuadrisBridge:
         self._cancelled_requests: set[int] = set()
         self._stt_cancel_event = threading.Event()
         self._typing_cancel_event = threading.Event()
+        self._windows_task_cancel_event = threading.Event()
+        self._windows_wake_listener: WindowsWakeWordListener | None = None
         self._pending_email_draft: dict[str, str] | None = None
         self._confirm_counter = 0
         self._pending_confirms: dict[int, tuple[threading.Event, dict[str, bool]]] = {}
@@ -738,6 +743,79 @@ class QuadrisBridge:
         """Return safe Windows cursor and screen-control availability details."""
         return get_windows_control_capabilities()
 
+    def show_notification(self, title: str, body: str) -> dict[str, Any]:
+        """Show a native Windows balloon/chime notification (or safe UI fallback)."""
+        result = show_desktop_notification(title, body)
+        if not result.get("native"):
+            self._emit({"type": "notification", "title": str(title or "Quadris"), "body": str(body or "")})
+        return result
+
+    def set_windows_wake_word(self, enabled: bool) -> dict[str, Any]:
+        """Start or stop the native RMS-gated 'Quadris' / 'Qadris' wake-word listener."""
+        if not enabled:
+            if self._windows_wake_listener is not None:
+                self._windows_wake_listener.stop()
+                self._windows_wake_listener = None
+            return {"ok": True, "wakeEnabled": False, "message": "Wake word disabled."}
+
+        locked = self._require_unlocked()
+        if locked is not None:
+            return {"ok": False, "wakeEnabled": False, "error": str(locked["error"])}
+
+        if self._windows_wake_listener is None:
+            self._windows_wake_listener = WindowsWakeWordListener(
+                stt_engine=self._stt_engine,
+                on_wake=self._on_windows_wake_detected,
+                on_error=lambda msg: self._emit(
+                    {"type": "chat_message", "sender": "Quadris", "text": msg, "is_error": True}
+                ),
+            )
+        ok, message = self._windows_wake_listener.start()
+        return {"ok": ok, "wakeEnabled": ok, "message": message}
+
+    def _on_windows_wake_detected(self, inline_command: str) -> None:
+        self._emit({"type": "wake_word", "command": inline_command})
+        if inline_command:
+            self.send_message(inline_command)
+        elif not self._recorder.is_recording:
+            self.toggle_microphone()
+
+    def run_windows_task(self, goal: str) -> dict[str, Any]:
+        """Execute a bounded multi-step Windows desktop workflow with privacy-guarded vision fallback."""
+        locked = self._require_unlocked()
+        if locked is not None:
+            return {"ok": False, "error": str(locked["error"])}
+        clean_goal = str(goal or "").strip()
+        if not clean_goal:
+            return {"ok": False, "error": "Task goal cannot be empty."}
+        self._windows_task_cancel_event.clear()
+
+        def _worker() -> None:
+            self._set_busy(True)
+            self._set_status(AppStatus.THINKING)
+            result = run_windows_multistep_task(
+                goal=clean_goal,
+                connector=self._brain._connector,
+                settings=self._settings,
+                confirm_fn=self.request_user_confirmation,
+                cancel_event=self._windows_task_cancel_event,
+                on_progress=lambda steps: self._emit({"type": "task_steps", "goal": clean_goal, "steps": steps}),
+            )
+            self._emit({"type": "task_steps", "goal": clean_goal, "steps": result.get("steps") or []})
+            self._emit(
+                {
+                    "type": "chat_message",
+                    "sender": "Quadris",
+                    "text": str(result.get("summary") or "Task finished."),
+                    "is_error": not bool(result.get("ok")),
+                }
+            )
+            self._set_busy(False)
+            self._set_status(AppStatus.READY if result.get("ok") else AppStatus.ERROR)
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return {"ok": True, "started": True}
+
     def run_windows_cursor_test(self) -> dict[str, Any]:
         """Smoothly glide the Windows cursor in a small diamond and return to start."""
         locked = self._require_unlocked()
@@ -1076,6 +1154,10 @@ class QuadrisBridge:
 
         self._stt_cancel_event.set()
         self._typing_cancel_event.set()
+        self._windows_task_cancel_event.set()
+        if self._windows_wake_listener is not None:
+            self._windows_wake_listener.stop()
+            self._windows_wake_listener = None
         if self._recorder.is_recording:
             self._recorder.cancel()
 

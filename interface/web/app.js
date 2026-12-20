@@ -355,6 +355,10 @@
       try {
         window.QuadrisAndroid.showNotification(title, body);
       } catch (_) {}
+    } else if (hasPyWebView() && typeof api().show_notification === "function") {
+      try {
+        api().show_notification(title, body);
+      } catch (_) {}
     } else if (typeof window.Notification !== "undefined" && window.Notification.permission === "granted") {
       try {
         new window.Notification(title, { body });
@@ -515,6 +519,25 @@
         const res = parseAndroidJson(window.QuadrisAndroid.setWakeWordEnabled(nextVal));
         if (!res || !res.ok) {
           const msg = (res && res.error) || "Could not toggle Wake word.";
+          window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: msg, is_error: true });
+          return { ok: false, error: msg };
+        }
+        mediaState.wakeEnabled = Boolean(res.wakeEnabled);
+        updateWakeBtnUi();
+        window.quadrisOnEvent({
+          type: "chat_message",
+          sender: "Quadris",
+          text: res.message || (mediaState.wakeEnabled ? "Wake word 'Quadris' enabled." : "Wake word disabled."),
+          is_error: false,
+        });
+        return { ok: true, wakeEnabled: mediaState.wakeEnabled };
+      }
+
+      if (hasPyWebView() && typeof api().set_windows_wake_word === "function") {
+        const nextVal = !mediaState.wakeEnabled;
+        const res = await api().set_windows_wake_word(nextVal);
+        if (!res || !res.ok) {
+          const msg = (res && (res.error || res.message)) || "Could not toggle Windows wake word.";
           window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: msg, is_error: true });
           return { ok: false, error: msg };
         }
@@ -3446,6 +3469,11 @@
           desktopPermissionItems = event.items;
         }
         syncWindowsPermissionsGate();
+        break;
+      case "wake_word":
+        if (event.command) {
+          appendMessage("You", String(event.command), false);
+        }
         break;
       case "status":
         setStatus(event.status || "Ready");

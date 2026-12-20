@@ -5,11 +5,14 @@ from __future__ import annotations
 from collections.abc import Callable
 import ctypes
 from dataclasses import dataclass
+import base64
 import re
+import struct
 import sys
 import threading
 import time
 from typing import Any
+import zlib
 
 INPUT_MOUSE = 0
 INPUT_KEYBOARD = 1
@@ -581,3 +584,185 @@ def read_active_window(max_elements: int = 60, *, backend: Any | None = None) ->
         + ")."
     )
     return ctx
+
+
+def _png_chunk(chunk_type: bytes, data: bytes) -> bytes:
+    crc = zlib.crc32(chunk_type + data) & 0xFFFFFFFF
+    return struct.pack(">I", len(data)) + chunk_type + data + struct.pack(">I", crc)
+
+
+def encode_rgb_png(rgb_bytes: bytes, width: int, height: int) -> bytes:
+    """Encode packed 24-bit RGB bytes into a valid PNG using only the Python stdlib."""
+    if width <= 0 or height <= 0:
+        raise ValueError("Image dimensions must be positive.")
+    expected_len = width * height * 3
+    if len(rgb_bytes) != expected_len:
+        raise ValueError(f"Expected {expected_len} RGB bytes, got {len(rgb_bytes)}.")
+    row_stride = width * 3
+    scanlines = bytearray()
+    for y in range(height):
+        scanlines.append(0)
+        start = y * row_stride
+        scanlines.extend(rgb_bytes[start : start + row_stride])
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    idat = zlib.compress(bytes(scanlines), level=6)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + _png_chunk(b"IHDR", ihdr)
+        + _png_chunk(b"IDAT", idat)
+        + _png_chunk(b"IEND", b"")
+    )
+
+
+def _downsample_bgra_to_rgb(
+    bgra_bytes: bytes,
+    src_w: int,
+    src_h: int,
+    max_width: int = 640,
+) -> tuple[bytes, int, int]:
+    """Nearest-neighbor downsample top-down BGRA pixels to compact RGB bytes."""
+    if src_w <= 0 or src_h <= 0:
+        return b"", 0, 0
+    scale = min(1.0, float(max_width) / float(src_w))
+    dst_w = max(1, int(round(src_w * scale)))
+    dst_h = max(1, int(round(src_h * scale)))
+    out = bytearray(dst_w * dst_h * 3)
+    pos = 0
+    for dy in range(dst_h):
+        sy = min(src_h - 1, int(dy * src_h / dst_h))
+        row_offset = sy * src_w * 4
+        for dx in range(dst_w):
+            sx = min(src_w - 1, int(dx * src_w / dst_w))
+            src_idx = row_offset + sx * 4
+            out[pos] = bgra_bytes[src_idx + 2]
+            out[pos + 1] = bgra_bytes[src_idx + 1]
+            out[pos + 2] = bgra_bytes[src_idx]
+            pos += 3
+    return bytes(out), dst_w, dst_h
+
+
+def capture_screen_png_base64(
+    max_width: int = 640,
+    max_b64_chars: int = 340_000,
+    *,
+    has_password: bool = False,
+) -> str | None:
+    """Capture a RAM-only desktop PNG base64 screenshot, blocked on password screens."""
+    if has_password or sys.platform != "win32":
+        return None
+    user32 = ctypes.windll.user32
+    gdi32 = ctypes.windll.gdi32
+    width = int(user32.GetSystemMetrics(SM_CXSCREEN))
+    height = int(user32.GetSystemMetrics(SM_CYSCREEN))
+    if width <= 0 or height <= 0:
+        return None
+
+    screen_dc = user32.GetDC(0)
+    if not screen_dc:
+        return None
+    mem_dc = 0
+    bitmap = 0
+    old_obj = 0
+    try:
+        mem_dc = gdi32.CreateCompatibleDC(screen_dc)
+        if not mem_dc:
+            return None
+        bitmap = gdi32.CreateCompatibleBitmap(screen_dc, width, height)
+        if not bitmap:
+            return None
+        old_obj = gdi32.SelectObject(mem_dc, bitmap)
+        if not gdi32.BitBlt(mem_dc, 0, 0, width, height, screen_dc, 0, 0, 0x00CC0020):
+            return None
+
+        class _BITMAPINFOHEADER(ctypes.Structure):
+            _fields_ = [
+                ("biSize", ctypes.wintypes.DWORD),
+                ("biWidth", ctypes.wintypes.LONG),
+                ("biHeight", ctypes.wintypes.LONG),
+                ("biPlanes", ctypes.wintypes.WORD),
+                ("biBitCount", ctypes.wintypes.WORD),
+                ("biCompression", ctypes.wintypes.DWORD),
+                ("biSizeImage", ctypes.wintypes.DWORD),
+                ("biXPelsPerMeter", ctypes.wintypes.LONG),
+                ("biYPelsPerMeter", ctypes.wintypes.LONG),
+                ("biClrUsed", ctypes.wintypes.DWORD),
+                ("biClrImportant", ctypes.wintypes.DWORD),
+            ]
+
+        bmi = _BITMAPINFOHEADER()
+        bmi.biSize = ctypes.sizeof(_BITMAPINFOHEADER)
+        bmi.biWidth = width
+        bmi.biHeight = -height
+        bmi.biPlanes = 1
+        bmi.biBitCount = 32
+        bmi.biCompression = 0
+        raw_buf = ctypes.create_string_buffer(width * height * 4)
+        rows = gdi32.GetDIBits(mem_dc, bitmap, 0, height, raw_buf, ctypes.byref(bmi), 0)
+        if rows == 0:
+            return None
+
+        for target_w in (max_width, 480, 360):
+            rgb_bytes, dst_w, dst_h = _downsample_bgra_to_rgb(raw_buf.raw, width, height, max_width=target_w)
+            png_bytes = encode_rgb_png(rgb_bytes, dst_w, dst_h)
+            encoded = base64.b64encode(png_bytes).decode("ascii")
+            if len(encoded) <= max_b64_chars:
+                return encoded
+        return None
+    except Exception:
+        return None
+    finally:
+        if mem_dc and old_obj:
+            gdi32.SelectObject(mem_dc, old_obj)
+        if bitmap:
+            gdi32.DeleteObject(bitmap)
+        if mem_dc:
+            gdi32.DeleteDC(mem_dc)
+        user32.ReleaseDC(0, screen_dc)
+
+
+def show_desktop_notification(title: str, body: str) -> dict[str, Any]:
+    """Trigger a lightweight Windows chime/toast notification without PowerShell."""
+    clean_title = str(title or "Quadris").strip()[:63]
+    clean_body = str(body or "").strip()[:255]
+    if not clean_body:
+        return {"ok": False, "message": "Notification body cannot be empty."}
+    if sys.platform != "win32":
+        return {"ok": True, "native": False, "message": f"{clean_title}: {clean_body}"}
+    try:
+        ctypes.windll.user32.MessageBeep(0x40)
+    except Exception:
+        pass
+    try:
+        class _NOTIFYICONDATAW(ctypes.Structure):
+            _fields_ = [
+                ("cbSize", ctypes.wintypes.DWORD),
+                ("hWnd", ctypes.wintypes.HWND),
+                ("uID", ctypes.wintypes.UINT),
+                ("uFlags", ctypes.wintypes.UINT),
+                ("uCallbackMessage", ctypes.wintypes.UINT),
+                ("hIcon", ctypes.wintypes.HANDLE),
+                ("szTip", ctypes.wintypes.WCHAR * 128),
+                ("dwState", ctypes.wintypes.DWORD),
+                ("dwStateMask", ctypes.wintypes.DWORD),
+                ("szInfo", ctypes.wintypes.WCHAR * 256),
+                ("uTimeoutOrVersion", ctypes.wintypes.UINT),
+                ("szInfoTitle", ctypes.wintypes.WCHAR * 64),
+                ("dwInfoFlags", ctypes.wintypes.DWORD),
+            ]
+
+        nid = _NOTIFYICONDATAW()
+        nid.cbSize = ctypes.sizeof(_NOTIFYICONDATAW)
+        nid.hWnd = ctypes.windll.user32.GetForegroundWindow()
+        nid.uID = 9042
+        nid.uFlags = 0x10
+        nid.szInfoTitle = clean_title
+        nid.szInfo = clean_body
+        nid.dwInfoFlags = 0x01
+        shell32 = ctypes.windll.shell32
+        added = shell32.Shell_NotifyIconW(0x0, ctypes.byref(nid))
+        if added:
+            threading.Timer(6.0, lambda: shell32.Shell_NotifyIconW(0x2, ctypes.byref(nid))).start()
+            return {"ok": True, "native": True, "message": f"Shown notification: {clean_title}"}
+    except Exception:
+        pass
+    return {"ok": True, "native": False, "message": f"{clean_title}: {clean_body}"}

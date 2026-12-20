@@ -60,6 +60,9 @@ ALLOWED_BRIDGE_METHODS = frozenset(
         "resize_floating_bar",
         "move_floating_bar",
         "show_main_window",
+        "set_windows_wake_word",
+        "run_windows_task",
+        "show_notification",
     }
 )
 
