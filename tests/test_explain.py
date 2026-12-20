@@ -167,7 +167,7 @@ class TestExplainCopilot(unittest.TestCase):
                     [],
                     {
                         "ai_provider": "cloud",
-                        "cloud_model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+                        "cloud_model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
                         "screen_context": {
                             "packageName": "com.google.android.youtube",
                             "hasPassword": False,

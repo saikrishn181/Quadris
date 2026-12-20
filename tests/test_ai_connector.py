@@ -255,7 +255,7 @@ class TestAIConnector(unittest.TestCase):
             )
 
         conn = CloudConnector(
-            model="nvidia/nemotron-3.5-lightning-30b-a3b",
+            model="nvidia/nemotron-3.5-super-vl-120b-a12b",
             urlopen_fn=fake_nvidia_tool,
         )
         with patch.dict(os.environ, {"QUADRIS_CLOUD_API_KEY": "nvapi-fake-test"}, clear=True):
@@ -292,7 +292,7 @@ class TestAIConnector(unittest.TestCase):
         self.assertEqual(sent_body["messages"][-1]["tool_call_id"], "call_1")
 
         bad_json_conn = CloudConnector(
-            model="nvidia/nemotron-3.5-lightning-30b-a3b",
+            model="nvidia/nemotron-3.5-super-vl-120b-a12b",
             api_key="nvapi-fake-test",
             urlopen_fn=lambda req, timeout=60: _FakeHTTPResponse(
                 {
@@ -315,7 +315,7 @@ class TestAIConnector(unittest.TestCase):
     def test_cloud_connector_captures_usage_and_rate_headers(self) -> None:
         """Verify CloudConnector records response units and optional rate-limit headers."""
         conn = CloudConnector(
-            model="nvidia/nemotron-3.5-lightning-30b-a3b",
+            model="nvidia/nemotron-3.5-super-vl-120b-a12b",
             api_key="nvapi-fake-test",
             urlopen_fn=lambda req, timeout=60: _FakeHTTPResponse(
                 {

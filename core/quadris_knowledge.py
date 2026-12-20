@@ -46,7 +46,7 @@ QUADRIS_SCRIPT_DOCUMENT = (
     "2. Replaceable AI Adapter Architecture\n"
     "- MockConnector: Works immediately offline for greetings, rule commands, and structured testing.\n"
     "- OllamaConnector: Connects locally to Ollama models on Windows/Linux PCs.\n"
-    "- CloudConnector: Calls NVIDIA NIM (nvidia/nemotron-3.5-lightning-30b-a3b) or Gemini using "
+    "- CloudConnector: Calls NVIDIA NIM (nvidia/nemotron-3.5-super-vl-120b-a12b) or Gemini using "
     "QUADRIS_CLOUD_API_KEY without hardcoding keys in source code.\n\n"
     "3. Core Python Backend Modules\n"
     "- main.py: Initializes settings, SQLite DB, ActionLog, Voice, Brain, and Bridge; runs pywebview or --web.\n"

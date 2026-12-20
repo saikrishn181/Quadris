@@ -1610,7 +1610,7 @@
       settings: {
         ai_provider: "mock",
         ollama_model: "",
-        cloud_model: "nvidia/nemotron-3.5-lightning-30b-a3b",
+        cloud_model: "nvidia/nemotron-3.5-super-vl-120b-a12b",
         allowed_folders: ["~/Desktop", "~/Documents", "~/Downloads"],
         allowed_apps_text: "Notepad=notepad.exe\nCalculator=calc.exe\nChrome=chrome.exe",
         allowed_mobile_apps_text: DEFAULT_MOBILE_APPS_TEXT,
@@ -1676,7 +1676,7 @@
         return "Ollama (" + (state.settings.ollama_model || "not set") + ")";
       }
       if (state.settings.ai_provider === "cloud") {
-        return "Cloud (" + (state.settings.cloud_model || "nvidia/nemotron-3.5-lightning-30b-a3b") + ")";
+        return "Cloud (" + (state.settings.cloud_model || "nvidia/nemotron-3.5-super-vl-120b-a12b") + ")";
       }
       return "Offline Rules";
     }
@@ -2476,7 +2476,7 @@
       settings: {
         ai_provider: pingInfo && pingInfo.cloud_key_configured ? "cloud" : "mock",
         ollama_model: "",
-        cloud_model: (pingInfo && pingInfo.default_cloud_model) || "nvidia/nemotron-3.5-lightning-30b-a3b",
+        cloud_model: (pingInfo && pingInfo.default_cloud_model) || "nvidia/nemotron-3.5-super-vl-120b-a12b",
         allowed_folders: ["~/Desktop", "~/Documents", "~/Downloads"],
         allowed_apps_text: "Notepad=notepad.exe\nCalculator=calc.exe\nChrome=chrome.exe",
         allowed_mobile_apps_text: DEFAULT_MOBILE_APPS_TEXT,
@@ -2542,7 +2542,7 @@
 
     function modelLabel() {
       if (state.settings.ai_provider === "cloud") {
-        return "Cloud (" + (state.settings.cloud_model || "nvidia/nemotron-3.5-lightning-30b-a3b") + ")";
+        return "Cloud (" + (state.settings.cloud_model || "nvidia/nemotron-3.5-super-vl-120b-a12b") + ")";
       }
       return "Offline Rules";
     }
@@ -4596,7 +4596,7 @@
   function populateSettingsForm(data) {
     setProvider.value = data.ai_provider || "mock";
     setOllamaModel.value = data.ollama_model || "";
-    if (setCloudModel) setCloudModel.value = data.cloud_model || "nvidia/nemotron-3.5-lightning-30b-a3b";
+    if (setCloudModel) setCloudModel.value = data.cloud_model || "nvidia/nemotron-3.5-super-vl-120b-a12b";
     if (setSpeechLanguage) {
       setSpeechLanguage.value = data.speech_language || "auto";
       browserMedia.setSpeechLanguageMode(setSpeechLanguage.value);
@@ -4950,8 +4950,8 @@
       ai_provider: setProvider.value,
       ollama_model: setOllamaModel.value,
       cloud_model: setCloudModel
-        ? setCloudModel.value.trim() || "nvidia/nemotron-3.5-lightning-30b-a3b"
-        : "nvidia/nemotron-3.5-lightning-30b-a3b",
+        ? setCloudModel.value.trim() || "nvidia/nemotron-3.5-super-vl-120b-a12b"
+        : "nvidia/nemotron-3.5-super-vl-120b-a12b",
       history_limit: Number(setHistoryLimit ? setHistoryLimit.value : 20),
       cloud_request_limit: Number(setCloudLimit ? setCloudLimit.value : 1000),
       allowed_folders: setAllowedFolders.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean),
