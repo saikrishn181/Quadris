@@ -24,6 +24,7 @@ from config.settings import (
 )
 from computer.web import build_email_draft_url, build_search_url, normalize_website_url
 from computer.windows_agent import run_windows_multistep_task
+from computer.windows_hotkey import WindowsHotkeyListener, describe_hotkeys
 from computer.windows_control import (
     get_windows_control_capabilities,
     move_cursor_smooth,
@@ -234,6 +235,7 @@ class QuadrisBridge:
         self._typing_cancel_event = threading.Event()
         self._windows_task_cancel_event = threading.Event()
         self._windows_wake_listener: WindowsWakeWordListener | None = None
+        self._windows_hotkey_listener: WindowsHotkeyListener | None = None
         self._pending_email_draft: dict[str, str] | None = None
         self._confirm_counter = 0
         self._pending_confirms: dict[int, tuple[threading.Event, dict[str, bool]]] = {}
@@ -384,6 +386,36 @@ class QuadrisBridge:
         except Exception as exc:
             return {"ok": False, "message": f"Could not show floating bar: {exc}"}
         return {"ok": True, "visible": True, "message": "Floating bottom bar enabled."}
+
+    def toggle_floating_bar(self) -> dict[str, Any]:
+        """Show or hide the Windows floating bottom command bar."""
+        if self._floating_bar_visible:
+            return self.stop_floating_bar()
+        return self.start_floating_bar()
+
+    def start_windows_hotkeys(self) -> dict[str, Any]:
+        """Start system-wide Windows hotkeys (Alt+Q: Bottom Bar, Ctrl+Shift+Space: Mic)."""
+        if self._windows_hotkey_listener is None:
+            self._windows_hotkey_listener = WindowsHotkeyListener(
+                on_toggle_bar=self._handle_hotkey_toggle_bar,
+                on_toggle_mic=self._handle_hotkey_toggle_mic,
+            )
+        ok, message = self._windows_hotkey_listener.start()
+        return {"ok": ok, "message": message, "hotkeys": describe_hotkeys()}
+
+    def stop_windows_hotkeys(self) -> None:
+        """Stop system-wide Windows hotkeys cleanly."""
+        if self._windows_hotkey_listener is not None:
+            self._windows_hotkey_listener.stop()
+            self._windows_hotkey_listener = None
+
+    def _handle_hotkey_toggle_bar(self) -> None:
+        if self._require_unlocked() is None:
+            self.toggle_floating_bar()
+
+    def _handle_hotkey_toggle_mic(self) -> None:
+        if self._require_unlocked() is None:
+            self.toggle_microphone()
 
     def stop_floating_bar(self) -> dict[str, Any]:
         """Hide the Windows floating bottom command bar without closing the app."""
@@ -1633,8 +1665,10 @@ def launch_dashboard(bridge: QuadrisBridge) -> int:
     )
     bridge.set_window(window)
     bridge.set_floating_bar_window(bar_window)
+    bridge.start_windows_hotkeys()
 
     def _on_main_closing() -> None:
+        bridge.stop_windows_hotkeys()
         bridge.stop_all()
         try:
             bar_window.destroy()
