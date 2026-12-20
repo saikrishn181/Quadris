@@ -31,16 +31,24 @@ from computer.windows_tray import (
     set_start_with_windows,
 )
 from computer.windows_control import (
+    capture_screen_png_base64,
     get_windows_control_capabilities,
     move_cursor_smooth,
     press_key as win_press_key,
     read_active_window as win_read_active_window,
+    read_clipboard_text,
     show_desktop_notification,
     type_text_human,
 )
 from core.ai_connector import create_connector
 from core.brain import Brain, BrainReply
 from core.daily_brief import build_daily_brief, is_daily_brief_request
+from core.explain import (
+    build_explain_prompt,
+    build_offline_explain_summary,
+    parse_explain_request,
+    redact_sensitive_text,
+)
 from core.email_draft import (
     build_email_composer_prompt,
     build_email_detail_questions,
@@ -1074,6 +1082,59 @@ class QuadrisBridge:
         self._set_status(AppStatus.READY)
         return True
 
+    def explain_current_context(self, source: str = "clipboard", language: str = "auto") -> dict[str, Any]:
+        """Explain copied clipboard text or non-password active screen context concisely."""
+        locked = self._require_unlocked()
+        if locked is not None:
+            return {"ok": False, "error": str(locked["error"]), "explanation": ""}
+        clean_source = "screen" if str(source or "").strip().lower() == "screen" else "clipboard"
+        content_text = ""
+        shot_b64: str | None = None
+        if clean_source == "clipboard":
+            clip = read_clipboard_text()
+            if not clip.get("ok"):
+                return {"ok": False, "explanation": str(clip.get("message") or "Clipboard is empty.")}
+            content_text = redact_sensitive_text(str(clip.get("text") or ""))
+        else:
+            screen = win_read_active_window(max_elements=40)
+            if not screen.get("ok"):
+                return {"ok": False, "explanation": str(screen.get("error") or "Could not read screen.")}
+            has_pwd = bool(screen.get("hasPassword"))
+            elems = [str(e.get("label", "")).strip() for e in (screen.get("elements") or []) if str(e.get("label", "")).strip()]
+            raw_screen = f"Window: {screen.get('title', 'Untitled')}\nControls: {', '.join(elems[:25])}"
+            content_text = redact_sensitive_text(raw_screen)
+            if not has_pwd:
+                shot_b64 = capture_screen_png_base64(has_password=False)
+
+        if self._settings.ai_provider == "mock":
+            summary = build_offline_explain_summary(content_text, source=clean_source)
+            return {"ok": True, "explanation": summary, "source": clean_source}
+
+        prompt = build_explain_prompt(content_text, source=clean_source, language=language)
+        user_msg: dict[str, Any] = {"role": "user", "content": prompt}
+        if shot_b64:
+            user_msg["image_base64"] = shot_b64
+            user_msg["image_mime"] = "image/png"
+        try:
+            resp = self._brain._connector.chat([user_msg], [])
+            text_out = str(getattr(resp, "text", "") or "").strip()
+            if text_out:
+                return {"ok": True, "explanation": text_out, "source": clean_source}
+        except Exception:
+            if shot_b64:
+                try:
+                    resp = self._brain._connector.chat([{"role": "user", "content": prompt}], [])
+                    text_out = str(getattr(resp, "text", "") or "").strip()
+                    if text_out:
+                        return {"ok": True, "explanation": text_out, "source": clean_source}
+                except Exception:
+                    pass
+        return {
+            "ok": True,
+            "explanation": build_offline_explain_summary(content_text, source=clean_source),
+            "source": clean_source,
+        }
+
     def get_daily_brief(self) -> dict[str, Any]:
         """Build today's brief from local reminders, routines, chats, and memory facts."""
         locked = self._require_unlocked()
@@ -1094,6 +1155,15 @@ class QuadrisBridge:
             text_out = str(brief_res.get("brief") or brief_res.get("error") or "No brief available.")
             self._emit({"type": "task_steps", "goal": user_text, "steps": [{"label": "Step 1: Compile today's brief", "status": "done", "detail": "Checked reminders, routines, chats, and memory."}]})
             self._emit({"type": "chat_message", "sender": "Quadris", "text": text_out, "is_error": not bool(brief_res.get("ok"))})
+            self._set_busy(False)
+            self._set_status(AppStatus.READY)
+            return
+        explain_req = parse_explain_request(user_text)
+        if explain_req is not None:
+            exp_res = self.explain_current_context(explain_req["source"], explain_req["language"])
+            msg_out = str(exp_res.get("explanation") or exp_res.get("error") or "Could not explain.")
+            self._emit({"type": "task_steps", "goal": user_text, "steps": [{"label": f"Step 1: Explain {explain_req['source']}", "status": "done" if exp_res.get("ok") else "error", "detail": "Redacted secrets before analysis."}]})
+            self._emit({"type": "chat_message", "sender": "Quadris", "text": msg_out, "is_error": not bool(exp_res.get("ok"))})
             self._set_busy(False)
             self._set_status(AppStatus.READY)
             return

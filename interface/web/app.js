@@ -40,6 +40,7 @@
   const viewHistoryBtn = document.getElementById("view-history-btn");
   const routinesBtn = document.getElementById("routines-btn");
   const dailyBriefBtn = document.getElementById("daily-brief-btn");
+  const explainClipboardBtn = document.getElementById("explain-clipboard-btn");
   const deleteHistoryBtn = document.getElementById("delete-history-btn");
   const downloadAppBtn = document.getElementById("download-app-btn");
   const settingsBtn = document.getElementById("settings-btn");
@@ -4107,6 +4108,36 @@
     dailyBriefBtn.addEventListener("click", () => {
       closeTopMenu();
       chatInput.value = "Give me today's brief";
+      sendCurrentMessage();
+    });
+  }
+
+  if (explainClipboardBtn) {
+    explainClipboardBtn.addEventListener("click", async () => {
+      closeTopMenu();
+      if (hasPyWebView() && typeof api().explain_current_context === "function") {
+        const res = await api().explain_current_context("clipboard", "auto");
+        appendMessage(
+          "Quadris",
+          (res && (res.explanation || res.error)) || "Clipboard is empty.",
+          !(res && res.ok)
+        );
+        return;
+      }
+      let clip = "";
+      if (hasAndroidBridge() && typeof window.QuadrisAndroid.readClipboardText === "function") {
+        const parsed = parseAndroidJson(window.QuadrisAndroid.readClipboardText());
+        if (parsed && parsed.ok) clip = String(parsed.text || "");
+      } else if (navigator.clipboard && typeof navigator.clipboard.readText === "function") {
+        try {
+          clip = String((await navigator.clipboard.readText()) || "");
+        } catch (_) {}
+      }
+      if (!clip.trim()) {
+        appendMessage("Quadris", "Copy some text first, then tap Explain Copied.", true);
+        return;
+      }
+      chatInput.value = "Explain this in simple words: " + clip.slice(0, 1200);
       sendCurrentMessage();
     });
   }

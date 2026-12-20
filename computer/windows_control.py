@@ -766,3 +766,40 @@ def show_desktop_notification(title: str, body: str) -> dict[str, Any]:
     except Exception:
         pass
     return {"ok": True, "native": False, "message": f"{clean_title}: {clean_body}"}
+
+
+def read_clipboard_text(max_chars: int = 4000) -> dict[str, Any]:
+    """Read plain Unicode text from the Windows clipboard using stdlib ctypes."""
+    if sys.platform != "win32":
+        return {"ok": False, "text": "", "message": "Clipboard reading is available only on Windows."}
+    cf_unicodetext = 13
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    user32.OpenClipboard.argtypes = [ctypes.wintypes.HWND]
+    user32.OpenClipboard.restype = ctypes.wintypes.BOOL
+    user32.GetClipboardData.argtypes = [ctypes.wintypes.UINT]
+    user32.GetClipboardData.restype = ctypes.c_void_p
+    user32.CloseClipboard.restype = ctypes.wintypes.BOOL
+    kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
+    kernel32.GlobalLock.restype = ctypes.c_void_p
+    kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+    kernel32.GlobalUnlock.restype = ctypes.wintypes.BOOL
+
+    if not user32.OpenClipboard(None):
+        return {"ok": False, "text": "", "message": "Clipboard is busy right now. Try again."}
+    try:
+        handle = user32.GetClipboardData(cf_unicodetext)
+        if not handle:
+            return {"ok": False, "text": "", "message": "Clipboard has no text copied."}
+        ptr = kernel32.GlobalLock(handle)
+        if not ptr:
+            return {"ok": False, "text": "", "message": "Could not read clipboard memory."}
+        try:
+            text = str(ctypes.wstring_at(ptr) or "")[:max_chars]
+        finally:
+            kernel32.GlobalUnlock(handle)
+        return {"ok": bool(text.strip()), "text": text, "message": "Read clipboard text."}
+    except Exception as exc:
+        return {"ok": False, "text": "", "message": f"Clipboard read failed: {exc}"}
+    finally:
+        user32.CloseClipboard()

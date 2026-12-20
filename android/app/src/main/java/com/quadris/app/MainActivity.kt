@@ -3,6 +3,8 @@ package com.quadris.app
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -400,6 +402,32 @@ class MainActivity : Activity() {
                 requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIF_REQ_CODE)
             }
             return AndroidDeviceControl.showLocalNotification(this@MainActivity, title, body).toString()
+        }
+
+        @JavascriptInterface
+        fun readClipboardText(): String {
+            return try {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    ?: return JSONObject().put("ok", false).put("text", "").put("message", "Clipboard unavailable.").toString()
+                val clip = cm.primaryClip
+                val raw = if (clip != null && clip.itemCount > 0) {
+                    clip.getItemAt(0).coerceToText(this@MainActivity)?.toString() ?: ""
+                } else {
+                    ""
+                }
+                val clean = raw.take(4000)
+                JSONObject()
+                    .put("ok", clean.isNotBlank())
+                    .put("text", clean)
+                    .put("message", if (clean.isNotBlank()) "Read clipboard text." else "Clipboard has no text copied.")
+                    .toString()
+            } catch (e: Exception) {
+                JSONObject()
+                    .put("ok", false)
+                    .put("text", "")
+                    .put("message", e.message ?: "Clipboard read blocked by Android.")
+                    .toString()
+            }
         }
 
         @JavascriptInterface

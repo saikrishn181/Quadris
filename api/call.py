@@ -23,6 +23,12 @@ from config.settings import DEFAULT_CLOUD_MODEL, Settings, SettingsError, get_cl
 from core.ai_connector import CloudConnector, ConnectorError, create_connector
 from core.brain import Brain
 from core.daily_brief import build_daily_brief, is_daily_brief_request
+from core.explain import (
+    build_explain_prompt,
+    build_offline_explain_summary,
+    parse_explain_request,
+    redact_sensitive_text,
+)
 from core.email_draft import (
     build_email_composer_prompt,
     build_email_detail_questions,
@@ -743,6 +749,34 @@ def handle_vercel_rpc(method: str, args: list[Any]) -> tuple[HTTPStatus, dict[st
                 "result": {
                     "ok": True,
                     "reply": brief_text,
+                    "action_urls": [],
+                    "tool_events": tool_events,
+                    "created_notes": [],
+                    "learned_facts": newly_learned,
+                    "usage": None,
+                },
+            }
+        explain_req = parse_explain_request(text)
+        if explain_req is not None:
+            clip_text = redact_sensitive_text(str(settings_payload.get("clipboard_text") or ""))
+            if not clip_text:
+                msg = "Copy some text first (or click Explain Copied), then ask 'explain this'."
+            elif settings.ai_provider == "cloud":
+                prompt = build_explain_prompt(clip_text, source=explain_req["source"], language=explain_req["language"])
+                try:
+                    exp_conn = create_connector(settings)
+                    exp_resp = exp_conn.chat([{"role": "user", "content": prompt}], [])
+                    msg = str(exp_resp.text or "").strip() or build_offline_explain_summary(clip_text, explain_req["source"])
+                except Exception:
+                    msg = build_offline_explain_summary(clip_text, explain_req["source"])
+            else:
+                msg = build_offline_explain_summary(clip_text, explain_req["source"])
+            tool_events.append({"tool": "explain", "status": "ok", "detail": f"Explained {explain_req['source']}."})
+            return HTTPStatus.OK, {
+                "ok": True,
+                "result": {
+                    "ok": True,
+                    "reply": msg,
                     "action_urls": [],
                     "tool_events": tool_events,
                     "created_notes": [],
