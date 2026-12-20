@@ -1,6 +1,15 @@
 (() => {
   "use strict";
 
+  const winPermGate = document.getElementById("win-perm-gate");
+  const winPermList = document.getElementById("win-perm-list");
+  const winPermProgress = document.getElementById("win-perm-progress");
+  const winPermError = document.getElementById("win-perm-error");
+  const winPermAcceptAllBtn = document.getElementById("win-perm-accept-all-btn");
+  const winPermContinueBtn = document.getElementById("win-perm-continue-btn");
+  const windowsControlSection = document.getElementById("windows-control-section");
+  const windowsControlStatus = document.getElementById("windows-control-status");
+  const winReviewPermsBtn = document.getElementById("win-review-perms-btn");
   const authGate = document.getElementById("auth-gate");
   const authForm = document.getElementById("auth-form");
   const authPasswordInput = document.getElementById("auth-password-input");
@@ -118,6 +127,10 @@
   const resetCloudUsageBtn = document.getElementById("reset-cloud-usage-btn");
 
   let isBusy = false;
+  let lastUnlockedState = false;
+  let desktopPermissionsRequired = false;
+  let desktopPermissionsAccepted = true;
+  let desktopPermissionItems = [];
   let activeConfirmId = null;
   let localConfirmCounter = 0;
   let sessionSupabaseKey = "";
@@ -2870,7 +2883,152 @@
     return previewBridge;
   }
 
+  const DEFAULT_WINDOWS_PERM_ITEMS = [
+    {
+      key: "microphone",
+      title: "Microphone & Voice",
+      description: "Allow push-to-talk and hands-free voice commands.",
+      granted: false,
+    },
+    {
+      key: "cursor_accessibility",
+      title: "Cursor & UI Accessibility",
+      description: "Allow visible cursor movement, clicks, and typing in apps when you ask.",
+      granted: false,
+    },
+    {
+      key: "screen_fallback",
+      title: "Privacy-Guarded Screen Fallback",
+      description: "Allow RAM-only screenshots on non-password screens when buttons lack labels.",
+      granted: false,
+    },
+    {
+      key: "floating_bar",
+      title: "Floating Bottom Command Bar",
+      description: "Allow an always-on-top bottom command bar across desktop windows.",
+      granted: false,
+    },
+    {
+      key: "apps_folders",
+      title: "Installed Apps & Allowed Folders",
+      description: "Allow scanning installed apps and creating files inside allowed folders.",
+      granted: false,
+    },
+    {
+      key: "notifications",
+      title: "Reminder Alerts & Notifications",
+      description: "Allow scheduled reminder notifications and status alerts.",
+      granted: false,
+    },
+  ];
+
+  function getActivePermissionItems() {
+    return Array.isArray(desktopPermissionItems) && desktopPermissionItems.length > 0
+      ? desktopPermissionItems
+      : DEFAULT_WINDOWS_PERM_ITEMS;
+  }
+
+  function updateWindowsPermProgress() {
+    if (!winPermList || !winPermProgress || !winPermContinueBtn) return;
+    const checks = Array.from(winPermList.querySelectorAll(".win-perm-check"));
+    const grantedCount = checks.filter((box) => box.checked).length;
+    const total = checks.length || DEFAULT_WINDOWS_PERM_ITEMS.length;
+    winPermProgress.textContent = grantedCount + " / " + total + " permissions accepted";
+    winPermContinueBtn.disabled = grantedCount < total;
+  }
+
+  async function openWindowsSettingsShortcut(permKey) {
+    if (!permKey || typeof api().open_windows_permission_settings !== "function") return;
+    try {
+      const res = await api().open_windows_permission_settings(permKey);
+      if (winPermError && winPermGate && !winPermGate.classList.contains("hidden")) {
+        winPermError.textContent = res && res.ok ? "" : ((res && res.message) || "Could not open Windows Settings.");
+      } else if (res && res.message) {
+        setSettingsFeedback(res.message, res.ok ? "ok" : "error");
+      }
+    } catch (_) {}
+  }
+
+  function renderWindowsPermissionsList() {
+    if (!winPermList) return;
+    winPermList.innerHTML = "";
+    const items = getActivePermissionItems();
+    for (const item of items) {
+      const row = document.createElement("div");
+      row.className = "win-perm-row";
+
+      const label = document.createElement("label");
+      label.className = "win-perm-label";
+
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.className = "win-perm-check";
+      box.dataset.permKey = String(item.key || "");
+      box.checked = Boolean(item.granted);
+      box.addEventListener("change", () => {
+        if (winPermError) winPermError.textContent = "";
+        updateWindowsPermProgress();
+      });
+
+      const meta = document.createElement("div");
+      meta.className = "win-perm-meta";
+      const titleEl = document.createElement("span");
+      titleEl.className = "win-perm-title";
+      titleEl.textContent = String(item.title || item.key || "");
+      const descEl = document.createElement("span");
+      descEl.className = "win-perm-desc";
+      descEl.textContent = String(item.description || "");
+      meta.appendChild(titleEl);
+      meta.appendChild(descEl);
+      label.appendChild(box);
+      label.appendChild(meta);
+
+      const settingsBtnEl = document.createElement("button");
+      settingsBtnEl.type = "button";
+      settingsBtnEl.className = "outline-btn mini-btn";
+      settingsBtnEl.textContent = "Settings";
+      settingsBtnEl.addEventListener("click", () => {
+        openWindowsSettingsShortcut(String(item.key || ""));
+      });
+
+      row.appendChild(label);
+      row.appendChild(settingsBtnEl);
+      winPermList.appendChild(row);
+    }
+    updateWindowsPermProgress();
+  }
+
+  function refreshWindowsControlStatus() {
+    if (!windowsControlSection || !windowsControlStatus) return;
+    const showWindows = desktopPermissionsRequired || hasPyWebView();
+    windowsControlSection.classList.toggle("hidden", !showWindows);
+    if (!showWindows) return;
+    const items = getActivePermissionItems();
+    const acceptedCount = items.filter((item) => Boolean(item.granted)).length;
+    const stateLabel = desktopPermissionsAccepted
+      ? "All " + items.length + " Windows permissions accepted."
+      : acceptedCount + " / " + items.length + " Windows permissions accepted (approval required).";
+    windowsControlStatus.textContent = stateLabel;
+  }
+
+  function syncWindowsPermissionsGate() {
+    if (!winPermGate) return;
+    const mustShow = desktopPermissionsRequired && !desktopPermissionsAccepted;
+    if (mustShow) {
+      renderWindowsPermissionsList();
+      winPermGate.classList.remove("hidden");
+      appShell.classList.add("app-locked");
+    } else {
+      winPermGate.classList.add("hidden");
+      if (lastUnlockedState) {
+        appShell.classList.remove("app-locked");
+      }
+    }
+    refreshWindowsControlStatus();
+  }
+
   function setAuthUnlocked(unlocked) {
+    lastUnlockedState = Boolean(unlocked);
     if (hasAndroidBridge() && typeof window.QuadrisAndroid.setUnlockState === "function") {
       try {
         window.QuadrisAndroid.setUnlockState(Boolean(unlocked));
@@ -2878,16 +3036,21 @@
     }
     if (unlocked) {
       authGate.classList.add("hidden");
-      appShell.classList.remove("app-locked");
+      if (!desktopPermissionsRequired || desktopPermissionsAccepted) {
+        appShell.classList.remove("app-locked");
+        chatInput.focus();
+        showDevicePromptIfFirstVisit();
+      } else {
+        appShell.classList.add("app-locked");
+      }
       authError.textContent = "";
       authPasswordInput.value = "";
-      chatInput.focus();
-      showDevicePromptIfFirstVisit();
     } else {
       authGate.classList.remove("hidden");
       appShell.classList.add("app-locked");
       authPasswordInput.focus();
     }
+    syncWindowsPermissionsGate();
   }
 
   function setStatus(status) {
@@ -3264,6 +3427,14 @@
     switch (event.type) {
       case "auth":
         setAuthUnlocked(Boolean(event.unlocked));
+        break;
+      case "desktop_permissions":
+        desktopPermissionsRequired = Boolean(event.required);
+        desktopPermissionsAccepted = Boolean(event.accepted);
+        if (Array.isArray(event.items)) {
+          desktopPermissionItems = event.items;
+        }
+        syncWindowsPermissionsGate();
         break;
       case "status":
         setStatus(event.status || "Ready");
@@ -4101,6 +4272,16 @@
         refreshAndroidControlStatus();
       }
     }
+    if (typeof data.desktop_permissions_required === "boolean") {
+      desktopPermissionsRequired = data.desktop_permissions_required;
+    }
+    if (typeof data.desktop_permissions_accepted === "boolean") {
+      desktopPermissionsAccepted = data.desktop_permissions_accepted;
+    }
+    if (Array.isArray(data.desktop_permission_items)) {
+      desktopPermissionItems = data.desktop_permission_items;
+    }
+    refreshWindowsControlStatus();
     refreshDeviceSummaryBox();
     setSaveHistory.checked = Boolean(data.save_history_enabled);
     if (setVoiceReply) setVoiceReply.checked = voiceReplyEnabled;
@@ -4112,7 +4293,76 @@
   if (devicesBtn) {
     devicesBtn.addEventListener("click", () => {
       closeTopMenu();
+      if (desktopPermissionsRequired || hasPyWebView()) {
+        if (winPermError) winPermError.textContent = "";
+        renderWindowsPermissionsList();
+        if (winPermGate) winPermGate.classList.remove("hidden");
+        return;
+      }
       if (deviceCheckModal) deviceCheckModal.classList.remove("hidden");
+    });
+  }
+
+  if (winReviewPermsBtn) {
+    winReviewPermsBtn.addEventListener("click", () => {
+      if (winPermError) winPermError.textContent = "";
+      renderWindowsPermissionsList();
+      if (winPermGate) winPermGate.classList.remove("hidden");
+    });
+  }
+
+  document.querySelectorAll("[data-win-setting]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      openWindowsSettingsShortcut(btn.getAttribute("data-win-setting") || "");
+    });
+  });
+
+  if (winPermAcceptAllBtn) {
+    winPermAcceptAllBtn.addEventListener("click", () => {
+      if (!winPermList) return;
+      winPermList.querySelectorAll(".win-perm-check").forEach((box) => {
+        box.checked = true;
+      });
+      if (winPermError) winPermError.textContent = "";
+      updateWindowsPermProgress();
+    });
+  }
+
+  if (winPermContinueBtn) {
+    winPermContinueBtn.addEventListener("click", async () => {
+      if (!winPermList) return;
+      const grantedMap = {};
+      winPermList.querySelectorAll(".win-perm-check").forEach((box) => {
+        const key = box.dataset.permKey;
+        if (key) grantedMap[key] = Boolean(box.checked);
+      });
+      winPermContinueBtn.disabled = true;
+      if (winPermError) winPermError.textContent = "";
+      try {
+        const res = await api().accept_desktop_permissions(grantedMap);
+        if (!res || res.ok === false) {
+          if (winPermError) {
+            winPermError.textContent = (res && res.error) || "Accept all required permissions to continue.";
+          }
+          updateWindowsPermProgress();
+          return;
+        }
+        desktopPermissionsRequired = Boolean(res.required);
+        desktopPermissionsAccepted = Boolean(res.accepted);
+        if (Array.isArray(res.items)) {
+          desktopPermissionItems = res.items;
+        }
+        syncWindowsPermissionsGate();
+        if (lastUnlockedState) {
+          await applyInitialStateFromBridge();
+          appendMessage("Quadris", "All Windows permissions accepted. Quadris is ready.", false);
+        }
+      } catch (err) {
+        if (winPermError) {
+          winPermError.textContent = (err && err.message) || "Could not save permissions.";
+        }
+        updateWindowsPermProgress();
+      }
     });
   }
 
@@ -4471,6 +4721,11 @@
     try {
       const initial = await api().get_initial_state();
       if (!initial || initial.ok === false) return;
+      desktopPermissionsRequired = Boolean(initial.desktop_permissions_required);
+      desktopPermissionsAccepted = Boolean(initial.desktop_permissions_accepted);
+      if (Array.isArray(initial.desktop_permission_items)) {
+        desktopPermissionItems = initial.desktop_permission_items;
+      }
       setAuthUnlocked(Boolean(initial.unlocked));
       if (initial.model_label) modelPill.textContent = String(initial.model_label);
       if (cloudWarningPill) {

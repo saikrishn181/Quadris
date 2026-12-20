@@ -34,6 +34,25 @@ DEFAULT_SPEECH_LANGUAGE = "auto"
 ALLOWED_SPEECH_LANGUAGES = frozenset({"auto", "en-IN", "te-IN", "hi-IN"})
 DEFAULT_SAVE_HISTORY_ENABLED = True
 DEFAULT_DEVICE_AUTHORIZED = False
+DEFAULT_DESKTOP_PERMISSIONS_ACCEPTED = False
+REQUIRED_DESKTOP_PERMISSIONS: tuple[str, ...] = (
+    "microphone",
+    "cursor_accessibility",
+    "screen_fallback",
+    "floating_bar",
+    "apps_folders",
+    "notifications",
+)
+
+
+def default_desktop_permissions() -> dict[str, bool]:
+    """Return initial False state for every required Windows permission."""
+    return {key: False for key in REQUIRED_DESKTOP_PERMISSIONS}
+
+
+def all_desktop_permissions_granted(perms: dict[str, bool]) -> bool:
+    """Return True only when every required Windows permission flag is True."""
+    return all(bool(perms.get(key, False)) for key in REQUIRED_DESKTOP_PERMISSIONS)
 
 
 class SettingsError(ValueError):
@@ -78,6 +97,8 @@ class Settings:
     speech_language: str = DEFAULT_SPEECH_LANGUAGE
     save_history_enabled: bool = DEFAULT_SAVE_HISTORY_ENABLED
     device_authorized: bool = DEFAULT_DEVICE_AUTHORIZED
+    desktop_permissions_accepted: bool = DEFAULT_DESKTOP_PERMISSIONS_ACCEPTED
+    desktop_permissions: dict[str, bool] = field(default_factory=default_desktop_permissions)
 
     def __post_init__(self) -> None:
         """Validate core settings fields."""
@@ -151,6 +172,24 @@ class Settings:
         if not isinstance(self.device_authorized, bool):
             raise SettingsError("device_authorized must be a boolean.")
 
+        if not isinstance(self.desktop_permissions_accepted, bool):
+            raise SettingsError("desktop_permissions_accepted must be a boolean.")
+
+        if not isinstance(self.desktop_permissions, dict):
+            raise SettingsError("desktop_permissions must be a mapping of permission flags.")
+
+        normalized_perms = default_desktop_permissions()
+        for key in REQUIRED_DESKTOP_PERMISSIONS:
+            raw_val = self.desktop_permissions.get(key, False)
+            if not isinstance(raw_val, bool):
+                raise SettingsError(f"desktop_permissions['{key}'] must be a boolean.")
+            normalized_perms[key] = raw_val
+        self.desktop_permissions = normalized_perms
+        if self.desktop_permissions_accepted and not all_desktop_permissions_granted(
+            self.desktop_permissions
+        ):
+            self.desktop_permissions_accepted = False
+
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-serializable dictionary of all settings."""
         return asdict(self)
@@ -180,6 +219,12 @@ class Settings:
                 "save_history_enabled", defaults.save_history_enabled
             ),
             device_authorized=data.get("device_authorized", defaults.device_authorized),
+            desktop_permissions_accepted=data.get(
+                "desktop_permissions_accepted", defaults.desktop_permissions_accepted
+            ),
+            desktop_permissions=data.get(
+                "desktop_permissions", default_desktop_permissions()
+            ),
         )
 
 

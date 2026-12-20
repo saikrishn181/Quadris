@@ -50,6 +50,9 @@ ALLOWED_BRIDGE_METHODS = frozenset(
         "add_reminder",
         "complete_reminder",
         "delete_reminder",
+        "get_desktop_permissions_status",
+        "accept_desktop_permissions",
+        "open_windows_permission_settings",
     }
 )
 

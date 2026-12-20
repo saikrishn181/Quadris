@@ -9,9 +9,28 @@
   <title>Quadris</title>
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="styles.css?v=19" />
+  <link rel="stylesheet" href="styles.css?v=20" />
 </head>
 <body>
+  <div id="win-perm-gate" class="win-perm-gate hidden" role="dialog" aria-modal="true" aria-labelledby="win-perm-title">
+    <div class="win-perm-card surface-card">
+      <div class="win-perm-head">
+        <div class="auth-mark" aria-hidden="true">Q</div>
+        <div>
+          <h2 id="win-perm-title">Windows Permissions Required</h2>
+          <p class="auth-sub">Accept all permissions below before Quadris can start on Windows.</p>
+        </div>
+      </div>
+      <div id="win-perm-list" class="win-perm-list"></div>
+      <div id="win-perm-progress" class="limit-note">0 / 6 permissions accepted</div>
+      <p id="win-perm-error" class="auth-error" role="alert"></p>
+      <div class="win-perm-actions">
+        <button id="win-perm-accept-all-btn" class="outline-btn" type="button">Accept All</button>
+        <button id="win-perm-continue-btn" class="primary-btn" type="button" disabled>Allow All &amp; Continue</button>
+      </div>
+    </div>
+  </div>
+
   <div id="auth-gate" class="auth-gate" role="dialog" aria-modal="true" aria-labelledby="auth-title">
     <div class="auth-card surface-card">
       <div class="auth-mark" aria-hidden="true">Q</div>
@@ -333,6 +352,16 @@
               <span class="limit-note">Detected hardware &amp; permissions are noted below.</span>
             </div>
             <div id="device-summary-box" class="device-summary-box">No device check run yet.</div>
+            <div id="windows-control-section" class="hidden">
+              <div id="windows-control-status" class="device-summary-box">Windows permissions status unavailable.</div>
+              <div class="test-row">
+                <button id="win-review-perms-btn" class="primary-btn mini-btn" type="button">Review Permissions</button>
+                <button class="outline-btn mini-btn" type="button" data-win-setting="microphone">Mic Settings</button>
+                <button class="outline-btn mini-btn" type="button" data-win-setting="cursor_accessibility">Cursor Settings</button>
+                <button class="outline-btn mini-btn" type="button" data-win-setting="notifications">Alerts Settings</button>
+                <button class="outline-btn mini-btn" type="button" data-win-setting="apps_folders">Apps Settings</button>
+              </div>
+            </div>
             <div id="android-server-section" class="hidden">
               <div id="android-control-status" class="device-summary-box">Android Overlay &amp; Cursor status unavailable.</div>
               <div class="test-row">
@@ -418,6 +447,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=37"></script>
+  <script src="app.js?v=38"></script>
 </body>
 </html>

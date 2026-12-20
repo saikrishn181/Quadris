@@ -11,7 +11,14 @@ import sys
 import threading
 from typing import Any
 
-from config.settings import Settings, SettingsError, get_cloud_api_key
+from config.settings import (
+    REQUIRED_DESKTOP_PERMISSIONS,
+    Settings,
+    SettingsError,
+    all_desktop_permissions_granted,
+    default_desktop_permissions,
+    get_cloud_api_key,
+)
 from computer.web import build_email_draft_url, build_search_url, normalize_website_url
 from core.ai_connector import create_connector
 from core.brain import Brain, BrainReply
@@ -81,6 +88,50 @@ class AppStatus(str, Enum):
     ERROR = "Error"
 
 
+DESKTOP_PERMISSION_ITEMS: tuple[dict[str, str], ...] = (
+    {
+        "key": "microphone",
+        "title": "Microphone & Voice",
+        "description": "Allow push-to-talk and hands-free voice commands.",
+        "windows_uri": "ms-settings:privacy-microphone",
+    },
+    {
+        "key": "cursor_accessibility",
+        "title": "Cursor & UI Accessibility",
+        "description": "Allow visible cursor movement, clicks, and typing in apps when you ask.",
+        "windows_uri": "ms-settings:easeofaccess-cursorandpointersize",
+    },
+    {
+        "key": "screen_fallback",
+        "title": "Privacy-Guarded Screen Fallback",
+        "description": "Allow RAM-only screenshots on non-password screens when buttons lack labels.",
+        "windows_uri": "ms-settings:privacy",
+    },
+    {
+        "key": "floating_bar",
+        "title": "Floating Bottom Command Bar",
+        "description": "Allow an always-on-top bottom command bar across desktop windows.",
+        "windows_uri": "ms-settings:display",
+    },
+    {
+        "key": "apps_folders",
+        "title": "Installed Apps & Allowed Folders",
+        "description": "Allow scanning installed apps and creating files inside allowed folders.",
+        "windows_uri": "ms-settings:appsfeatures",
+    },
+    {
+        "key": "notifications",
+        "title": "Reminder Alerts & Notifications",
+        "description": "Allow scheduled reminder notifications and status alerts.",
+        "windows_uri": "ms-settings:notifications",
+    },
+)
+
+WINDOWS_SETTINGS_URIS: dict[str, str] = {
+    item["key"]: item["windows_uri"] for item in DESKTOP_PERMISSION_ITEMS
+}
+
+
 def format_model_label(settings: Settings) -> str:
     """Build a readable model label for the UI header."""
     if settings.ai_provider == "ollama":
@@ -120,6 +171,7 @@ class QuadrisBridge:
         db_path: Path | None = None,
         emit_event: Callable[[dict[str, Any]], None] | None = None,
         connector_factory: Callable[[Settings], Any] | None = None,
+        require_desktop_permissions: bool = False,
     ) -> None:
         """Initialize the thread-safe UI bridge."""
         self._settings = settings
@@ -138,6 +190,7 @@ class QuadrisBridge:
         self._window: Any | None = None
         self._lock = threading.Lock()
         self._unlocked = bool(settings.device_authorized)
+        self._require_desktop_permissions = bool(require_desktop_permissions)
         self._busy = False
         self._status = AppStatus.READY
         self._request_counter = 0
@@ -160,11 +213,91 @@ class QuadrisBridge:
         with self._lock:
             return self._unlocked
 
+    @property
+    def are_desktop_permissions_accepted(self) -> bool:
+        """Return True when all required Windows permissions are explicitly granted."""
+        return bool(
+            self._settings.desktop_permissions_accepted
+            and all_desktop_permissions_granted(self._settings.desktop_permissions)
+        )
+
     def _require_unlocked(self) -> dict[str, Any] | None:
-        """Return an error payload if the app is currently locked."""
+        """Return an error payload if the app is locked or awaiting Windows permissions."""
+        if self._require_desktop_permissions and not self.are_desktop_permissions_accepted:
+            return {"ok": False, "error": "Accept all required Windows permissions first."}
         if not self.is_unlocked:
             return {"ok": False, "error": "Locked. Enter the access password first."}
         return None
+
+    def get_desktop_permissions_status(self) -> dict[str, Any]:
+        """Return safe Windows permission acceptance state and checklist metadata."""
+        perms = dict(self._settings.desktop_permissions)
+        missing = [key for key in REQUIRED_DESKTOP_PERMISSIONS if not perms.get(key, False)]
+        items = [
+            {
+                "key": item["key"],
+                "title": item["title"],
+                "description": item["description"],
+                "granted": bool(perms.get(item["key"], False)),
+            }
+            for item in DESKTOP_PERMISSION_ITEMS
+        ]
+        return {
+            "ok": True,
+            "required": self._require_desktop_permissions,
+            "accepted": self.are_desktop_permissions_accepted,
+            "permissions": perms,
+            "missing": missing,
+            "items": items,
+        }
+
+    def accept_desktop_permissions(self, granted_map: dict[str, Any]) -> dict[str, Any]:
+        """Persist Windows onboarding permission consent only after every item is approved."""
+        if not isinstance(granted_map, dict):
+            return {"ok": False, "error": "Permission choices must be provided as an object."}
+
+        updated_perms = default_desktop_permissions()
+        missing: list[str] = []
+        for key in REQUIRED_DESKTOP_PERMISSIONS:
+            is_granted = granted_map.get(key) is True
+            updated_perms[key] = is_granted
+            if not is_granted:
+                missing.append(key)
+
+        if missing:
+            self._settings.desktop_permissions = updated_perms
+            self._settings.desktop_permissions_accepted = False
+            persist_updated_settings(self._settings, self._config_path, self._db_path)
+            return {
+                "ok": False,
+                "error": "All required Windows permissions must be accepted before continuing.",
+                "missing": missing,
+                "accepted": False,
+            }
+
+        self._settings.desktop_permissions = updated_perms
+        self._settings.desktop_permissions_accepted = True
+        persist_updated_settings(self._settings, self._config_path, self._db_path)
+        status = self.get_desktop_permissions_status()
+        self._emit({"type": "desktop_permissions", **status})
+        return status
+
+    def open_windows_permission_settings(self, permission_key: str) -> dict[str, Any]:
+        """Open an allowlisted Windows Settings page for a permission without using a shell."""
+        clean_key = str(permission_key or "").strip().lower()
+        uri = WINDOWS_SETTINGS_URIS.get(clean_key)
+        if not uri:
+            return {"ok": False, "message": "Unknown Windows permission settings page."}
+        if sys.platform != "win32" or not hasattr(os, "startfile"):
+            return {
+                "ok": False,
+                "message": f"Windows Settings shortcut ({uri}) is available only on Windows.",
+            }
+        try:
+            os.startfile(uri)
+        except OSError as exc:
+            return {"ok": False, "message": f"Could not open Windows Settings: {exc}"}
+        return {"ok": True, "message": "Opened Windows Settings."}
 
     def set_window(self, window: Any) -> None:
         """Attach the pywebview Window instance for pushing UI events."""
@@ -258,16 +391,22 @@ class QuadrisBridge:
     def get_initial_state(self) -> dict[str, Any]:
         """Return initial UI state once frontend initializes."""
         unlocked = self.is_unlocked
+        perm_status = self.get_desktop_permissions_status()
+        access_ready = unlocked and (not perm_status["required"] or perm_status["accepted"])
         return {
             "unlocked": unlocked,
+            "desktop_permissions_required": perm_status["required"],
+            "desktop_permissions_accepted": perm_status["accepted"],
+            "desktop_permissions": perm_status["permissions"],
+            "desktop_permission_items": perm_status["items"],
             "model_label": format_model_label(self._settings),
             "cloud_active": self._settings.ai_provider == "cloud",
             "status": self._status.value,
             "save_history_enabled": self._settings.save_history_enabled,
             "speech_language": self._settings.speech_language,
-            "action_log": self._action_log.recent(limit=50) if unlocked else [],
-            "active_session_id": self._brain.active_session_id if unlocked else None,
-            "active_messages": self._brain.get_saved_history() if unlocked else [],
+            "action_log": self._action_log.recent(limit=50) if access_ready else [],
+            "active_session_id": self._brain.active_session_id if access_ready else None,
+            "active_messages": self._brain.get_saved_history() if access_ready else [],
         }
 
     def unlock_app(self, password: str) -> dict[str, Any]:
@@ -796,6 +935,9 @@ class QuadrisBridge:
         data["cloud_key_configured"] = bool(get_cloud_api_key())
         data["supabase_configured"] = is_supabase_configured()
         data["usage_limits"] = self._build_usage_limits()
+        data["desktop_permissions_required"] = self._require_desktop_permissions
+        data["desktop_permissions_accepted"] = self.are_desktop_permissions_accepted
+        data["desktop_permission_items"] = self.get_desktop_permissions_status()["items"]
         return data
 
     def list_routines(self) -> list[dict[str, Any]]:

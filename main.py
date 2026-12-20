@@ -98,6 +98,7 @@ def initialize_app(
         stt_engine=stt_engine,
         config_path=resolved_config,
         db_path=db_path,
+        require_desktop_permissions=(sys.platform == "win32" or bool(getattr(sys, "frozen", False))),
     )
     bridge_holder["bridge"] = bridge
 
