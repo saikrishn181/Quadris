@@ -13,6 +13,8 @@
   const winStartBarBtn = document.getElementById("win-start-bar-btn");
   const winStopBarBtn = document.getElementById("win-stop-bar-btn");
   const winTestCursorBtn = document.getElementById("win-test-cursor-btn");
+  const winHideMainBtn = document.getElementById("win-hide-main-btn");
+  const winStartupToggle = document.getElementById("win-startup-toggle");
   const authGate = document.getElementById("auth-gate");
   const authForm = document.getElementById("auth-form");
   const authPasswordInput = document.getElementById("auth-password-input");
@@ -3043,6 +3045,12 @@
         }
       } catch (_) {}
     }
+    if (winStartupToggle && typeof api().get_windows_startup_status === "function") {
+      try {
+        const st = await api().get_windows_startup_status();
+        winStartupToggle.checked = Boolean(st && st.enabled);
+      } catch (_) {}
+    }
     windowsControlStatus.textContent = stateLabel;
   }
 
@@ -4374,6 +4382,28 @@
       const res = await api().stop_floating_bar();
       setSettingsFeedback(
         (res && res.message) || "Floating bottom bar hidden.",
+        res && res.ok ? "ok" : "error"
+      );
+    });
+  }
+
+  if (winHideMainBtn) {
+    winHideMainBtn.addEventListener("click", async () => {
+      if (typeof api().hide_main_window !== "function") return;
+      const res = await api().hide_main_window();
+      if (res && res.message) setSettingsFeedback(res.message, res.ok ? "ok" : "error");
+    });
+  }
+
+  if (winStartupToggle) {
+    winStartupToggle.addEventListener("change", async () => {
+      if (typeof api().set_windows_startup !== "function") return;
+      const res = await api().set_windows_startup(Boolean(winStartupToggle.checked));
+      if (!res || !res.ok) {
+        winStartupToggle.checked = Boolean(res && res.enabled);
+      }
+      setSettingsFeedback(
+        (res && res.message) || "Updated Windows startup preference.",
         res && res.ok ? "ok" : "error"
       );
     });

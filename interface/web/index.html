@@ -368,12 +368,18 @@
                 <button id="win-start-bar-btn" class="primary-btn mini-btn" type="button">Start Bottom Bar</button>
                 <button id="win-stop-bar-btn" class="outline-btn mini-btn" type="button">Stop Bar</button>
                 <button id="win-test-cursor-btn" class="outline-btn mini-btn" type="button">Test Cursor</button>
+                <button id="win-hide-main-btn" class="outline-btn mini-btn" type="button">Hide to Tray</button>
                 <button class="outline-btn mini-btn" type="button" data-win-setting="microphone">Mic Settings</button>
                 <button class="outline-btn mini-btn" type="button" data-win-setting="cursor_accessibility">Cursor Settings</button>
                 <button class="outline-btn mini-btn" type="button" data-win-setting="notifications">Alerts Settings</button>
                 <button class="outline-btn mini-btn" type="button" data-win-setting="apps_folders">Apps Settings</button>
               </div>
               <span class="limit-note">Windows Hotkeys: Alt+Q toggles Bottom Bar · Ctrl+Shift+Space toggles Voice Mic.</span>
+              <label class="switch-control">
+                <input id="win-startup-toggle" type="checkbox" />
+                <span class="switch-track"><span class="switch-thumb"></span></span>
+                <span class="switch-label">Start Quadris with Windows</span>
+              </label>
             </div>
             <div id="android-server-section" class="hidden">
               <div id="android-control-status" class="device-summary-box">Android Overlay &amp; Cursor status unavailable.</div>
@@ -460,6 +466,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=42"></script>
+  <script src="app.js?v=43"></script>
 </body>
 </html>

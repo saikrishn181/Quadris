@@ -25,6 +25,11 @@ from config.settings import (
 from computer.web import build_email_draft_url, build_search_url, normalize_website_url
 from computer.windows_agent import run_windows_multistep_task
 from computer.windows_hotkey import WindowsHotkeyListener, describe_hotkeys
+from computer.windows_tray import (
+    WindowsTrayIcon,
+    is_start_with_windows_enabled,
+    set_start_with_windows,
+)
 from computer.windows_control import (
     get_windows_control_capabilities,
     move_cursor_smooth,
@@ -236,6 +241,7 @@ class QuadrisBridge:
         self._windows_task_cancel_event = threading.Event()
         self._windows_wake_listener: WindowsWakeWordListener | None = None
         self._windows_hotkey_listener: WindowsHotkeyListener | None = None
+        self._windows_tray_icon: WindowsTrayIcon | None = None
         self._pending_email_draft: dict[str, str] | None = None
         self._confirm_counter = 0
         self._pending_confirms: dict[int, tuple[threading.Event, dict[str, bool]]] = {}
@@ -479,6 +485,57 @@ class QuadrisBridge:
         except Exception as exc:
             return {"ok": False, "message": f"Could not restore main window: {exc}"}
         return {"ok": True}
+
+    def hide_main_window(self) -> dict[str, Any]:
+        """Hide the main Quadris window neatly to the Windows system tray."""
+        if self._window is None:
+            return {"ok": False, "message": "Main window is not attached."}
+        try:
+            if hasattr(self._window, "hide"):
+                self._window.hide()
+        except Exception as exc:
+            return {"ok": False, "message": f"Could not hide main window: {exc}"}
+        return {"ok": True, "message": "Quadris minimized to tray (use Alt+Q or tray icon to reopen)."}
+
+    def get_windows_startup_status(self) -> dict[str, Any]:
+        """Return whether Quadris is configured to start automatically with Windows."""
+        return {"ok": True, "enabled": is_start_with_windows_enabled()}
+
+    def set_windows_startup(self, enabled: bool) -> dict[str, Any]:
+        """Toggle the opt-in HKCU Run registry entry for starting Quadris with Windows."""
+        locked = self._require_unlocked()
+        if locked is not None:
+            return {"ok": False, "enabled": is_start_with_windows_enabled(), "message": str(locked["error"])}
+        return set_start_with_windows(bool(enabled))
+
+    def start_windows_tray(self) -> dict[str, Any]:
+        """Start the Windows notification-area system tray icon."""
+        if self._windows_tray_icon is None:
+            self._windows_tray_icon = WindowsTrayIcon(
+                on_open_app=self.show_main_window,
+                on_toggle_bar=self._handle_hotkey_toggle_bar,
+                on_exit_app=self._exit_from_tray,
+            )
+        ok, message = self._windows_tray_icon.start()
+        return {"ok": ok, "message": message}
+
+    def stop_windows_tray(self) -> None:
+        """Remove the Windows system tray icon cleanly."""
+        if self._windows_tray_icon is not None:
+            self._windows_tray_icon.stop()
+            self._windows_tray_icon = None
+
+    def _exit_from_tray(self) -> None:
+        self.stop_windows_hotkeys()
+        self.stop_windows_tray()
+        self.stop_all()
+        try:
+            if self._floating_bar_window is not None:
+                self._floating_bar_window.destroy()
+            if self._window is not None:
+                self._window.destroy()
+        except Exception:
+            pass
 
     def set_emit_override(self, emit_fn: Callable[[dict[str, Any]], None] | None) -> None:
         """Attach or replace an external event callback (used by local web server mode)."""
@@ -1666,9 +1723,11 @@ def launch_dashboard(bridge: QuadrisBridge) -> int:
     bridge.set_window(window)
     bridge.set_floating_bar_window(bar_window)
     bridge.start_windows_hotkeys()
+    bridge.start_windows_tray()
 
     def _on_main_closing() -> None:
         bridge.stop_windows_hotkeys()
+        bridge.stop_windows_tray()
         bridge.stop_all()
         try:
             bar_window.destroy()

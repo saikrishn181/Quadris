@@ -63,6 +63,9 @@ ALLOWED_BRIDGE_METHODS = frozenset(
         "set_windows_wake_word",
         "run_windows_task",
         "show_notification",
+        "get_windows_startup_status",
+        "set_windows_startup",
+        "hide_main_window",
     }
 )
 
