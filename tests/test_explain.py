@@ -101,7 +101,7 @@ class TestExplainCopilot(unittest.TestCase):
         self.assertNotIn("hiddenpass", formatted)
         self.assertIn("[REDACTED]", formatted)
 
-        self.assertIn("see-screen-btn", INDEX_HTML_PATH.read_text(encoding="utf-8"))
+        self.assertNotIn("see-screen-btn", INDEX_HTML_PATH.read_text(encoding="utf-8"))
         main_kt = Path("android/app/src/main/java/com/quadris/app/MainActivity.kt").read_text(encoding="utf-8")
         acc_kt = Path("android/app/src/main/java/com/quadris/app/QuadrisAccessibilityService.kt").read_text(encoding="utf-8")
         ctrl_kt = Path("android/app/src/main/java/com/quadris/app/AndroidDeviceControl.kt").read_text(encoding="utf-8")

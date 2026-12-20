@@ -477,7 +477,7 @@ class QuadrisAccessibilityService : AccessibilityService() {
         if (cleanQuery.isEmpty()) {
             return JSONObject().put("ok", false).put("error", "Target label is empty.")
         }
-        val root = rootInActiveWindow
+        val root = getTargetApplicationRoot() ?: rootInActiveWindow
             ?: return JSONObject().put("ok", false).put("error", "No active screen content available.")
 
         val (screenW, screenH) = getRealScreenSize()
@@ -625,7 +625,7 @@ class QuadrisAccessibilityService : AccessibilityService() {
         if (text.isEmpty()) {
             return JSONObject().put("ok", false).put("error", "Text to type is empty.")
         }
-        var root = rootInActiveWindow
+        var root = getTargetApplicationRoot() ?: rootInActiveWindow
             ?: return JSONObject().put("ok", false).put("error", "No active screen available.")
         val (screenW, screenH) = getRealScreenSize()
         val hintLower = fieldHint.trim().lowercase()
@@ -643,7 +643,7 @@ class QuadrisAccessibilityService : AccessibilityService() {
                         Thread.sleep(320L)
                     } catch (_: InterruptedException) {
                     }
-                    root = rootInActiveWindow ?: root
+                    root = getTargetApplicationRoot() ?: rootInActiveWindow ?: root
                     val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
                     target = if (focused != null && !focused.isPassword && (focused.isEditable || focused.isFocusable)) {
                         focused
@@ -670,7 +670,7 @@ class QuadrisAccessibilityService : AccessibilityService() {
             } catch (_: InterruptedException) {
             }
         }
-        val activeRoot = rootInActiveWindow
+        val activeRoot = getTargetApplicationRoot() ?: rootInActiveWindow
         val refreshedFocus = activeRoot?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
         val activeTarget = if (refreshedFocus != null && !refreshedFocus.isPassword && refreshedFocus.isEditable) {
             refreshedFocus
@@ -766,7 +766,7 @@ class QuadrisAccessibilityService : AccessibilityService() {
         if (tapImeActionKeyInWindows()) {
             return true
         }
-        val freshRoot = rootInActiveWindow ?: return false
+        val freshRoot = getTargetApplicationRoot() ?: rootInActiveWindow ?: return false
         val refreshedTarget = findEditableNode(freshRoot, "")
         val effectiveRect = Rect(targetRect)
         if (refreshedTarget != null && effectiveRect.isEmpty) {

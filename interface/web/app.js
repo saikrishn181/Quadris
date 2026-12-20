@@ -43,7 +43,6 @@
   const routinesBtn = document.getElementById("routines-btn");
   const dailyBriefBtn = document.getElementById("daily-brief-btn");
   const explainClipboardBtn = document.getElementById("explain-clipboard-btn");
-  const seeScreenBtn = document.getElementById("see-screen-btn");
   const deleteHistoryBtn = document.getElementById("delete-history-btn");
   const downloadAppBtn = document.getElementById("download-app-btn");
   const settingsBtn = document.getElementById("settings-btn");
@@ -4419,14 +4418,6 @@
         return;
       }
       chatInput.value = "Explain this in simple words: " + clip.slice(0, 1200);
-      sendCurrentMessage();
-    });
-  }
-
-  if (seeScreenBtn) {
-    seeScreenBtn.addEventListener("click", () => {
-      closeTopMenu();
-      chatInput.value = "What is on my screen?";
       sendCurrentMessage();
     });
   }

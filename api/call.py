@@ -936,7 +936,7 @@ def handle_vercel_rpc(method: str, args: list[Any]) -> tuple[HTTPStatus, dict[st
                     else:
                         msg = (
                             "I couldn't see your screen yet. On Android, complete the one-time Accessibility setup "
-                            "in Menu -> Devices and ask from the floating bar (or Menu -> See My Screen). "
+                            "in Menu -> Devices so I can see the screen automatically. "
                             "On Windows, run the Quadris desktop app."
                         )
                 elif settings.ai_provider == "cloud":
