@@ -49,6 +49,7 @@ from core.explain import (
     parse_explain_request,
     redact_sensitive_text,
 )
+import re
 from core.email_draft import (
     build_email_composer_prompt,
     build_email_detail_questions,
@@ -176,6 +177,19 @@ DESKTOP_PERMISSION_ITEMS: tuple[dict[str, str], ...] = (
 WINDOWS_SETTINGS_URIS: dict[str, str] = {
     item["key"]: item["windows_uri"] for item in DESKTOP_PERMISSION_ITEMS
 }
+
+
+_VOICE_INTERRUPT_RE = re.compile(
+    r"^(?:(?:(?:hey|ok(?:ay)?)\s+)?(?:quadris|qadris)[,:\s]*)?"
+    r"(?:stop|wait|hold\s+on|pause|quiet|stop\s+talking|be\s+quiet|shut\s+up|cancel|aagu|aapey|ruko|chup|bas)"
+    r"[\s.!?]*$",
+    re.IGNORECASE,
+)
+
+
+def is_voice_interrupt_command(text: str) -> bool:
+    """Return True when the user speaks a live voice interrupt word (EN/TE/HI)."""
+    return bool(_VOICE_INTERRUPT_RE.fullmatch(str(text or "").strip()))
 
 
 def format_model_label(settings: Settings) -> str:
@@ -1306,6 +1320,10 @@ class QuadrisBridge:
             self._set_status(AppStatus.ERROR)
             return
 
+        if is_voice_interrupt_command(result.text):
+            self._emit({"type": "voice_interrupt", "text": result.text})
+            self.stop_all()
+            return
         self._emit({"type": "stt_text", "text": result.text, "auto_send": True})
         self._set_status(AppStatus.READY)
 

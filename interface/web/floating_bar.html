@@ -307,6 +307,11 @@
         } else if (event.type === "stt_text" && event.text) {
           barInput.value = String(event.text);
           sendBarCommand();
+        } else if (event.type === "voice_interrupt") {
+          try {
+            if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+          } catch (_) {}
+          setReply("Interrupted.", false);
         }
       };
 

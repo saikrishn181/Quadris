@@ -31,6 +31,7 @@
   const topMoreMenu = document.getElementById("top-more-menu");
   const saveHistoryToggle = document.getElementById("save-history-toggle");
   const voiceReplyToggle = document.getElementById("voice-reply-toggle");
+  const convModeToggle = document.getElementById("conv-mode-toggle");
   const stepsBtn = document.getElementById("steps-btn");
   const logsToggleBtn = document.getElementById("logs-toggle-btn");
   const logsCloseBtn = document.getElementById("logs-close-btn");
@@ -145,6 +146,18 @@
   let supabaseConfiguredOnServer = false;
   const VOICE_REPLY_STORAGE_KEY = "quadris_voice_reply_enabled_v1";
   let voiceReplyEnabled = false;
+  let conversationModeEnabled = false;
+  const CONV_MODE_STORAGE_KEY = "quadris_conversation_mode_v1";
+  try {
+    conversationModeEnabled = localStorage.getItem(CONV_MODE_STORAGE_KEY) === "true";
+  } catch (_) {}
+  if (convModeToggle) convModeToggle.checked = conversationModeEnabled;
+
+  function isVoiceInterruptCommandJs(rawText) {
+    return /^(?:(?:(?:hey|ok(?:ay)?)\s+)?(?:quadris|qadris)[,:\s]*)?(?:stop|wait|hold\s+on|pause|quiet|stop\s+talking|be\s+quiet|shut\s+up|cancel|aagu|aapey|ruko|chup|bas)[\s.!?]*$/i.test(
+      String(rawText || "").trim()
+    );
+  }
   try {
     voiceReplyEnabled = localStorage.getItem(VOICE_REPLY_STORAGE_KEY) === "true";
   } catch (_) {}
@@ -169,7 +182,13 @@
   }
 
   function createTalkBackSpeaker() {
+    let androidEndTimer = null;
+
     function stop() {
+      if (androidEndTimer) {
+        clearTimeout(androidEndTimer);
+        androidEndTimer = null;
+      }
       if (hasAndroidBridge() && typeof window.QuadrisAndroid.stopSpeaking === "function") {
         try {
           window.QuadrisAndroid.stopSpeaking();
@@ -182,7 +201,7 @@
       }
     }
 
-    function speak(rawText) {
+    function speak(rawText, onDone) {
       if (!voiceReplyEnabled) return;
       const clean = cleanTextForSpeechJs(rawText);
       if (!clean) return;
@@ -190,7 +209,17 @@
       if (hasAndroidBridge() && typeof window.QuadrisAndroid.speakText === "function") {
         try {
           const res = parseAndroidJson(window.QuadrisAndroid.speakText(clean, mode));
-          if (res && res.ok) return;
+          if (res && res.ok) {
+            if (typeof onDone === "function") {
+              if (androidEndTimer) clearTimeout(androidEndTimer);
+              const estMs = Math.min(18000, Math.max(1800, clean.length * 68));
+              androidEndTimer = setTimeout(() => {
+                androidEndTimer = null;
+                onDone();
+              }, estMs);
+            }
+            return;
+          }
         } catch (_) {}
       }
       if (typeof window.speechSynthesis === "undefined" || typeof window.SpeechSynthesisUtterance === "undefined") {
@@ -201,6 +230,10 @@
         const utter = new window.SpeechSynthesisUtterance(clean);
         utter.lang = resolveSpeechLocaleForTextJs(clean, mode);
         utter.rate = 1.0;
+        if (typeof onDone === "function") {
+          utter.onend = () => onDone();
+          utter.onerror = () => {};
+        }
         window.speechSynthesis.speak(utter);
       } catch (_) {}
     }
@@ -3498,10 +3531,26 @@
         const isErr = Boolean(event.is_error);
         appendMessage(sender, msgText, isErr);
         if (sender !== "You" && !isErr && msgText.trim()) {
-          talkBack.speak(msgText);
+          talkBack.speak(msgText, () => {
+            if (conversationModeEnabled && !isBusy && authGate.classList.contains("hidden")) {
+              setTimeout(() => {
+                if (conversationModeEnabled && !isBusy && micBtn && !micBtn.classList.contains("recording")) {
+                  micBtn.click();
+                }
+              }, 260);
+            }
+          });
         }
         break;
       }
+      case "voice_interrupt":
+        talkBack.stop();
+        conversationModeEnabled = false;
+        if (convModeToggle) convModeToggle.checked = false;
+        try {
+          localStorage.setItem(CONV_MODE_STORAGE_KEY, "false");
+        } catch (_) {}
+        break;
       case "action_log":
         renderActionLog(event.entries || []);
         break;
@@ -3538,6 +3587,18 @@
       case "stt_text": {
         const existing = chatInput.value.trim();
         const incoming = String(event.text || "").trim();
+        if (isVoiceInterruptCommandJs(incoming)) {
+          talkBack.stop();
+          conversationModeEnabled = false;
+          if (convModeToggle) convModeToggle.checked = false;
+          try {
+            localStorage.setItem(CONV_MODE_STORAGE_KEY, "false");
+          } catch (_) {}
+          try {
+            api().stop_all();
+          } catch (_) {}
+          break;
+        }
         chatInput.value = existing ? existing + " " + incoming : incoming;
         chatInput.focus();
         if (event.auto_send && chatInput.value.trim() && !isBusy) {
@@ -3659,6 +3720,11 @@
 
   stopBtn.addEventListener("click", async () => {
     talkBack.stop();
+    conversationModeEnabled = false;
+    if (convModeToggle) convModeToggle.checked = false;
+    try {
+      localStorage.setItem(CONV_MODE_STORAGE_KEY, "false");
+    } catch (_) {}
     activeConfirmId = null;
     confirmModal.classList.add("hidden");
     try {
@@ -3684,6 +3750,21 @@
       talkBack.setEnabled(voiceReplyToggle.checked);
       if (voiceReplyToggle.checked) {
         talkBack.speak("Voice talk-back is enabled.");
+      }
+    });
+  }
+
+  if (convModeToggle) {
+    convModeToggle.addEventListener("change", () => {
+      conversationModeEnabled = Boolean(convModeToggle.checked);
+      try {
+        localStorage.setItem(CONV_MODE_STORAGE_KEY, conversationModeEnabled ? "true" : "false");
+      } catch (_) {}
+      if (conversationModeEnabled) {
+        talkBack.setEnabled(true);
+        talkBack.speak("Conversation mode enabled. Say stop or wait anytime to interrupt.");
+      } else {
+        talkBack.stop();
       }
     });
   }
