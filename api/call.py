@@ -49,7 +49,7 @@ from database.supabase_sync import (
 from interface.settings import parse_allowed_apps_text, test_model_connection
 from safety.permissions import verify_access_password
 
-MAX_BODY_BYTES = 131_072
+MAX_BODY_BYTES = 1_048_576
 VERCEL_ALLOWED_METHODS = frozenset(
     {"unlock_app", "test_connection", "send_message", "mobile_control_step", "sync_with_cloud"}
 )
@@ -303,6 +303,14 @@ def _handle_mobile_control_step(args: list[Any]) -> tuple[HTTPStatus, dict[str, 
         "screenHeight": int(screen_state.get("screenHeight") or 2400),
         "elements": list(screen_state.get("elements") or [])[:70],
     }
+    raw_shot = str(screen_state.get("screenshot_base64") or "").strip()
+    has_password = bool(screen_state.get("hasPassword", False))
+    safe_shot_b64 = (
+        raw_shot
+        if (not has_password and raw_shot and len(raw_shot) <= 350_000 and re.fullmatch(r"[A-Za-z0-9+/=]+", raw_shot))
+        else ""
+    )
+    safe_shot_mime = str(screen_state.get("screenshot_mime") or "image/jpeg").strip() or "image/jpeg"
     compact_apps = [str(item) for item in installed_apps[:80]]
     compact_history = list(step_history[-6:])
 
@@ -315,6 +323,8 @@ def _handle_mobile_control_step(args: list[Any]) -> tuple[HTTPStatus, dict[str, 
         "  Step 2: On the Docs home/file list screen, NEVER call type_text on 'Search in Docs'. Instead tap the '+' / 'Create' FAB (check elements near bottom-right for 'Create', 'New', '+', or 'New document'), then tap 'New docs file' / 'New document' if a menu appears so a blank document editor actually opens.\n"
         "  Step 3: Inside the blank document editor, focus the document page if needed (tap_at near middle of screen) and call type_text (submit=false) with the FULL requested written content. Never type only a short phrase like 'script Quadris' when asked to explain Quadris—write the complete explanation using the Quadris details below.\n"
         "  Step 4: Only call finish_task after type_text succeeded inside the document editor.\n"
+        "VISUAL SCREENSHOT FALLBACK:\n"
+        "- If a screenshot image is attached alongside elements, use it to locate unlabeled icons (like '+', Send, New document, or blank editor areas) and tap their exact (x, y) pixel coordinates scaled to screenWidth x screenHeight.\n"
         "GENERAL MOBILE RULES:\n"
         "- When typing a search query or URL into Chrome or any search box, set submit=true on type_text so Enter/Search runs immediately after typing.\n"
         "- If search text is already typed in the input box and results have not opened yet, call press_key with key='enter' (or key='search') or tap the matching Go/Search suggestion, then finish_task once search results appear.\n"
@@ -333,16 +343,47 @@ def _handle_mobile_control_step(args: list[Any]) -> tuple[HTTPStatus, dict[str, 
         },
         ensure_ascii=False,
     )
+    user_message: dict[str, Any] = {"role": "user", "content": user_payload}
+    if safe_shot_b64:
+        user_message["image_base64"] = safe_shot_b64
+        user_message["image_mime"] = safe_shot_mime
+
+    vision_connector = connector
+    vision_model_override = os.environ.get("QUADRIS_VISION_MODEL", "").strip()
+    if safe_shot_b64 and vision_model_override and settings.ai_provider == "cloud":
+        vision_settings = Settings(
+            ai_provider="cloud",
+            cloud_model=vision_model_override,
+            history_limit=settings.history_limit,
+            save_history_enabled=False,
+            device_authorized=True,
+        )
+        try:
+            vision_connector = create_connector(vision_settings)
+        except ConnectorError:
+            vision_connector = connector
+
     try:
-        response = connector.chat(
+        response = vision_connector.chat(
             [
                 {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_payload},
+                user_message,
             ],
             tools=MOBILE_CONTROL_TOOLS,
         )
     except ConnectorError as exc:
-        return HTTPStatus.OK, {"ok": True, "result": {"ok": False, "error": str(exc)}}
+        if not safe_shot_b64:
+            return HTTPStatus.OK, {"ok": True, "result": {"ok": False, "error": str(exc)}}
+        try:
+            response = connector.chat(
+                [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_payload},
+                ],
+                tools=MOBILE_CONTROL_TOOLS,
+            )
+        except ConnectorError as fallback_exc:
+            return HTTPStatus.OK, {"ok": True, "result": {"ok": False, "error": str(fallback_exc)}}
 
     if response.tool_request is None:
         return HTTPStatus.OK, {

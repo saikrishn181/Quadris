@@ -35,6 +35,7 @@ class TestAndroidProject(unittest.TestCase):
         self.assertIn(".QuadrisAccessibilityService", manifest)
         self.assertIn("android:canPerformGestures=\"true\"", acc_xml)
         self.assertIn("android:canRetrieveWindowContent=\"true\"", acc_xml)
+        self.assertIn("android:canTakeScreenshot=\"true\"", acc_xml)
         self.assertIn("../../interface/web", app_gradle)
 
     def test_kotlin_bridge_services_and_workflow_exist(self) -> None:
@@ -110,6 +111,10 @@ class TestAndroidProject(unittest.TestCase):
         self.assertIn("resolvePreviousCommandGoal", overlay_kt)
         self.assertIn("pasteWithClipboardRestore", acc_kt)
         self.assertIn("findDocumentCanvasNode", acc_kt)
+        self.assertIn("hasVisiblePasswordField", acc_kt)
+        self.assertIn("takeScreenshotBase64", acc_kt)
+        self.assertIn("hardwareBuffer.close()", acc_kt)
+        self.assertIn("screenshot_base64", overlay_kt)
         self.assertIn("Quadris-debug-apk", workflow_text)
         self.assertIn("gradle -p android assembleDebug", workflow_text)
         template_text = WORKFLOW_TEMPLATE_PATH.read_text(encoding="utf-8")

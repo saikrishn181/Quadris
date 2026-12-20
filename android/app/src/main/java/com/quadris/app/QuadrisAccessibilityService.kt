@@ -8,6 +8,7 @@ import android.animation.ValueAnimator
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Path
 import android.graphics.PixelFormat
@@ -17,7 +18,9 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.Base64
 import android.util.DisplayMetrics
+import android.view.Display
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -28,6 +31,7 @@ import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.math.max
@@ -259,12 +263,96 @@ class QuadrisAccessibilityService : AccessibilityService() {
         return Pair(clampedX.roundToInt(), clampedY.roundToInt())
     }
 
+    fun hasVisiblePasswordField(node: AccessibilityNodeInfo? = rootInActiveWindow): Boolean {
+        if (node == null) return false
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(node)
+        var checked = 0
+        while (queue.isNotEmpty() && checked < 200) {
+            val cur = queue.removeFirst()
+            checked += 1
+            if (cur.isVisibleToUser && cur.isPassword) {
+                return true
+            }
+            for (i in 0 until cur.childCount) {
+                cur.getChild(i)?.let { queue.add(it) }
+            }
+        }
+        return false
+    }
+
+    fun takeScreenshotBase64(maxWidth: Int = 720, jpegQuality: Int = 55): String? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        if (hasVisiblePasswordField(rootInActiveWindow)) return null
+        val latch = CountDownLatch(1)
+        var encodedResult: String? = null
+        try {
+            takeScreenshot(
+                Display.DEFAULT_DISPLAY,
+                mainExecutor,
+                object : TakeScreenshotCallback {
+                    override fun onSuccess(screenshot: ScreenshotResult) {
+                        var hwBitmap: Bitmap? = null
+                        var swBitmap: Bitmap? = null
+                        var scaled: Bitmap? = null
+                        try {
+                            val wrapped = Bitmap.wrapHardwareBuffer(screenshot.hardwareBuffer, screenshot.colorSpace)
+                            hwBitmap = wrapped
+                            if (wrapped != null) {
+                                val copied = wrapped.copy(Bitmap.Config.ARGB_8888, false)
+                                swBitmap = copied
+                                if (copied != null) {
+                                    val targetW = min(maxWidth, max(1, copied.width))
+                                    val targetH = max(1, ((copied.height.toFloat() / max(1, copied.width).toFloat()) * targetW).roundToInt())
+                                    val outBmp = if (targetW < copied.width) {
+                                        Bitmap.createScaledBitmap(copied, targetW, targetH, true)
+                                    } else {
+                                        copied
+                                    }
+                                    scaled = outBmp
+                                    val out = ByteArrayOutputStream()
+                                    outBmp.compress(Bitmap.CompressFormat.JPEG, jpegQuality.coerceIn(30, 80), out)
+                                    val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                                    if (b64.length <= 280_000) {
+                                        encodedResult = b64
+                                    }
+                                }
+                            }
+                        } catch (_: Exception) {
+                            encodedResult = null
+                        } finally {
+                            try {
+                                screenshot.hardwareBuffer.close()
+                            } catch (_: Exception) {
+                            }
+                            if (scaled != null && scaled !== swBitmap) {
+                                scaled?.recycle()
+                            }
+                            swBitmap?.recycle()
+                            hwBitmap?.recycle()
+                            latch.countDown()
+                        }
+                    }
+
+                    override fun onFailure(errorCode: Int) {
+                        latch.countDown()
+                    }
+                }
+            )
+            latch.await(2500L, TimeUnit.MILLISECONDS)
+        } catch (_: Exception) {
+            return null
+        }
+        return encodedResult
+    }
+
     fun captureScreenContextJson(): JSONObject {
         val (screenW, screenH) = getRealScreenSize()
         val interactive = ArrayList<JSONObject>()
         val passive = ArrayList<JSONObject>()
         var currentPkg = ""
         val root = rootInActiveWindow
+        val hasPassword = hasVisiblePasswordField(root)
         if (root != null) {
             currentPkg = root.packageName?.toString() ?: ""
             collectVisibleNodes(root, interactive, passive, 240, screenW, screenH)
@@ -282,6 +370,7 @@ class QuadrisAccessibilityService : AccessibilityService() {
             .put("packageName", currentPkg)
             .put("screenWidth", screenW)
             .put("screenHeight", screenH)
+            .put("hasPassword", hasPassword)
             .put("elements", elements)
     }
 

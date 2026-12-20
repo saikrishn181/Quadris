@@ -276,6 +276,18 @@ def _to_vertex_contents(messages: list[dict[str, Any]]) -> tuple[dict[str, Any] 
             }
             vertex_role = "user"
         else:
+            img_b64 = str(msg.get("image_base64") or "").strip()
+            img_mime = str(msg.get("image_mime") or "image/jpeg").strip() or "image/jpeg"
+            if img_b64:
+                user_parts: list[dict[str, Any]] = [
+                    {"text": content},
+                    {"inlineData": {"mimeType": img_mime, "data": img_b64}},
+                ]
+                if contents and contents[-1]["role"] == "user":
+                    contents[-1]["parts"].extend(user_parts)
+                else:
+                    contents.append({"role": "user", "parts": user_parts})
+                continue
             part = {"text": content}
             vertex_role = "user"
 
@@ -364,8 +376,23 @@ def _to_openai_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     "content": content,
                 }
             )
-        elif role in {"system", "user"}:
-            converted.append({"role": role, "content": content})
+        elif role == "user":
+            img_b64 = str(msg.get("image_base64") or "").strip()
+            img_mime = str(msg.get("image_mime") or "image/jpeg").strip() or "image/jpeg"
+            if img_b64:
+                converted.append(
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": content},
+                            {"type": "image_url", "image_url": {"url": f"data:{img_mime};base64,{img_b64}"}},
+                        ],
+                    }
+                )
+            else:
+                converted.append({"role": "user", "content": content})
+        elif role == "system":
+            converted.append({"role": "system", "content": content})
         else:
             converted.append({"role": "user", "content": content})
 

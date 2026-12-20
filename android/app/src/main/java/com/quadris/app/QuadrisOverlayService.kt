@@ -1477,7 +1477,21 @@ class QuadrisOverlayService : Service() {
                 .put("packageName", "")
                 .put("screenWidth", resources.displayMetrics.widthPixels)
                 .put("screenHeight", resources.displayMetrics.heightPixels)
+                .put("hasPassword", false)
                 .put("elements", JSONArray())
+
+            val elemCount = screenState.optJSONArray("elements")?.length() ?: 0
+            val pkgLower = screenState.optString("packageName", "").lowercase()
+            val prevFailed = stepHistory.length() > 0 &&
+                !(stepHistory.optJSONObject(stepHistory.length() - 1)?.optBoolean("ok", true) ?: true)
+            val canvasApp = Regex("docs|editors|pdf|word|office|reader|viewer|paint|canva").containsMatchIn(pkgLower)
+            if (acc != null && !screenState.optBoolean("hasPassword", false) && (elemCount < 8 || canvasApp || prevFailed)) {
+                val snapB64 = acc.takeScreenshotBase64()
+                if (!snapB64.isNullOrEmpty()) {
+                    screenState.put("screenshot_base64", snapB64)
+                    screenState.put("screenshot_mime", "image/jpeg")
+                }
+            }
 
             showStatus("Working...", false)
             val decision = AndroidDeviceControl.callVercelMobileStep(
