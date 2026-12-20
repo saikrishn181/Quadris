@@ -13,6 +13,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
+from computer.file_organizer import parse_organize_request
 from computer.web import (
     build_email_draft_url,
     build_search_url,
@@ -804,6 +805,24 @@ def handle_vercel_rpc(method: str, args: list[Any]) -> tuple[HTTPStatus, dict[st
                         "usage": None,
                     },
                 }
+        if parse_organize_request(text) is not None:
+            msg = (
+                "Android restricts bulk moving files inside Downloads for privacy. "
+                "Run 'organize my downloads' on the Windows Quadris desktop app to preview and organize safely."
+            )
+            tool_events.append({"tool": "organize_folder", "status": "blocked", "detail": msg})
+            return HTTPStatus.OK, {
+                "ok": True,
+                "result": {
+                    "ok": True,
+                    "reply": msg,
+                    "action_urls": [],
+                    "tool_events": tool_events,
+                    "created_notes": [],
+                    "learned_facts": newly_learned,
+                    "usage": None,
+                },
+            }
         if is_daily_brief_request(text):
             brief_text = build_daily_brief(
                 reminders=settings_payload.get("reminders") if isinstance(settings_payload.get("reminders"), list) else [],

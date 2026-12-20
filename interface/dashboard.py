@@ -22,6 +22,11 @@ from config.settings import (
     default_desktop_permissions,
     get_cloud_api_key,
 )
+from computer.file_organizer import (
+    apply_folder_organization,
+    parse_organize_request,
+    plan_folder_organization,
+)
 from computer.web import build_email_draft_url, build_search_url, normalize_website_url
 from computer.windows_agent import run_windows_multistep_task
 from computer.windows_hotkey import WindowsHotkeyListener, describe_hotkeys
@@ -1157,6 +1162,62 @@ class QuadrisBridge:
             "source": clean_source,
         }
 
+    def preview_organize_folder(self, folder_hint: str = "downloads") -> dict[str, Any]:
+        """Return a safe non-destructive file organization preview for an allowed folder."""
+        locked = self._require_unlocked()
+        if locked is not None:
+            return {"ok": False, "error": str(locked["error"]), "moves": [], "counts": {}}
+        return plan_folder_organization(folder_hint, self._settings)
+
+    def _handle_organize_folder_command(self, user_text: str) -> bool:
+        """Preview file grouping and ask explicit Allow/Cancel confirmation before moving files."""
+        folder_hint = parse_organize_request(user_text)
+        if folder_hint is None:
+            return False
+        plan = plan_folder_organization(folder_hint, self._settings)
+        if not plan.get("ok"):
+            msg = str(plan.get("error") or "Could not inspect folder.")
+            self._emit({"type": "chat_message", "sender": "Quadris", "text": msg, "is_error": True})
+            self._set_busy(False)
+            self._set_status(AppStatus.ERROR)
+            return True
+        if not plan.get("moves"):
+            self._emit({"type": "chat_message", "sender": "Quadris", "text": str(plan["preview"]), "is_error": False})
+            self._set_busy(False)
+            self._set_status(AppStatus.READY)
+            return True
+
+        approved = self._ask_confirmation_summary(str(plan["preview"]))
+        if not approved:
+            msg = f"Cancelled organizing '{plan['folder']}'. No files were moved."
+            self._action_log.record("organize_folder", {"folder": plan["folder"]}, False, "cancelled", msg)
+            self._emit({"type": "action_log", "entries": self._action_log.recent(limit=50)})
+            self._emit({"type": "chat_message", "sender": "Quadris", "text": msg, "is_error": False})
+            self._set_busy(False)
+            self._set_status(AppStatus.READY)
+            return True
+
+        res = apply_folder_organization(plan)
+        ok = bool(res.get("ok"))
+        detail = str(res.get("message") or res.get("error") or "Done.")
+        self._action_log.record("organize_folder", {"folder": plan["folder"]}, True, "ok" if ok else "error", detail)
+        self._emit({"type": "action_log", "entries": self._action_log.recent(limit=50)})
+        self._emit(
+            {
+                "type": "task_steps",
+                "goal": user_text,
+                "steps": [
+                    {"label": "Step 1: Preview file groups", "status": "done", "detail": f"{len(plan['moves'])} file(s) matched"},
+                    {"label": "Step 2: User approved moves", "status": "done", "detail": "Confirmed"},
+                    {"label": "Step 3: Move into subfolders", "status": "done" if ok else "error", "detail": detail},
+                ],
+            }
+        )
+        self._emit({"type": "chat_message", "sender": "Quadris", "text": detail, "is_error": not ok})
+        self._set_busy(False)
+        self._set_status(AppStatus.READY if ok else AppStatus.ERROR)
+        return True
+
     def get_macro_recording_status(self) -> dict[str, Any]:
         """Return active teach-by-demonstration macro recording state."""
         return {"ok": True, **self._macro_recorder.status()}
@@ -1222,6 +1283,8 @@ class QuadrisBridge:
     def _run_brain_turn(self, request_id: int, user_text: str) -> None:
         """Run Brain.ask off the UI thread and push reply + action log back to JS."""
         if self._handle_macro_recording_command(user_text):
+            return
+        if self._handle_organize_folder_command(user_text):
             return
         if is_daily_brief_request(user_text):
             brief_res = self.get_daily_brief()
