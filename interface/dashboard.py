@@ -49,6 +49,13 @@ from core.explain import (
     parse_explain_request,
     redact_sensitive_text,
 )
+from core.macro_recorder import (
+    MacroRecorder,
+    is_cancel_macro_command,
+    is_stop_macro_command,
+    parse_start_macro_command,
+    sanitize_macro_step,
+)
 import re
 from core.email_draft import (
     build_email_composer_prompt,
@@ -265,6 +272,7 @@ class QuadrisBridge:
         self._windows_wake_listener: WindowsWakeWordListener | None = None
         self._windows_hotkey_listener: WindowsHotkeyListener | None = None
         self._windows_tray_icon: WindowsTrayIcon | None = None
+        self._macro_recorder = MacroRecorder()
         self._pending_email_draft: dict[str, str] | None = None
         self._confirm_counter = 0
         self._pending_confirms: dict[int, tuple[threading.Event, dict[str, bool]]] = {}
@@ -1149,6 +1157,55 @@ class QuadrisBridge:
             "source": clean_source,
         }
 
+    def get_macro_recording_status(self) -> dict[str, Any]:
+        """Return active teach-by-demonstration macro recording state."""
+        return {"ok": True, **self._macro_recorder.status()}
+
+    def _handle_macro_recording_command(self, user_text: str) -> bool:
+        """Start, stop, or cancel macro recording and capture steps while active."""
+        start_name = parse_start_macro_command(user_text)
+        if start_name is not None:
+            self._macro_recorder.start(start_name)
+            msg = (
+                f"Recording macro '{start_name}'. Run the steps you want Quadris to remember, "
+                "then say 'stop recording' to save it as a routine."
+            )
+            self._emit({"type": "chat_message", "sender": "Quadris", "text": msg, "is_error": False})
+            self._set_busy(False)
+            self._set_status(AppStatus.READY)
+            return True
+
+        if self._macro_recorder.is_recording and is_cancel_macro_command(user_text):
+            self._macro_recorder.cancel()
+            self._emit({"type": "chat_message", "sender": "Quadris", "text": "Discarded macro recording.", "is_error": False})
+            self._set_busy(False)
+            self._set_status(AppStatus.READY)
+            return True
+
+        if self._macro_recorder.is_recording and is_stop_macro_command(user_text):
+            stopped = self._macro_recorder.stop()
+            name = str(stopped.get("name", ""))
+            steps = list(stopped.get("steps") or [])
+            if not steps:
+                msg = f"Stopped recording '{name}', but no steps were recorded."
+                self._emit({"type": "chat_message", "sender": "Quadris", "text": msg, "is_error": True})
+            else:
+                saved = self.save_routine(name, steps)
+                if saved.get("ok"):
+                    self._emit({"type": "routines_updated", "routines": self.list_routines()})
+                    msg = f"Saved macro '{name}' ({len(steps)} step(s)) as a routine. Say 'run routine {name}' anytime."
+                    self._emit({"type": "chat_message", "sender": "Quadris", "text": msg, "is_error": False})
+                else:
+                    msg = str(saved.get("error") or "Could not save macro routine.")
+                    self._emit({"type": "chat_message", "sender": "Quadris", "text": msg, "is_error": True})
+            self._set_busy(False)
+            self._set_status(AppStatus.READY)
+            return True
+
+        if self._macro_recorder.is_recording:
+            self._macro_recorder.record_step(user_text)
+        return False
+
     def get_daily_brief(self) -> dict[str, Any]:
         """Build today's brief from local reminders, routines, chats, and memory facts."""
         locked = self._require_unlocked()
@@ -1164,6 +1221,8 @@ class QuadrisBridge:
 
     def _run_brain_turn(self, request_id: int, user_text: str) -> None:
         """Run Brain.ask off the UI thread and push reply + action log back to JS."""
+        if self._handle_macro_recording_command(user_text):
+            return
         if is_daily_brief_request(user_text):
             brief_res = self.get_daily_brief()
             text_out = str(brief_res.get("brief") or brief_res.get("error") or "No brief available.")

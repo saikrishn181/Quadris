@@ -68,6 +68,7 @@ ALLOWED_BRIDGE_METHODS = frozenset(
         "hide_main_window",
         "get_daily_brief",
         "explain_current_context",
+        "get_macro_recording_status",
     }
 )
 

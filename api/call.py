@@ -29,6 +29,12 @@ from core.explain import (
     parse_explain_request,
     redact_sensitive_text,
 )
+from core.macro_recorder import (
+    is_cancel_macro_command,
+    is_stop_macro_command,
+    parse_start_macro_command,
+    sanitize_macro_step,
+)
 from core.email_draft import (
     build_email_composer_prompt,
     build_email_detail_questions,
@@ -736,6 +742,68 @@ def handle_vercel_rpc(method: str, args: list[Any]) -> tuple[HTTPStatus, dict[st
                 }
 
         save_routine_req = parse_save_routine_command(text)
+        start_macro_name = parse_start_macro_command(text)
+        if start_macro_name is not None:
+            msg = (
+                f"Recording macro '{start_macro_name}'. Run the steps you want Quadris to remember, "
+                "then say 'stop recording' to save it as a routine."
+            )
+            tool_events.append({"tool": "macro_record_start", "status": "ok", "detail": start_macro_name})
+            return HTTPStatus.OK, {
+                "ok": True,
+                "result": {
+                    "ok": True,
+                    "reply": msg,
+                    "action_urls": [],
+                    "tool_events": tool_events,
+                    "created_notes": [],
+                    "learned_facts": newly_learned,
+                    "usage": None,
+                },
+            }
+        if is_stop_macro_command(text) or is_cancel_macro_command(text):
+            macro_name = ""
+            macro_steps: list[str] = []
+            for item in history:
+                if not isinstance(item, dict) or str(item.get("role", "")).lower() != "user":
+                    continue
+                content_s = str(item.get("content", "")).strip()
+                maybe_start = parse_start_macro_command(content_s)
+                if maybe_start is not None:
+                    macro_name = maybe_start
+                    macro_steps = []
+                elif macro_name and not is_stop_macro_command(content_s) and not is_cancel_macro_command(content_s):
+                    safe_step = sanitize_macro_step(content_s)
+                    if safe_step:
+                        macro_steps.append(safe_step)
+            if macro_name and is_cancel_macro_command(text):
+                return HTTPStatus.OK, {
+                    "ok": True,
+                    "result": {
+                        "ok": True,
+                        "reply": "Discarded macro recording.",
+                        "action_urls": [],
+                        "tool_events": [{"tool": "macro_record_cancel", "status": "ok", "detail": macro_name}],
+                        "created_notes": [],
+                        "learned_facts": newly_learned,
+                        "usage": None,
+                    },
+                }
+            if macro_name and macro_steps:
+                msg = f"Saved macro '{macro_name}' ({len(macro_steps)} step(s)) as a routine. Say 'run routine {macro_name}' anytime."
+                return HTTPStatus.OK, {
+                    "ok": True,
+                    "result": {
+                        "ok": True,
+                        "reply": msg,
+                        "action_urls": [],
+                        "tool_events": [{"tool": "macro_record_save", "status": "ok", "detail": macro_name}],
+                        "created_notes": [],
+                        "routine_saved": {"name": macro_name, "steps": macro_steps[:25]},
+                        "learned_facts": newly_learned,
+                        "usage": None,
+                    },
+                }
         if is_daily_brief_request(text):
             brief_text = build_daily_brief(
                 reminders=settings_payload.get("reminders") if isinstance(settings_payload.get("reminders"), list) else [],
