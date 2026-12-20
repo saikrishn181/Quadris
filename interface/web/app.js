@@ -10,6 +10,8 @@
   const windowsControlSection = document.getElementById("windows-control-section");
   const windowsControlStatus = document.getElementById("windows-control-status");
   const winReviewPermsBtn = document.getElementById("win-review-perms-btn");
+  const winStartBarBtn = document.getElementById("win-start-bar-btn");
+  const winStopBarBtn = document.getElementById("win-stop-bar-btn");
   const winTestCursorBtn = document.getElementById("win-test-cursor-btn");
   const authGate = document.getElementById("auth-gate");
   const authForm = document.getElementById("auth-form");
@@ -4317,6 +4319,31 @@
       if (winPermError) winPermError.textContent = "";
       renderWindowsPermissionsList();
       if (winPermGate) winPermGate.classList.remove("hidden");
+    });
+  }
+
+  if (winStartBarBtn) {
+    winStartBarBtn.addEventListener("click", async () => {
+      if (typeof api().start_floating_bar !== "function") {
+        setSettingsFeedback("Floating bottom bar is available in the Windows desktop app.", "error");
+        return;
+      }
+      const res = await api().start_floating_bar();
+      setSettingsFeedback(
+        (res && res.message) || "Updated floating bottom bar.",
+        res && res.ok ? "ok" : "error"
+      );
+    });
+  }
+
+  if (winStopBarBtn) {
+    winStopBarBtn.addEventListener("click", async () => {
+      if (typeof api().stop_floating_bar !== "function") return;
+      const res = await api().stop_floating_bar();
+      setSettingsFeedback(
+        (res && res.message) || "Floating bottom bar hidden.",
+        res && res.ok ? "ok" : "error"
+      );
     });
   }
 

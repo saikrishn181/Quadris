@@ -55,6 +55,11 @@ ALLOWED_BRIDGE_METHODS = frozenset(
         "open_windows_permission_settings",
         "get_windows_control_status",
         "run_windows_cursor_test",
+        "start_floating_bar",
+        "stop_floating_bar",
+        "resize_floating_bar",
+        "move_floating_bar",
+        "show_main_window",
     }
 )
 

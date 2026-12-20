@@ -98,6 +98,13 @@ def _resolve_web_dir() -> Path:
 
 WEB_DIR = _resolve_web_dir()
 INDEX_HTML_PATH = WEB_DIR / "index.html"
+FLOATING_BAR_HTML_PATH = WEB_DIR / "floating_bar.html"
+
+FLOATING_BAR_SIZES: dict[str, tuple[int, int]] = {
+    "small": (460, 96),
+    "medium": (680, 112),
+    "large": (900, 128),
+}
 
 
 class AppStatus(str, Enum):
@@ -209,6 +216,10 @@ class QuadrisBridge:
         self._connector_factory = connector_factory or create_connector
 
         self._window: Any | None = None
+        self._floating_bar_window: Any | None = None
+        self._floating_bar_visible = False
+        self._floating_bar_size: tuple[int, int] = FLOATING_BAR_SIZES["medium"]
+        self._web_mode = False
         self._lock = threading.Lock()
         self._unlocked = bool(settings.device_authorized)
         self._require_desktop_permissions = bool(require_desktop_permissions)
@@ -326,6 +337,112 @@ class QuadrisBridge:
         """Attach the pywebview Window instance for pushing UI events."""
         self._window = window
 
+    def set_floating_bar_window(self, bar_window: Any) -> None:
+        """Attach the secondary always-on-top floating bottom command bar window."""
+        self._floating_bar_window = bar_window
+
+    def _screen_bounds(self) -> tuple[int, int]:
+        caps = get_windows_control_capabilities()
+        width = int(caps.get("screenWidth") or 1280)
+        height = int(caps.get("screenHeight") or 720)
+        return max(480, width), max(360, height)
+
+    def _compute_bar_position(self, preset: str, width: int, height: int) -> tuple[int, int]:
+        screen_w, screen_h = self._screen_bounds()
+        clean = str(preset or "bottom").strip().lower()
+        if clean == "top":
+            return max(12, (screen_w - width) // 2), 18
+        if clean == "left":
+            return 16, max(18, (screen_h - height) // 2)
+        if clean == "right":
+            return max(16, screen_w - width - 16), max(18, (screen_h - height) // 2)
+        return max(12, (screen_w - width) // 2), max(18, screen_h - height - 56)
+
+    def start_floating_bar(self) -> dict[str, Any]:
+        """Show the always-on-top Windows floating bottom command bar."""
+        locked = self._require_unlocked()
+        if locked is not None:
+            return {"ok": False, "message": str(locked["error"])}
+        bar = self._floating_bar_window
+        if bar is None:
+            return {"ok": False, "message": "Floating bar is available inside the Windows desktop app."}
+        width, height = self._floating_bar_size
+        pos_x, pos_y = self._compute_bar_position("bottom", width, height)
+        try:
+            if hasattr(bar, "resize"):
+                bar.resize(width, height)
+            if hasattr(bar, "move"):
+                bar.move(pos_x, pos_y)
+            if hasattr(bar, "show"):
+                bar.show()
+            self._floating_bar_visible = True
+        except Exception as exc:
+            return {"ok": False, "message": f"Could not show floating bar: {exc}"}
+        return {"ok": True, "visible": True, "message": "Floating bottom bar enabled."}
+
+    def stop_floating_bar(self) -> dict[str, Any]:
+        """Hide the Windows floating bottom command bar without closing the app."""
+        bar = self._floating_bar_window
+        self._floating_bar_visible = False
+        if bar is None:
+            return {"ok": False, "visible": False, "message": "Floating bar is not active."}
+        try:
+            if hasattr(bar, "hide"):
+                bar.hide()
+        except Exception as exc:
+            return {"ok": False, "visible": False, "message": f"Could not hide floating bar: {exc}"}
+        return {"ok": True, "visible": False, "message": "Floating bottom bar hidden."}
+
+    def resize_floating_bar(self, preset_or_width: str | int, height: int | None = None) -> dict[str, Any]:
+        """Resize the floating bottom command bar using a preset ('small', 'medium', 'large') or bounds."""
+        bar = self._floating_bar_window
+        if isinstance(preset_or_width, str) and preset_or_width.strip().lower() in FLOATING_BAR_SIZES:
+            target_w, target_h = FLOATING_BAR_SIZES[preset_or_width.strip().lower()]
+        else:
+            try:
+                raw_w = int(preset_or_width)
+                raw_h = int(height if height is not None else self._floating_bar_size[1])
+            except (TypeError, ValueError):
+                return {"ok": False, "message": "Invalid floating bar size."}
+            target_w = max(360, min(1280, raw_w))
+            target_h = max(88, min(260, raw_h))
+        self._floating_bar_size = (target_w, target_h)
+        if bar is None:
+            return {"ok": False, "message": "Floating bar is not available."}
+        try:
+            if hasattr(bar, "resize"):
+                bar.resize(target_w, target_h)
+        except Exception as exc:
+            return {"ok": False, "message": f"Could not resize floating bar: {exc}"}
+        return {"ok": True, "width": target_w, "height": target_h}
+
+    def move_floating_bar(self, position_preset: str) -> dict[str, Any]:
+        """Snap the floating bottom command bar to bottom, top, left, or right screen edge."""
+        bar = self._floating_bar_window
+        if bar is None:
+            return {"ok": False, "message": "Floating bar is not available."}
+        width, height = self._floating_bar_size
+        pos_x, pos_y = self._compute_bar_position(position_preset, width, height)
+        try:
+            if hasattr(bar, "move"):
+                bar.move(pos_x, pos_y)
+        except Exception as exc:
+            return {"ok": False, "message": f"Could not move floating bar: {exc}"}
+        return {"ok": True, "x": pos_x, "y": pos_y, "position": str(position_preset).strip().lower()}
+
+    def show_main_window(self) -> dict[str, Any]:
+        """Bring the main Quadris desktop window back into view."""
+        if self._window is None:
+            return {"ok": False, "message": "Main window is not attached."}
+        try:
+            if hasattr(self._window, "show"):
+                self._window.show()
+            if hasattr(self._window, "restore"):
+                self._window.restore()
+        except Exception as exc:
+            return {"ok": False, "message": f"Could not restore main window: {exc}"}
+        return {"ok": True}
+
     def set_emit_override(self, emit_fn: Callable[[dict[str, Any]], None] | None) -> None:
         """Attach or replace an external event callback (used by local web server mode)."""
         self._emit_override = emit_fn
@@ -333,6 +450,7 @@ class QuadrisBridge:
     def set_web_mode(self, enabled: bool) -> None:
         """Route browser URL openings to the active web browser (--web mode)."""
         flag = bool(enabled)
+        self._web_mode = flag
         if flag and self._brain._tool_executor == self._brain._execute_default_handler:
             self._brain._tool_executor = self._execute_web_browser_tool
         elif not flag and self._brain._tool_executor == self._execute_web_browser_tool:
@@ -384,8 +502,22 @@ class QuadrisBridge:
             )
         return result
 
+    def _emit_to_floating_bar(self, payload: dict[str, Any]) -> None:
+        bar = self._floating_bar_window
+        if bar is None:
+            return
+        try:
+            script = f"window.quadrisBarOnEvent && window.quadrisBarOnEvent({json.dumps(payload)});"
+            if hasattr(bar, "run_js"):
+                bar.run_js(script)
+            else:
+                bar.evaluate_js(script)
+        except Exception:
+            pass
+
     def _emit(self, payload: dict[str, Any]) -> None:
-        """Push a JSON event to the frontend JS handler or test observer."""
+        """Push a JSON event to the frontend JS handler, floating bar, or test observer."""
+        self._emit_to_floating_bar(payload)
         if self._emit_override is not None:
             self._emit_override(payload)
             return
@@ -1383,6 +1515,13 @@ def launch_dashboard(bridge: QuadrisBridge) -> int:
             "pywebview is not installed. Run 'pip install -r requirements.txt' inside .venv."
         ) from exc
 
+    caps = get_windows_control_capabilities()
+    screen_w = max(480, int(caps.get("screenWidth") or 1280))
+    screen_h = max(360, int(caps.get("screenHeight") or 720))
+    bar_w, bar_h = FLOATING_BAR_SIZES["medium"]
+    bar_x = max(12, (screen_w - bar_w) // 2)
+    bar_y = max(18, screen_h - bar_h - 56)
+
     window = webview.create_window(
         "Quadris",
         url=str(INDEX_HTML_PATH),
@@ -1392,7 +1531,32 @@ def launch_dashboard(bridge: QuadrisBridge) -> int:
         min_size=(820, 560),
         background_color="#ffffff",
     )
+    bar_window = webview.create_window(
+        "Quadris Bar",
+        url=str(FLOATING_BAR_HTML_PATH),
+        js_api=bridge,
+        width=bar_w,
+        height=bar_h,
+        x=bar_x,
+        y=bar_y,
+        min_size=(360, 88),
+        frameless=True,
+        easy_drag=False,
+        on_top=True,
+        hidden=True,
+        resizable=True,
+        background_color="#ffffff",
+    )
     bridge.set_window(window)
-    window.events.closing += lambda: bridge.stop_all()
+    bridge.set_floating_bar_window(bar_window)
+
+    def _on_main_closing() -> None:
+        bridge.stop_all()
+        try:
+            bar_window.destroy()
+        except Exception:
+            pass
+
+    window.events.closing += _on_main_closing
     webview.start(http_server=True)
     return 0
