@@ -14,7 +14,7 @@ CHANNELS = 1
 MIN_DURATION_SECONDS = 0.25
 MAX_DURATION_SECONDS = 60.0
 SILENCE_RMS_THRESHOLD = 0.008
-SILENCE_AUTO_STOP_SECONDS = 2.0
+SILENCE_AUTO_STOP_SECONDS = 5.0
 
 
 class RecorderError(RuntimeError):
@@ -156,7 +156,7 @@ class PushToTalkRecorder:
         time_info: Any,
         status: Any,
     ) -> None:
-        """Append incoming microphone frames into memory until stopped or 2s silence elapses."""
+        """Append incoming microphone frames into memory until stopped or 5s silence elapses."""
         trigger_callback: Callable[[], None] | None = None
         with self._lock:
             if not self._recording:

@@ -10,6 +10,7 @@ from voice.recorder import (
     PushToTalkRecorder,
     RecorderError,
     SAMPLE_RATE_HZ,
+    SILENCE_AUTO_STOP_SECONDS,
     analyze_audio_quality,
     list_input_devices,
 )
@@ -119,3 +120,9 @@ class TestRecorder(unittest.TestCase):
         )
         ok_res = analyze_audio_quality(audible)
         self.assertTrue(ok_res.usable)
+
+    def test_default_silence_auto_stop_is_five_seconds(self) -> None:
+        """Verify default push-to-talk silence auto-stop timeout is 5.0 seconds."""
+        self.assertEqual(SILENCE_AUTO_STOP_SECONDS, 5.0)
+        recorder = PushToTalkRecorder(sd_module=_FakeSoundDevice([]))
+        self.assertEqual(recorder.silence_auto_stop_seconds, 5.0)

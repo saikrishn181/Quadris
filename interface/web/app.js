@@ -410,7 +410,7 @@
   }
 
   function createBrowserMediaController() {
-    const SILENCE_AUTO_SEND_MS = 2000;
+    const SILENCE_AUTO_SEND_MS = 5000;
     const mediaState = {
       speechLanguage: "auto",
       recording: false,
@@ -3615,7 +3615,7 @@
         break;
       case "recording":
         if (event.active && recordingBannerText) {
-          recordingBannerText.textContent = "Listening — speak now (auto-sends after 2s pause)";
+          recordingBannerText.textContent = "Listening — speak now (auto-sends after 5s pause)";
         }
         recordingBanner.classList.toggle("hidden", !event.active);
         micBtn.classList.toggle("recording", Boolean(event.active));

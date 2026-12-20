@@ -1401,7 +1401,7 @@ class QuadrisBridge:
         return self._finish_microphone_capture()
 
     def _handle_recorder_auto_stop(self) -> None:
-        """Stop recording and auto-send transcription after 2s trailing silence."""
+        """Stop recording and auto-send transcription after 5s trailing silence."""
         if self._recorder.is_recording:
             self._finish_microphone_capture()
 
