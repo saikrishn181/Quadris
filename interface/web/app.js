@@ -1,6 +1,7 @@
 (() => {
   "use strict";
 
+  const winPermTitle = document.getElementById("win-perm-title");
   const winPermGate = document.getElementById("win-perm-gate");
   const winPermList = document.getElementById("win-perm-list");
   const winPermProgress = document.getElementById("win-perm-progress");
@@ -138,6 +139,8 @@
 
   let isBusy = false;
   let lastUnlockedState = false;
+  let androidPermissionsAccepted = true;
+  let androidPermissionItems = [];
   let desktopPermissionsRequired = false;
   let desktopPermissionsAccepted = true;
   let desktopPermissionItems = [];
@@ -278,70 +281,6 @@
     return /^(?:(?:hey|ok(?:ay)?|hi)\s+(?:quadris|qadris)[,:\s]*)?(?:(?:can|could|do|will)\s+(?:you|u)\s+|please\s+|bro\s+)?(?:(?:see|look\s+at|read|describe|check|analyze|analyse|inspect|view|watch|scan|explain|summarize|summarise)\s+(?:my|the|this)\s+screen|tell\s+me\s+what(?:'s|\s+is)\s+on\s+(?:my|the|this)\s+screen|what(?:'s|\s+is)\s+(?:on|visible\s+on|open\s+on|shown\s+on)\s+(?:my|the|this)\s+screen|what\s+am\s+i\s+looking\s+at|what\s+app\s+is\s+(?:open|on\s+my\s+screen|running)|(?:naa|na)\s+screen\s+(?:chudu|chuudu|lo\s+em\s+undi)|screen\s+(?:lo|me|mein|par)\s+(?:em\s+undi|kya\s+hai)|(?:mera|meri)\s+screen\s+(?:dekho|dekh|batao|padho))(?:\s+in\s+(?:telugu|hindi|english|tenglish|hinglish))?(?:\s+(?:please|bro))?[.!?]*$/i.test(
       cleaned
     );
-  }
-
-  async function captureBrowserFrameContext() {
-    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getDisplayMedia !== "function") {
-      return {
-        ok: false,
-        error: "Screen capture is not supported in this browser. Use the Quadris Android APK (with Accessibility) or Windows desktop app.",
-      };
-    }
-    let stream = null;
-    try {
-      stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
-      const video = document.createElement("video");
-      video.srcObject = stream;
-      video.muted = true;
-      await video.play();
-      if (!video.videoWidth || !video.videoHeight) {
-        await new Promise((resolve) => {
-          video.onloadedmetadata = resolve;
-          setTimeout(resolve, 400);
-        });
-      }
-      const vw = video.videoWidth || 640;
-      const vh = video.videoHeight || 360;
-      const canvas = document.createElement("canvas");
-      const ctx = canvas.getContext("2d");
-      if (!ctx) {
-        return { ok: false, error: "Could not initialize canvas for screen frame." };
-      }
-      let encoded = "";
-      for (const targetW of [640, 480, 360]) {
-        const w = Math.min(targetW, vw);
-        const h = Math.max(1, Math.round((vh / Math.max(1, vw)) * w));
-        canvas.width = w;
-        canvas.height = h;
-        ctx.drawImage(video, 0, 0, w, h);
-        const dataUrl = canvas.toDataURL("image/jpeg", 0.6);
-        const idx = dataUrl.indexOf(",");
-        const b64 = idx >= 0 ? dataUrl.slice(idx + 1) : "";
-        if (b64 && b64.length <= 280000) {
-          encoded = b64;
-          break;
-        }
-      }
-      if (!encoded) {
-        return { ok: false, error: "Captured screen image was too large to send." };
-      }
-      return {
-        ok: true,
-        packageName: "Browser Screen Share",
-        hasPassword: false,
-        elements: [],
-        screenshot_base64: encoded,
-        screenshot_mime: "image/jpeg",
-      };
-    } catch (_) {
-      return { ok: false, error: "Screen sharing was cancelled or blocked." };
-    } finally {
-      if (stream) {
-        for (const track of stream.getTracks()) {
-          track.stop();
-        }
-      }
-    }
   }
 
   function isRetryCommandJs(rawText) {
@@ -1584,7 +1523,7 @@
   }
 
   function showDevicePromptIfFirstVisit() {
-    if (hasPyWebView() || !deviceCheckModal) return;
+    if (hasPyWebView() || hasAndroidBridge() || !deviceCheckModal) return;
     try {
       if (localStorage.getItem(DEVICE_CHECKED_KEY)) return;
     } catch (_) {}
@@ -2773,7 +2712,7 @@
           if (hasAndroidBridge() && typeof window.QuadrisAndroid.captureScreenContext === "function") {
             const cap = parseAndroidJson(window.QuadrisAndroid.captureScreenContext());
             if (!cap || !cap.ok) {
-              const capErr = (cap && cap.error) || "Enable Quadris Cursor Accessibility so I can see your screen.";
+              const capErr = (cap && cap.error) || "Grant the one-time Accessibility permission in Menu -> Devices so I can see your screen.";
               store.appendMessages([
                 { timestamp: new Date().toISOString(), role: "user", content: rawInput },
                 { timestamp: new Date().toISOString(), role: "assistant", content: capErr },
@@ -2786,20 +2725,16 @@
             }
             vercelSettings.screen_context = cap;
           } else {
-            const cap = await captureBrowserFrameContext();
-            if (!cap || !cap.ok) {
-              const capErr = (cap && cap.error) || "Screen sharing was cancelled.";
-              store.appendMessages([
-                { timestamp: new Date().toISOString(), role: "user", content: rawInput },
-                { timestamp: new Date().toISOString(), role: "assistant", content: capErr },
-              ]);
-              setTaskSteps(effectiveText, [{ label: "Step 1: Capture screen frame", status: "error", detail: capErr }]);
-              window.quadrisOnEvent({ type: "busy", busy: false });
-              window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: capErr, is_error: true });
-              window.quadrisOnEvent({ type: "status", status: "Ready" });
-              return { ok: true };
-            }
-            vercelSettings.screen_context = cap;
+            const webMsg = "Web browsers block permanent screen access. Open the downloaded Quadris Android APK or Windows app, grant permission once during setup, and I can see your screen anytime without asking again.";
+            store.appendMessages([
+              { timestamp: new Date().toISOString(), role: "user", content: rawInput },
+              { timestamp: new Date().toISOString(), role: "assistant", content: webMsg },
+            ]);
+            setTaskSteps(effectiveText, [{ label: "Step 1: Check screen capability", status: "blocked", detail: webMsg }]);
+            window.quadrisOnEvent({ type: "busy", busy: false });
+            window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: webMsg, is_error: false });
+            window.quadrisOnEvent({ type: "status", status: "Ready" });
+            return { ok: true };
           }
         }
         const res = await callVercelRpc("send_message", [
@@ -3124,8 +3059,8 @@
     },
     {
       key: "screen_fallback",
-      title: "Privacy-Guarded Screen Fallback",
-      description: "Allow RAM-only screenshots on non-password screens when buttons lack labels.",
+      title: "See Screen & Screenshots",
+      description: "Allow reading active screen controls and RAM-only screenshots on non-password screens.",
       granted: false,
     },
     {
@@ -3148,7 +3083,23 @@
     },
   ];
 
+  function isAndroidPermGateMode() {
+    return hasAndroidBridge() && typeof window.QuadrisAndroid.getAllPermissionsStatus === "function";
+  }
+
+  function refreshAndroidPermissionsSnapshot() {
+    if (!isAndroidPermGateMode()) return null;
+    const st = parseAndroidJson(window.QuadrisAndroid.getAllPermissionsStatus());
+    if (!st || !st.ok) return null;
+    androidPermissionsAccepted = Boolean(st.accepted);
+    androidPermissionItems = Array.isArray(st.items) ? st.items : [];
+    return st;
+  }
+
   function getActivePermissionItems() {
+    if (isAndroidPermGateMode()) {
+      return androidPermissionItems;
+    }
     return Array.isArray(desktopPermissionItems) && desktopPermissionItems.length > 0
       ? desktopPermissionItems
       : DEFAULT_WINDOWS_PERM_ITEMS;
@@ -3158,13 +3109,31 @@
     if (!winPermList || !winPermProgress || !winPermContinueBtn) return;
     const checks = Array.from(winPermList.querySelectorAll(".win-perm-check"));
     const grantedCount = checks.filter((box) => box.checked).length;
-    const total = checks.length || DEFAULT_WINDOWS_PERM_ITEMS.length;
-    winPermProgress.textContent = grantedCount + " / " + total + " permissions accepted";
+    const total = checks.length || (isAndroidPermGateMode() ? 5 : DEFAULT_WINDOWS_PERM_ITEMS.length);
+    winPermProgress.textContent = grantedCount + " / " + total + " permissions granted";
     winPermContinueBtn.disabled = grantedCount < total;
   }
 
   async function openWindowsSettingsShortcut(permKey) {
-    if (!permKey || typeof api().open_windows_permission_settings !== "function") return;
+    if (!permKey) return;
+    if (isAndroidPermGateMode()) {
+      if (permKey === "microphone" || permKey === "notifications") {
+        if (typeof window.QuadrisAndroid.requestAllRuntimePermissions === "function") {
+          window.QuadrisAndroid.requestAllRuntimePermissions();
+        }
+        return;
+      }
+      if (permKey === "overlay" && typeof window.QuadrisAndroid.requestOverlayPermission === "function") {
+        window.QuadrisAndroid.requestOverlayPermission();
+        return;
+      }
+      if (permKey === "screen_cursor" && typeof window.QuadrisAndroid.openAccessibilitySettings === "function") {
+        window.QuadrisAndroid.openAccessibilitySettings();
+        return;
+      }
+      return;
+    }
+    if (typeof api().open_windows_permission_settings !== "function") return;
     try {
       const res = await api().open_windows_permission_settings(permKey);
       if (winPermError && winPermGate && !winPermGate.classList.contains("hidden")) {
@@ -3177,8 +3146,15 @@
 
   function renderWindowsPermissionsList() {
     if (!winPermList) return;
+    if (isAndroidPermGateMode()) {
+      refreshAndroidPermissionsSnapshot();
+    }
+    if (winPermTitle) {
+      winPermTitle.textContent = isAndroidPermGateMode() ? "All Permissions Setup (One Time)" : "Windows Permissions Required";
+    }
     winPermList.innerHTML = "";
     const items = getActivePermissionItems();
+    const androidMode = isAndroidPermGateMode();
     for (const item of items) {
       const row = document.createElement("div");
       row.className = "win-perm-row";
@@ -3191,10 +3167,14 @@
       box.className = "win-perm-check";
       box.dataset.permKey = String(item.key || "");
       box.checked = Boolean(item.granted);
-      box.addEventListener("change", () => {
-        if (winPermError) winPermError.textContent = "";
-        updateWindowsPermProgress();
-      });
+      if (androidMode) {
+        box.disabled = true;
+      } else {
+        box.addEventListener("change", () => {
+          if (winPermError) winPermError.textContent = "";
+          updateWindowsPermProgress();
+        });
+      }
 
       const meta = document.createElement("div");
       meta.className = "win-perm-meta";
@@ -3212,7 +3192,12 @@
       const settingsBtnEl = document.createElement("button");
       settingsBtnEl.type = "button";
       settingsBtnEl.className = "outline-btn mini-btn";
-      settingsBtnEl.textContent = "Settings";
+      if (androidMode) {
+        settingsBtnEl.textContent = item.granted ? "Allowed" : "Allow";
+        settingsBtnEl.disabled = Boolean(item.granted);
+      } else {
+        settingsBtnEl.textContent = "Settings";
+      }
       settingsBtnEl.addEventListener("click", () => {
         openWindowsSettingsShortcut(String(item.key || ""));
       });
@@ -3220,6 +3205,9 @@
       row.appendChild(label);
       row.appendChild(settingsBtnEl);
       winPermList.appendChild(row);
+    }
+    if (winPermAcceptAllBtn) {
+      winPermAcceptAllBtn.textContent = androidMode ? "Allow Mic & Alerts" : "Accept All";
     }
     updateWindowsPermProgress();
   }
@@ -3253,7 +3241,13 @@
 
   function syncWindowsPermissionsGate() {
     if (!winPermGate) return;
-    const mustShow = desktopPermissionsRequired && !desktopPermissionsAccepted;
+    let mustShow = false;
+    if (isAndroidPermGateMode()) {
+      const st = refreshAndroidPermissionsSnapshot();
+      mustShow = Boolean(lastUnlockedState && st && !st.accepted);
+    } else {
+      mustShow = desktopPermissionsRequired && !desktopPermissionsAccepted;
+    }
     if (mustShow) {
       renderWindowsPermissionsList();
       winPermGate.classList.remove("hidden");
@@ -3267,6 +3261,19 @@
     refreshWindowsControlStatus();
   }
 
+  window.quadrisRefreshPermissions = () => {
+    if (!isAndroidPermGateMode()) return;
+    const st = refreshAndroidPermissionsSnapshot();
+    if (st && st.allGranted && !st.accepted && typeof window.QuadrisAndroid.completeAndroidPermissionsSetup === "function") {
+      const done = parseAndroidJson(window.QuadrisAndroid.completeAndroidPermissionsSetup());
+      if (done && done.accepted) {
+        androidPermissionsAccepted = true;
+      }
+    }
+    syncWindowsPermissionsGate();
+    refreshAndroidControlStatus();
+  };
+
   function setAuthUnlocked(unlocked) {
     lastUnlockedState = Boolean(unlocked);
     if (hasAndroidBridge() && typeof window.QuadrisAndroid.setUnlockState === "function") {
@@ -3276,7 +3283,12 @@
     }
     if (unlocked) {
       authGate.classList.add("hidden");
-      if (!desktopPermissionsRequired || desktopPermissionsAccepted) {
+      let gatePending = desktopPermissionsRequired && !desktopPermissionsAccepted;
+      if (isAndroidPermGateMode()) {
+        const st = refreshAndroidPermissionsSnapshot();
+        gatePending = Boolean(st && !st.accepted);
+      }
+      if (!gatePending) {
         appShell.classList.remove("app-locked");
         chatInput.focus();
         showDevicePromptIfFirstVisit();
@@ -4635,7 +4647,7 @@
   if (devicesBtn) {
     devicesBtn.addEventListener("click", () => {
       closeTopMenu();
-      if (desktopPermissionsRequired || hasPyWebView()) {
+      if (desktopPermissionsRequired || hasPyWebView() || isAndroidPermGateMode()) {
         if (winPermError) winPermError.textContent = "";
         renderWindowsPermissionsList();
         if (winPermGate) winPermGate.classList.remove("hidden");
@@ -4729,6 +4741,13 @@
 
   if (winPermAcceptAllBtn) {
     winPermAcceptAllBtn.addEventListener("click", () => {
+      if (isAndroidPermGateMode()) {
+        if (typeof window.QuadrisAndroid.requestAllRuntimePermissions === "function") {
+          window.QuadrisAndroid.requestAllRuntimePermissions();
+        }
+        renderWindowsPermissionsList();
+        return;
+      }
       if (!winPermList) return;
       winPermList.querySelectorAll(".win-perm-check").forEach((box) => {
         box.checked = true;
@@ -4740,6 +4759,20 @@
 
   if (winPermContinueBtn) {
     winPermContinueBtn.addEventListener("click", async () => {
+      if (isAndroidPermGateMode()) {
+        const res = parseAndroidJson(window.QuadrisAndroid.completeAndroidPermissionsSetup());
+        if (!res || !res.accepted) {
+          if (winPermError) {
+            winPermError.textContent = (res && res.error) || "Allow every permission above once so Quadris never asks again.";
+          }
+          renderWindowsPermissionsList();
+          return;
+        }
+        androidPermissionsAccepted = true;
+        syncWindowsPermissionsGate();
+        appendMessage("Quadris", "All Android permissions allowed once. Quadris can now use mic, floating bar, cursor, and see your screen.", false);
+        return;
+      }
       if (!winPermList) return;
       const grantedMap = {};
       winPermList.querySelectorAll(".win-perm-check").forEach((box) => {

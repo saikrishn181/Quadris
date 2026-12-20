@@ -35,6 +35,7 @@ class MainActivity : Activity() {
         private const val LOCAL_ASSET_URL = "file:///android_asset/index.html"
         private const val AUDIO_REQ_CODE = 1001
         private const val NOTIF_REQ_CODE = 1002
+        private const val ALL_PERMS_REQ_CODE = 1003
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -116,15 +117,21 @@ class MainActivity : Activity() {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == AUDIO_REQ_CODE) {
+        if (requestCode == AUDIO_REQ_CODE || requestCode == ALL_PERMS_REQ_CODE) {
             val req = pendingWebPermission
             pendingWebPermission = null
             if (req != null) {
-                if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                val audioGranted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                if (audioGranted) {
                     req.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
                 } else {
                     req.deny()
                 }
+            }
+        }
+        if (this::webView.isInitialized && (requestCode == AUDIO_REQ_CODE || requestCode == NOTIF_REQ_CODE || requestCode == ALL_PERMS_REQ_CODE)) {
+            runOnUiThread {
+                webView.evaluateJavascript("if (window.quadrisRefreshPermissions) window.quadrisRefreshPermissions();", null)
             }
         }
     }
@@ -132,6 +139,9 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         QuadrisOverlayService.setAppInForeground(true)
+        if (this::webView.isInitialized) {
+            webView.evaluateJavascript("if (window.quadrisRefreshPermissions) window.quadrisRefreshPermissions();", null)
+        }
     }
 
     override fun onPause() {
@@ -163,7 +173,110 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun buildAndroidPermissionsPayload(): JSONObject {
+        val micGranted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        val notifGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+        val overlayGranted = Settings.canDrawOverlays(this)
+        val accessibilityGranted = QuadrisAccessibilityService.isReady()
+        val allGranted = micGranted && notifGranted && overlayGranted && accessibilityGranted
+        val accepted = allGranted && AndroidDeviceControl.areAllPermissionsCompleted(this)
+        val items = JSONArray()
+            .put(
+                JSONObject()
+                    .put("key", "microphone")
+                    .put("title", "Microphone & Voice")
+                    .put("description", "One-time permission for mic input, wake word, and voice commands.")
+                    .put("granted", micGranted)
+            )
+            .put(
+                JSONObject()
+                    .put("key", "notifications")
+                    .put("title", "Notifications & Alerts")
+                    .put("description", "One-time permission for background bar status and reminders.")
+                    .put("granted", notifGranted)
+            )
+            .put(
+                JSONObject()
+                    .put("key", "overlay")
+                    .put("title", "Display Over Other Apps")
+                    .put("description", "One-time permission for the floating bottom command bar.")
+                    .put("granted", overlayGranted)
+            )
+            .put(
+                JSONObject()
+                    .put("key", "screen_cursor")
+                    .put("title", "See Screen, Screenshots & Cursor")
+                    .put("description", "One-time Accessibility toggle so Quadris can see your screen, take non-password screenshots, and tap/type for you.")
+                    .put("granted", accessibilityGranted)
+            )
+            .put(
+                JSONObject()
+                    .put("key", "apps")
+                    .put("title", "Installed Apps Access")
+                    .put("description", "Included with app installation so Quadris can open your apps.")
+                    .put("granted", true)
+            )
+        return JSONObject()
+            .put("ok", true)
+            .put("platform", "android")
+            .put("required", true)
+            .put("accepted", accepted)
+            .put("allGranted", allGranted)
+            .put("micGranted", micGranted)
+            .put("notifGranted", notifGranted)
+            .put("overlayGranted", overlayGranted)
+            .put("accessibilityEnabled", accessibilityGranted)
+            .put("items", items)
+    }
+
     inner class QuadrisAndroidBridge {
+
+        @JavascriptInterface
+        fun getAllPermissionsStatus(): String {
+            return buildAndroidPermissionsPayload().toString()
+        }
+
+        @JavascriptInterface
+        fun requestAllRuntimePermissions(): String {
+            val missing = ArrayList<String>()
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                missing.add(Manifest.permission.RECORD_AUDIO)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                missing.add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            if (missing.isEmpty()) {
+                return buildAndroidPermissionsPayload().toString()
+            }
+            runOnUiThread {
+                requestPermissions(missing.toTypedArray(), ALL_PERMS_REQ_CODE)
+            }
+            return buildAndroidPermissionsPayload().put("requested", true).toString()
+        }
+
+        @JavascriptInterface
+        fun completeAndroidPermissionsSetup(): String {
+            val status = buildAndroidPermissionsPayload()
+            if (!status.optBoolean("allGranted", false)) {
+                return status
+                    .put("ok", false)
+                    .put("error", "Allow every permission above once so Quadris never has to ask again.")
+                    .toString()
+            }
+            AndroidDeviceControl.setAllPermissionsCompleted(this@MainActivity, true)
+            AndroidDeviceControl.setFloatingBarEnabled(this@MainActivity, true)
+            if (AndroidDeviceControl.isDeviceUnlocked(this@MainActivity) && Settings.canDrawOverlays(this@MainActivity)) {
+                startOverlayServiceInternal()
+                QuadrisOverlayService.setAppInForeground(true)
+            }
+            return buildAndroidPermissionsPayload().toString()
+        }
 
         @JavascriptInterface
         fun scanInstalledApps(): String {

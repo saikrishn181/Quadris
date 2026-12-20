@@ -30,6 +30,7 @@ object AndroidDeviceControl {
     const val KEY_SPEECH_LANGUAGE = "speech_language"
     const val KEY_VOICE_REPLY_ENABLED = "voice_reply_enabled"
     const val KEY_MEMORY_FACTS = "memory_facts_json"
+    const val KEY_ALL_PERMS_COMPLETED = "all_permissions_completed"
 
     private val SENSITIVE_ACTION_WORDS = listOf(
         "pay",
@@ -66,6 +67,18 @@ object AndroidDeviceControl {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_UNLOCKED, unlocked)
+            .apply()
+    }
+
+    fun areAllPermissionsCompleted(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_ALL_PERMS_COMPLETED, false)
+    }
+
+    fun setAllPermissionsCompleted(context: Context, completed: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_ALL_PERMS_COMPLETED, completed)
             .apply()
     }
 

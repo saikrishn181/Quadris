@@ -162,8 +162,8 @@ DESKTOP_PERMISSION_ITEMS: tuple[dict[str, str], ...] = (
     },
     {
         "key": "screen_fallback",
-        "title": "Privacy-Guarded Screen Fallback",
-        "description": "Allow RAM-only screenshots on non-password screens when buttons lack labels.",
+        "title": "See Screen & Screenshots",
+        "description": "Allow reading active screen controls and RAM-only screenshots on non-password screens.",
         "windows_uri": "ms-settings:privacy",
     },
     {
