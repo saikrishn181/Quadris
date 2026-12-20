@@ -1564,6 +1564,7 @@ class QuadrisBridge:
         self._brain._settings = updated
         self._brain._connector = connector
         self._stt_engine.set_language_mode(updated.speech_language)
+        self._stt_engine.set_model_size(updated.stt_model_size)
         self._emit(
             {
                 "type": "state",
@@ -1571,6 +1572,7 @@ class QuadrisBridge:
                 "cloud_active": updated.ai_provider == "cloud",
                 "save_history_enabled": updated.save_history_enabled,
                 "speech_language": updated.speech_language,
+                "stt_model_size": updated.stt_model_size,
             }
         )
         if updated.ai_provider == "cloud":

@@ -30,6 +30,7 @@ DEFAULT_SYSTEM_PROMPT = (
 )
 DEFAULT_DB_PATH = "data/quadris.db"
 DEFAULT_STT_MODEL_SIZE = "base"
+ALLOWED_STT_MODEL_SIZES = frozenset({"tiny", "base", "small"})
 DEFAULT_SPEECH_LANGUAGE = "auto"
 ALLOWED_SPEECH_LANGUAGES = frozenset({"auto", "en-IN", "te-IN", "hi-IN"})
 DEFAULT_SAVE_HISTORY_ENABLED = True
@@ -155,7 +156,10 @@ class Settings:
 
         if not isinstance(self.stt_model_size, str) or not self.stt_model_size.strip():
             raise SettingsError("stt_model_size must be a non-empty string.")
-        self.stt_model_size = self.stt_model_size.strip()
+        norm_stt = self.stt_model_size.strip().lower()
+        if norm_stt not in ALLOWED_STT_MODEL_SIZES:
+            raise SettingsError("stt_model_size must be one of: tiny, base, small.")
+        self.stt_model_size = norm_stt
 
         raw_lang = self.speech_language if isinstance(self.speech_language, str) else DEFAULT_SPEECH_LANGUAGE
         norm_lang = raw_lang.strip() or DEFAULT_SPEECH_LANGUAGE

@@ -94,6 +94,7 @@
   const setOllamaModel = document.getElementById("set-ollama-model");
   const setCloudModel = document.getElementById("set-cloud-model");
   const setSpeechLanguage = document.getElementById("set-speech-language");
+  const setSttModelSize = document.getElementById("set-stt-model-size");
   const setCloudApiKey = document.getElementById("set-cloud-api-key");
   const cloudKeyBadge = document.getElementById("cloud-key-badge");
   const cloudFieldsGroup = document.getElementById("cloud-fields-group");
@@ -4272,6 +4273,9 @@
       setSpeechLanguage.value = data.speech_language || "auto";
       browserMedia.setSpeechLanguageMode(setSpeechLanguage.value);
     }
+    if (setSttModelSize) {
+      setSttModelSize.value = data.stt_model_size || "base";
+    }
     if (setCloudApiKey) setCloudApiKey.value = "";
     if (cloudKeyBadge) {
       cloudKeyBadge.classList.toggle("hidden", !Boolean(data.cloud_key_configured));
@@ -4583,6 +4587,7 @@
       allowed_apps_text: setAllowedApps.value,
       allowed_mobile_apps_text: setMobileApps ? setMobileApps.value : DEFAULT_MOBILE_APPS_TEXT,
       speech_language: setSpeechLanguage ? setSpeechLanguage.value : "auto",
+      stt_model_size: setSttModelSize ? setSttModelSize.value : "base",
       save_history_enabled: Boolean(setSaveHistory.checked),
     };
     const pastedKey = setCloudApiKey ? setCloudApiKey.value.trim() : "";

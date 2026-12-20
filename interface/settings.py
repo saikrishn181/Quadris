@@ -94,6 +94,9 @@ def build_settings_from_payload(base: Settings, payload: dict[str, Any]) -> Sett
             ),
             "allowed_folders": folders,
             "allowed_apps": allowed_apps,
+            "stt_model_size": str(
+                payload.get("stt_model_size", base.stt_model_size)
+            ).strip().lower() or base.stt_model_size,
             "speech_language": str(
                 payload.get("speech_language", base.speech_language)
             ).strip() or base.speech_language,

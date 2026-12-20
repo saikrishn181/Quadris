@@ -285,6 +285,15 @@
             </select>
           </label>
 
+          <label class="form-field">
+            <span>Windows Voice Model (RAM vs Accuracy)</span>
+            <select id="set-stt-model-size">
+              <option value="tiny">tiny — Fastest &amp; lowest RAM (~75 MB)</option>
+              <option value="base">base — Balanced Telugu/Hindi/English (~145 MB)</option>
+              <option value="small">small — Higher accuracy (~465 MB)</option>
+            </select>
+          </label>
+
           <div class="test-row">
             <button id="test-conn-btn" class="outline-btn" type="button">Test Connection</button>
             <span id="settings-status" class="settings-status"></span>
@@ -450,6 +459,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=41"></script>
+  <script src="app.js?v=42"></script>
 </body>
 </html>

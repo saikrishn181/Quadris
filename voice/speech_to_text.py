@@ -107,6 +107,14 @@ class SpeechToTextEngine:
         """Update active speech recognition language mode ('auto', 'en-IN', 'te-IN', 'hi-IN')."""
         self.language_mode = (language_mode or DEFAULT_LANGUAGE_MODE).strip() or DEFAULT_LANGUAGE_MODE
 
+    def set_model_size(self, model_size: str) -> None:
+        """Switch Whisper model size lazily, clearing the cached model only when it changes."""
+        cleaned = (model_size or DEFAULT_MODEL_SIZE).strip().lower() or DEFAULT_MODEL_SIZE
+        with self._lock:
+            if cleaned != self.model_size:
+                self.model_size = cleaned
+                self._model = None
+
     def load_model(self) -> Any:
         """Load and cache the faster-whisper WhisperModel instance."""
         with self._lock:
