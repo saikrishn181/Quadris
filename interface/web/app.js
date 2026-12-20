@@ -39,6 +39,7 @@
   const newChatBtn = document.getElementById("new-chat-btn");
   const viewHistoryBtn = document.getElementById("view-history-btn");
   const routinesBtn = document.getElementById("routines-btn");
+  const dailyBriefBtn = document.getElementById("daily-brief-btn");
   const deleteHistoryBtn = document.getElementById("delete-history-btn");
   const downloadAppBtn = document.getElementById("download-app-btn");
   const settingsBtn = document.getElementById("settings-btn");
@@ -4099,6 +4100,14 @@
       closeTopMenu();
       await renderRoutinesModalContent();
       routinesModal.classList.remove("hidden");
+    });
+  }
+
+  if (dailyBriefBtn) {
+    dailyBriefBtn.addEventListener("click", () => {
+      closeTopMenu();
+      chatInput.value = "Give me today's brief";
+      sendCurrentMessage();
     });
   }
 

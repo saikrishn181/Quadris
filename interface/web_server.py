@@ -66,6 +66,7 @@ ALLOWED_BRIDGE_METHODS = frozenset(
         "get_windows_startup_status",
         "set_windows_startup",
         "hide_main_window",
+        "get_daily_brief",
     }
 )
 

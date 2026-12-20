@@ -40,6 +40,7 @@ from computer.windows_control import (
 )
 from core.ai_connector import create_connector
 from core.brain import Brain, BrainReply
+from core.daily_brief import build_daily_brief, is_daily_brief_request
 from core.email_draft import (
     build_email_composer_prompt,
     build_email_detail_questions,
@@ -1073,8 +1074,29 @@ class QuadrisBridge:
         self._set_status(AppStatus.READY)
         return True
 
+    def get_daily_brief(self) -> dict[str, Any]:
+        """Build today's brief from local reminders, routines, chats, and memory facts."""
+        locked = self._require_unlocked()
+        if locked is not None:
+            return {"ok": False, "error": str(locked["error"]), "brief": ""}
+        brief = build_daily_brief(
+            reminders=self.list_reminders(),
+            routines=self.list_routines(),
+            chats=self.list_chats(),
+            memory_facts=self.get_memories(),
+        )
+        return {"ok": True, "brief": brief}
+
     def _run_brain_turn(self, request_id: int, user_text: str) -> None:
         """Run Brain.ask off the UI thread and push reply + action log back to JS."""
+        if is_daily_brief_request(user_text):
+            brief_res = self.get_daily_brief()
+            text_out = str(brief_res.get("brief") or brief_res.get("error") or "No brief available.")
+            self._emit({"type": "task_steps", "goal": user_text, "steps": [{"label": "Step 1: Compile today's brief", "status": "done", "detail": "Checked reminders, routines, chats, and memory."}]})
+            self._emit({"type": "chat_message", "sender": "Quadris", "text": text_out, "is_error": not bool(brief_res.get("ok"))})
+            self._set_busy(False)
+            self._set_status(AppStatus.READY)
+            return
         if self._handle_routine_or_reminder_chat(user_text):
             return
         if self._handle_interactive_email_draft(request_id, user_text):

@@ -22,6 +22,7 @@ from computer.web import (
 from config.settings import DEFAULT_CLOUD_MODEL, Settings, SettingsError, get_cloud_api_key
 from core.ai_connector import CloudConnector, ConnectorError, create_connector
 from core.brain import Brain
+from core.daily_brief import build_daily_brief, is_daily_brief_request
 from core.email_draft import (
     build_email_composer_prompt,
     build_email_detail_questions,
@@ -729,6 +730,26 @@ def handle_vercel_rpc(method: str, args: list[Any]) -> tuple[HTTPStatus, dict[st
                 }
 
         save_routine_req = parse_save_routine_command(text)
+        if is_daily_brief_request(text):
+            brief_text = build_daily_brief(
+                reminders=settings_payload.get("reminders") if isinstance(settings_payload.get("reminders"), list) else [],
+                routines=settings_payload.get("routines") if isinstance(settings_payload.get("routines"), list) else [],
+                chats=past_chats,
+                memory_facts=all_facts,
+            )
+            tool_events.append({"tool": "daily_brief", "status": "ok", "detail": "Compiled today's brief."})
+            return HTTPStatus.OK, {
+                "ok": True,
+                "result": {
+                    "ok": True,
+                    "reply": brief_text,
+                    "action_urls": [],
+                    "tool_events": tool_events,
+                    "created_notes": [],
+                    "learned_facts": newly_learned,
+                    "usage": None,
+                },
+            }
         if save_routine_req is not None:
             steps_txt = ", ".join(save_routine_req["steps"])
             msg = f"Saved routine '{save_routine_req['name']}' ({len(save_routine_req['steps'])} step(s)): {steps_txt}"
