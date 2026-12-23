@@ -114,3 +114,22 @@ class TestModelRouter(unittest.TestCase):
 
         conn = CloudConnector(model="model-a", api_key="explicit-key")
         self.assertEqual(conn._resolve_api_key(), "explicit-key")
+
+    def test_vercel_test_connection_resolves_blank_worker_model_via_router(self) -> None:
+        """Verify test_connection succeeds when cloud_model is blank by routing through the Nemotron pool."""
+        class _OkConn:
+            def chat(self, messages: list[dict[str, object]], tools: list[dict[str, object]]) -> AIResponse:
+                return AIResponse(text="OK")
+
+        with patch.dict(
+            os.environ,
+            {
+                "QUADRIS_ROUTER_API_KEY": "r-key",
+                "QUADRIS_ROUTER_MODEL": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+                "QUADRIS_WORKER_API_KEY": "w-key",
+            },
+            clear=True,
+        ), patch("api.call.create_connector", return_value=_OkConn()):
+            _, res = handle_vercel_rpc("test_connection", [{"ai_provider": "cloud", "cloud_model": ""}])
+        self.assertTrue(res["result"]["ok"])
+        self.assertIn("Connected via", res["result"]["message"])

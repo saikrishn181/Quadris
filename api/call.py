@@ -733,6 +733,25 @@ def handle_vercel_rpc(method: str, args: list[Any]) -> tuple[HTTPStatus, dict[st
             os.environ["QUADRIS_CLOUD_API_KEY"] = session_key
         try:
             draft = _build_runtime_settings(payload)
+            if draft.ai_provider == "cloud" and not draft.cloud_model:
+                decision, worker_key, router_model = _resolve_router_and_worker(payload, "hello")
+                draft.cloud_model = decision.assigned_model
+                try:
+                    test_conn = create_connector(
+                        draft,
+                        api_key_override=worker_key or None,
+                        model_override=decision.assigned_model,
+                    )
+                    resp = test_conn.chat([{"role": "user", "content": "Say ok."}], [])
+                    reply_preview = str(resp.text or "OK").strip()[:60]
+                    route_label = f"Router ({router_model})" if decision.used_llm_router and router_model else "Auto-Router"
+                    message = f"Connected via {route_label} -> {decision.assigned_model} ({reply_preview})."
+                    return HTTPStatus.OK, {"ok": True, "result": {"ok": True, "message": message}}
+                except ConnectorError as exc:
+                    return HTTPStatus.OK, {
+                        "ok": True,
+                        "result": {"ok": False, "message": f"Connection check failed: {exc}"},
+                    }
             ok, message = test_model_connection(draft)
             return HTTPStatus.OK, {"ok": True, "result": {"ok": ok, "message": message}}
         finally:
