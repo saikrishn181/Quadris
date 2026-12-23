@@ -142,7 +142,8 @@ class QuadrisOverlayService : Service() {
             if (appInForeground) {
                 root.visibility = View.GONE
             } else {
-                root.visibility = if (hidden) View.GONE else View.VISIBLE
+                root.visibility = View.VISIBLE
+                toggleCollapsed(hidden)
             }
         }
     }
@@ -150,17 +151,17 @@ class QuadrisOverlayService : Service() {
     fun applyForegroundVisibility() {
         mainHandler.post {
             val root = rootLayout ?: return@post
-            if (appInForeground || taskRunning) {
+            if (appInForeground) {
                 enableKeyboardFocus(false)
                 toggleSettingsMenu(false)
                 root.visibility = View.GONE
-                if (appInForeground) {
-                    mainHandler.removeCallbacks(restartWakeRunnable)
-                    stopRecognizer()
-                }
+                mainHandler.removeCallbacks(restartWakeRunnable)
+                stopRecognizer()
             } else {
                 root.visibility = View.VISIBLE
-                if (wakeActive && !isManualListening) {
+                if (taskRunning) {
+                    toggleCollapsed(true)
+                } else if (wakeActive && !isManualListening) {
                     scheduleWakeIfEnabled(350L)
                 }
             }
