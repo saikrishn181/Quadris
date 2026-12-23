@@ -23,13 +23,6 @@
       justify-content: center;
     }
 
-    .download-group {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 28px;
-    }
-
     .download-btn {
       width: 84px;
       height: 84px;
@@ -72,41 +65,23 @@
   </style>
 </head>
 <body>
-  <div class="download-group">
-    <a
-      id="download-apk-btn"
-      class="download-btn"
-      href="/api/download"
-      aria-label="Download Android APK"
-      title="Download Android APK"
-    >
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M6.5 11.5a5.5 5.5 0 0 1 11 0Z" fill="currentColor" stroke="none" />
-        <path d="M8.5 5.2L7 3" />
-        <path d="M15.5 5.2L17 3" />
-        <circle cx="9.8" cy="8.9" r="0.7" fill="#0a0a0a" stroke="none" />
-        <circle cx="14.2" cy="8.9" r="0.7" fill="#0a0a0a" stroke="none" />
-        <path d="M12 14.5v5.5" />
-        <path d="M9.2 17.6L12 20.4l2.8-2.8" />
-      </svg>
-    </a>
-    <a
-      id="download-exe-btn"
-      class="download-btn"
-      href="/api/download?target=windows"
-      aria-label="Download Windows App"
-      title="Download Windows App"
-    >
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <rect x="6.5" y="3.5" width="4.6" height="4" rx="0.6" fill="currentColor" stroke="none" />
-        <rect x="12.9" y="3.5" width="4.6" height="4" rx="0.6" fill="currentColor" stroke="none" />
-        <rect x="6.5" y="8.8" width="4.6" height="4" rx="0.6" fill="currentColor" stroke="none" />
-        <rect x="12.9" y="8.8" width="4.6" height="4" rx="0.6" fill="currentColor" stroke="none" />
-        <path d="M12 14.8v5.2" />
-        <path d="M9.2 17.6L12 20.4l2.8-2.8" />
-      </svg>
-    </a>
-  </div>
+  <a
+    id="download-apk-btn"
+    class="download-btn"
+    href="/api/download"
+    aria-label="Download Android APK"
+    title="Download Android APK"
+  >
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M6.5 11.5a5.5 5.5 0 0 1 11 0Z" fill="currentColor" stroke="none" />
+      <path d="M8.5 5.2L7 3" />
+      <path d="M15.5 5.2L17 3" />
+      <circle cx="9.8" cy="8.9" r="0.7" fill="#0a0a0a" stroke="none" />
+      <circle cx="14.2" cy="8.9" r="0.7" fill="#0a0a0a" stroke="none" />
+      <path d="M12 14.5v5.5" />
+      <path d="M9.2 17.6L12 20.4l2.8-2.8" />
+    </svg>
+  </a>
   <div id="download-pass" class="download-pass">vrhs.sai.ai.2026-2027</div>
 </body>
 </html>

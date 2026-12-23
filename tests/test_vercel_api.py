@@ -211,23 +211,14 @@ class TestVercelAPI(unittest.TestCase):
         self.assertIn("Quadris+project+succeeded", draft_res["result"]["action_urls"][0])
 
     def test_download_endpoint_resolves_latest_github_apk_and_falls_back_safely(self) -> None:
-        """Verify /api/download helper picks newest .apk/.exe assets or falls back cleanly."""
+        """Verify /api/download helper picks newest Android .apk asset or falls back cleanly."""
         import io
         import json as _json
         import urllib.error
         from api.download import (
             fallback_apk_download_url,
-            fallback_download_url,
-            parse_download_target_from_path,
             resolve_latest_apk_download_url,
-            resolve_latest_download_url,
         )
-
-        self.assertEqual(parse_download_target_from_path("/api/download"), "android")
-        self.assertEqual(parse_download_target_from_path("/api/download?target=windows"), "windows")
-        self.assertEqual(parse_download_target_from_path("/api/download?platform=win"), "windows")
-        self.assertEqual(parse_download_target_from_path("/api/download?os=exe"), "windows")
-        self.assertEqual(parse_download_target_from_path("/api/download?target=android"), "android")
 
         fake_release = _json.dumps(
             {
@@ -236,10 +227,6 @@ class TestVercelAPI(unittest.TestCase):
                     {
                         "name": "Quadris-latest.apk",
                         "browser_download_url": "https://github.com/saikrishn181/Quadris/releases/download/latest/Quadris-latest.apk",
-                    },
-                    {
-                        "name": "Quadris-latest.exe",
-                        "browser_download_url": "https://github.com/saikrishn181/Quadris/releases/download/latest/Quadris-latest.exe",
                     },
                 ]
             }
@@ -256,27 +243,17 @@ class TestVercelAPI(unittest.TestCase):
 
         with patch("urllib.request.urlopen", return_value=_FakeResp(fake_release)):
             apk_url = resolve_latest_apk_download_url()
-        with patch("urllib.request.urlopen", return_value=_FakeResp(fake_release)):
-            exe_url = resolve_latest_download_url(target="windows")
 
         self.assertEqual(
             apk_url,
             "https://github.com/saikrishn181/Quadris/releases/download/latest/Quadris-latest.apk",
         )
-        self.assertEqual(
-            exe_url,
-            "https://github.com/saikrishn181/Quadris/releases/download/latest/Quadris-latest.exe",
-        )
 
         with patch("urllib.request.urlopen", side_effect=urllib.error.URLError("offline")):
             apk_fallback = resolve_latest_apk_download_url()
-        with patch("urllib.request.urlopen", side_effect=urllib.error.URLError("offline")):
-            exe_fallback = resolve_latest_download_url(target="windows")
 
         self.assertEqual(apk_fallback, fallback_apk_download_url())
         self.assertIn("Quadris-latest.apk", apk_fallback)
-        self.assertEqual(exe_fallback, fallback_download_url(target="windows"))
-        self.assertIn("Quadris-latest.exe", exe_fallback)
 
     def test_mobile_step_prompt_has_quadris_knowledge_and_send_message_handles_retry(self) -> None:
         """Verify mobile control prompt knows Quadris & Docs workflow and 'do it again' retries cleanly."""
