@@ -1152,6 +1152,7 @@ class QuadrisOverlayService : Service() {
         while (overlayChatHistory.length() > 16) {
             overlayChatHistory.remove(0)
         }
+        AndroidDeviceControl.appendSharedChatTurn(this, userMsg, assistantMsg)
     }
 
     private fun normalizeMultilingualCommand(rawText: String): String {
@@ -1411,11 +1412,13 @@ class QuadrisOverlayService : Service() {
         if (directOpen != null && !Regex("\\s+(?:and|then)\\s+", RegexOption.IGNORE_CASE).containsMatchIn(cleaned)) {
             val target = directOpen.groupValues[1].trim()
             val opened = AndroidDeviceControl.openInstalledApp(this, target)
-            if (opened.optBoolean("ok")) {
-                showStatus(opened.optString("message"), false)
+            val openMsg = if (opened.optBoolean("ok")) {
+                opened.optString("message")
             } else {
-                showStatus(opened.optString("error", "No installed app matched '$target'."), false)
+                opened.optString("error", "No installed app matched '$target'.")
             }
+            appendOverlayChatTurn(cleaned, openMsg)
+            showStatus(openMsg, false)
             return
         }
 

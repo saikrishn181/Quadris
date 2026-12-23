@@ -140,7 +140,11 @@ class MainActivity : Activity() {
         super.onResume()
         QuadrisOverlayService.setAppInForeground(true)
         if (this::webView.isInitialized) {
-            webView.evaluateJavascript("if (window.quadrisRefreshPermissions) window.quadrisRefreshPermissions();", null)
+            webView.evaluateJavascript(
+                "if (window.quadrisRefreshPermissions) window.quadrisRefreshPermissions();" +
+                    "if (window.quadrisSyncSharedBarChat) window.quadrisSyncSharedBarChat();",
+                null
+            )
         }
     }
 
@@ -531,6 +535,17 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun getMemoryFacts(): String {
             return AndroidDeviceControl.getMemoryFactsJson(this@MainActivity).toString()
+        }
+
+        @JavascriptInterface
+        fun getSharedChatHistory(): String {
+            return AndroidDeviceControl.getSharedChatHistoryJson(this@MainActivity).toString()
+        }
+
+        @JavascriptInterface
+        fun clearSharedChatHistory(): String {
+            AndroidDeviceControl.clearSharedChatHistory(this@MainActivity)
+            return JSONObject().put("ok", true).toString()
         }
 
         @JavascriptInterface

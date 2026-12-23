@@ -1195,13 +1195,13 @@
       ensureInitialized();
       return state.sessions
         .filter((s) => s.id !== state.activeSessionId && Array.isArray(s.messages) && s.messages.length > 0)
-        .slice(0, 6)
+        .slice(0, 12)
         .map((s) => ({
           id: s.id,
           title: s.title,
           summary: s.messages
-            .slice(-4)
-            .map((m) => `${m.role}: ${String(m.content || "").trim().slice(0, 90)}`)
+            .slice(-8)
+            .map((m) => `${m.role}: ${String(m.content || "").trim().slice(0, 140)}`)
             .join(" | "),
         }));
     }
@@ -1674,6 +1674,38 @@
 
     const store = createSessionStoreHelpers(state, persist);
     store.ensureInitialized();
+
+    function mergeSharedAndroidBarMessages() {
+      if (!hasAndroidBridge() || typeof window.QuadrisAndroid.getSharedChatHistory !== "function") {
+        return false;
+      }
+      const shared = parseAndroidJson(window.QuadrisAndroid.getSharedChatHistory());
+      if (!Array.isArray(shared) || shared.length === 0) return false;
+      const active = store.activeSession();
+      const existingKeys = new Set(
+        (active.messages || []).map((m) => `${m.role}|${m.timestamp || ""}|${String(m.content || "").trim()}`)
+      );
+      const fresh = [];
+      for (const msg of shared) {
+        if (!msg || !msg.content || (msg.role !== "user" && msg.role !== "assistant")) continue;
+        const ts = String(msg.timestamp || "");
+        const key = `${msg.role}|${ts}|${String(msg.content).trim()}`;
+        if (existingKeys.has(key)) continue;
+        existingKeys.add(key);
+        fresh.push({ timestamp: ts || new Date().toISOString(), role: msg.role, content: String(msg.content) });
+      }
+      if (fresh.length === 0) return false;
+      store.appendMessages(fresh);
+      return true;
+    }
+
+    mergeSharedAndroidBarMessages();
+    window.quadrisSyncSharedBarChat = () => {
+      if (mergeSharedAndroidBarMessages() && state.unlocked) {
+        renderHistory(store.activeSession().messages || []);
+        scheduleQuietCloudSync();
+      }
+    };
 
     function modelLabel() {
       if (state.settings.ai_provider === "ollama") {
@@ -2544,6 +2576,38 @@
 
     const store = createSessionStoreHelpers(state, persist);
     store.ensureInitialized();
+
+    function mergeSharedAndroidBarMessages() {
+      if (!hasAndroidBridge() || typeof window.QuadrisAndroid.getSharedChatHistory !== "function") {
+        return false;
+      }
+      const shared = parseAndroidJson(window.QuadrisAndroid.getSharedChatHistory());
+      if (!Array.isArray(shared) || shared.length === 0) return false;
+      const active = store.activeSession();
+      const existingKeys = new Set(
+        (active.messages || []).map((m) => `${m.role}|${m.timestamp || ""}|${String(m.content || "").trim()}`)
+      );
+      const fresh = [];
+      for (const msg of shared) {
+        if (!msg || !msg.content || (msg.role !== "user" && msg.role !== "assistant")) continue;
+        const ts = String(msg.timestamp || "");
+        const key = `${msg.role}|${ts}|${String(msg.content).trim()}`;
+        if (existingKeys.has(key)) continue;
+        existingKeys.add(key);
+        fresh.push({ timestamp: ts || new Date().toISOString(), role: msg.role, content: String(msg.content) });
+      }
+      if (fresh.length === 0) return false;
+      store.appendMessages(fresh);
+      return true;
+    }
+
+    mergeSharedAndroidBarMessages();
+    window.quadrisSyncSharedBarChat = () => {
+      if (mergeSharedAndroidBarMessages() && state.unlocked) {
+        renderHistory(store.activeSession().messages || []);
+        scheduleQuietCloudSync();
+      }
+    };
 
     function modelLabel() {
       if (state.settings.ai_provider === "cloud") {

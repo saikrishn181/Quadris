@@ -31,6 +31,7 @@ object AndroidDeviceControl {
     const val KEY_VOICE_REPLY_ENABLED = "voice_reply_enabled"
     const val KEY_MEMORY_FACTS = "memory_facts_json"
     const val KEY_ALL_PERMS_COMPLETED = "all_permissions_completed"
+    const val KEY_SHARED_CHAT_HISTORY = "shared_chat_history_json"
 
     private val SENSITIVE_ACTION_WORDS = listOf(
         "pay",
@@ -79,6 +80,56 @@ object AndroidDeviceControl {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_ALL_PERMS_COMPLETED, completed)
+            .apply()
+    }
+
+    fun getSharedChatHistoryJson(context: Context): JSONArray {
+        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_SHARED_CHAT_HISTORY, "[]") ?: "[]"
+        return try {
+            JSONArray(raw)
+        } catch (_: Exception) {
+            JSONArray()
+        }
+    }
+
+    fun appendSharedChatTurn(context: Context, userMsg: String, assistantMsg: String) {
+        val uClean = userMsg.trim()
+        val aClean = assistantMsg.trim()
+        if (uClean.isEmpty() && aClean.isEmpty()) return
+        val existing = getSharedChatHistoryJson(context)
+        val nowIso = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }.format(java.util.Date())
+        if (uClean.isNotEmpty()) {
+            existing.put(
+                JSONObject()
+                    .put("role", "user")
+                    .put("content", uClean)
+                    .put("timestamp", nowIso)
+            )
+        }
+        if (aClean.isNotEmpty()) {
+            existing.put(
+                JSONObject()
+                    .put("role", "assistant")
+                    .put("content", aClean)
+                    .put("timestamp", nowIso)
+            )
+        }
+        while (existing.length() > 160) {
+            existing.remove(0)
+        }
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_SHARED_CHAT_HISTORY, existing.toString())
+            .apply()
+    }
+
+    fun clearSharedChatHistory(context: Context) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_SHARED_CHAT_HISTORY)
             .apply()
     }
 
