@@ -260,17 +260,22 @@
 
           <div id="cloud-fields-group" class="settings-subgroup">
             <label class="form-field">
-              <span>Cloud Model</span>
-              <input id="set-cloud-model" type="text" placeholder="nvidia/nemotron-3.5-super-vl-120b-a12b" />
+              <span>Router Model (API Key 1 — assigns tasks)</span>
+              <input id="set-router-model" type="text" placeholder="e.g. nvidia/nemotron-3.5-super-vl-120b-a12b" />
             </label>
 
             <label class="form-field">
-              <span>API Key (session override only)</span>
+              <span>Worker Models Pool (API Key 2 — blank = auto-router)</span>
+              <input id="set-cloud-model" type="text" placeholder="Auto-assigned by Router from Nemotron pool" />
+            </label>
+
+            <label class="form-field">
+              <span>Worker API Key (session override only)</span>
               <input
                 id="set-cloud-api-key"
                 type="password"
                 autocomplete="off"
-                placeholder="Loaded from .env or paste key for this session"
+                placeholder="Loaded from .env / Vercel env"
               />
             </label>
           </div>
@@ -473,6 +478,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=53"></script>
+  <script src="app.js?v=54"></script>
 </body>
 </html>

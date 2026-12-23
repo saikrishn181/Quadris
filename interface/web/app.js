@@ -1610,7 +1610,8 @@
       settings: {
         ai_provider: "mock",
         ollama_model: "",
-        cloud_model: "nvidia/nemotron-3.5-super-vl-120b-a12b",
+        cloud_model: "",
+        router_model: "",
         allowed_folders: ["~/Desktop", "~/Documents", "~/Downloads"],
         allowed_apps_text: "Notepad=notepad.exe\nCalculator=calc.exe\nChrome=chrome.exe",
         allowed_mobile_apps_text: DEFAULT_MOBILE_APPS_TEXT,
@@ -1676,7 +1677,7 @@
         return "Ollama (" + (state.settings.ollama_model || "not set") + ")";
       }
       if (state.settings.ai_provider === "cloud") {
-        return "Cloud (" + (state.settings.cloud_model || "nvidia/nemotron-3.5-super-vl-120b-a12b") + ")";
+        return state.settings.cloud_model ? "Cloud (" + state.settings.cloud_model + ")" : "Multi-Model Nemotron Router";
       }
       return "Offline Rules";
     }
@@ -2476,7 +2477,8 @@
       settings: {
         ai_provider: pingInfo && pingInfo.cloud_key_configured ? "cloud" : "mock",
         ollama_model: "",
-        cloud_model: (pingInfo && pingInfo.default_cloud_model) || "nvidia/nemotron-3.5-super-vl-120b-a12b",
+        cloud_model: (pingInfo && pingInfo.default_cloud_model) || "",
+        router_model: (pingInfo && pingInfo.router_model) || "",
         allowed_folders: ["~/Desktop", "~/Documents", "~/Downloads"],
         allowed_apps_text: "Notepad=notepad.exe\nCalculator=calc.exe\nChrome=chrome.exe",
         allowed_mobile_apps_text: DEFAULT_MOBILE_APPS_TEXT,
@@ -2542,7 +2544,7 @@
 
     function modelLabel() {
       if (state.settings.ai_provider === "cloud") {
-        return "Cloud (" + (state.settings.cloud_model || "nvidia/nemotron-3.5-super-vl-120b-a12b") + ")";
+        return state.settings.cloud_model ? "Cloud (" + state.settings.cloud_model + ")" : "Multi-Model Nemotron Router";
       }
       return "Offline Rules";
     }
@@ -4596,7 +4598,9 @@
   function populateSettingsForm(data) {
     setProvider.value = data.ai_provider || "mock";
     setOllamaModel.value = data.ollama_model || "";
-    if (setCloudModel) setCloudModel.value = data.cloud_model || "nvidia/nemotron-3.5-super-vl-120b-a12b";
+    if (setCloudModel) setCloudModel.value = data.cloud_model || "";
+    const setRouterModelEl = document.getElementById("set-router-model");
+    if (setRouterModelEl) setRouterModelEl.value = data.router_model || "";
     if (setSpeechLanguage) {
       setSpeechLanguage.value = data.speech_language || "auto";
       browserMedia.setSpeechLanguageMode(setSpeechLanguage.value);
@@ -4946,12 +4950,12 @@
   });
 
   function collectSettingsPayload() {
+    const setRouterModelEl = document.getElementById("set-router-model");
     const payload = {
       ai_provider: setProvider.value,
       ollama_model: setOllamaModel.value,
-      cloud_model: setCloudModel
-        ? setCloudModel.value.trim() || "nvidia/nemotron-3.5-super-vl-120b-a12b"
-        : "nvidia/nemotron-3.5-super-vl-120b-a12b",
+      cloud_model: setCloudModel ? setCloudModel.value.trim() : "",
+      router_model: setRouterModelEl ? setRouterModelEl.value.trim() : "",
       history_limit: Number(setHistoryLimit ? setHistoryLimit.value : 20),
       cloud_request_limit: Number(setCloudLimit ? setCloudLimit.value : 1000),
       allowed_folders: setAllowedFolders.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean),

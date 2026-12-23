@@ -404,7 +404,7 @@ class CloudConnector(AIConnector):
 
     def __init__(
         self,
-        model: str = "nvidia/nemotron-3.5-super-vl-120b-a12b",
+        model: str = "",
         api_key: str | None = None,
         endpoint_base: str | None = None,
         timeout_seconds: int = 60,
@@ -694,20 +694,26 @@ class CloudConnector(AIConnector):
         return self._chat_gemini(base_url, api_key, messages, tools)
 
 
-def create_connector(settings: Settings) -> AIConnector:
-    """Create the configured AIConnector from Settings."""
+def create_connector(
+    settings: Settings,
+    *,
+    api_key_override: str | None = None,
+    model_override: str | None = None,
+) -> AIConnector:
+    """Create the configured AIConnector from Settings with optional key/model overrides."""
     provider = settings.ai_provider.strip().lower()
     if provider == "mock":
         return MockConnector()
     if provider == "ollama":
         return OllamaConnector(
-            model=settings.ollama_model,
+            model=model_override if model_override is not None else settings.ollama_model,
             host=settings.ollama_host,
             timeout_seconds=settings.timeout_seconds,
         )
     if provider == "cloud":
         return CloudConnector(
-            model=settings.cloud_model,
+            model=model_override if model_override is not None else settings.cloud_model,
+            api_key=api_key_override,
             timeout_seconds=settings.timeout_seconds,
         )
     raise ConnectorError(f"Unsupported AI_PROVIDER: {settings.ai_provider!r}")

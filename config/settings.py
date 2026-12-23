@@ -13,8 +13,12 @@ from core.quadris_knowledge import QUADRIS_PIN_TO_PIN_SPEC
 DEFAULT_AI_PROVIDER = "mock"
 DEFAULT_OLLAMA_MODEL = ""
 DEFAULT_OLLAMA_HOST = "http://localhost:11434"
-DEFAULT_CLOUD_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
+DEFAULT_CLOUD_MODEL = ""
 DEFAULT_CLOUD_API_KEY_ENV = "QUADRIS_CLOUD_API_KEY"
+DEFAULT_ROUTER_API_KEY_ENV = "QUADRIS_ROUTER_API_KEY"
+DEFAULT_ROUTER_MODEL_ENV = "QUADRIS_ROUTER_MODEL"
+DEFAULT_WORKER_API_KEY_ENV = "QUADRIS_WORKER_API_KEY"
+DEFAULT_WORKER_MODELS_ENV = "QUADRIS_WORKER_MODELS"
 DEFAULT_TIMEOUT_SECONDS = 60
 DEFAULT_HISTORY_LIMIT = 20
 DEFAULT_CLOUD_REQUEST_LIMIT = 1000
@@ -90,6 +94,8 @@ class Settings:
     ollama_model: str = DEFAULT_OLLAMA_MODEL
     ollama_host: str = DEFAULT_OLLAMA_HOST
     cloud_model: str = DEFAULT_CLOUD_MODEL
+    router_model: str = ""
+    worker_models_text: str = ""
     timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS
     history_limit: int = DEFAULT_HISTORY_LIMIT
     cloud_request_limit: int = DEFAULT_CLOUD_REQUEST_LIMIT
@@ -118,9 +124,17 @@ class Settings:
             raise SettingsError("OLLAMA_HOST must be a non-empty string.")
         self.ollama_host = self.ollama_host.strip()
 
-        if not isinstance(self.cloud_model, str) or not self.cloud_model.strip():
-            raise SettingsError("cloud_model must be a non-empty string.")
+        if not isinstance(self.cloud_model, str):
+            raise SettingsError("cloud_model must be a string.")
         self.cloud_model = self.cloud_model.strip()
+
+        if not isinstance(self.router_model, str):
+            raise SettingsError("router_model must be a string.")
+        self.router_model = self.router_model.strip()
+
+        if not isinstance(self.worker_models_text, str):
+            raise SettingsError("worker_models_text must be a string.")
+        self.worker_models_text = self.worker_models_text.strip()
 
         if (
             not isinstance(self.timeout_seconds, int)
@@ -213,6 +227,8 @@ class Settings:
             ollama_model=data.get("ollama_model", defaults.ollama_model),
             ollama_host=data.get("ollama_host", defaults.ollama_host),
             cloud_model=data.get("cloud_model", defaults.cloud_model),
+            router_model=data.get("router_model", defaults.router_model),
+            worker_models_text=data.get("worker_models_text", defaults.worker_models_text),
             timeout_seconds=data.get("timeout_seconds", defaults.timeout_seconds),
             history_limit=data.get("history_limit", defaults.history_limit),
             cloud_request_limit=data.get("cloud_request_limit", defaults.cloud_request_limit),
@@ -240,9 +256,35 @@ def get_default_settings() -> Settings:
     return Settings()
 
 
+def get_router_api_key() -> str:
+    """Read API Key 1 (Router/Orchestrator) strictly from environment variables."""
+    return os.environ.get(DEFAULT_ROUTER_API_KEY_ENV, "").strip()
+
+
+def get_router_model() -> str:
+    """Read the specific model ID for API Key 1 (Router) from environment variables."""
+    return os.environ.get(DEFAULT_ROUTER_MODEL_ENV, "").strip()
+
+
+def get_worker_api_key() -> str:
+    """Read API Key 2 (Nemotron Worker Pool) strictly from environment variables."""
+    return os.environ.get(DEFAULT_WORKER_API_KEY_ENV, "").strip()
+
+
+def get_worker_models_env() -> str:
+    """Read optional comma-separated worker pool override from environment variables."""
+    return os.environ.get(DEFAULT_WORKER_MODELS_ENV, "").strip()
+
+
 def get_cloud_api_key() -> str:
-    """Read the Cloud API key strictly from environment variables (never saved to disk)."""
-    for env_name in (DEFAULT_CLOUD_API_KEY_ENV, "NVIDIA_API_KEY", "VERTEX_API_KEY"):
+    """Read the active Cloud API key strictly from environment variables (never saved to disk)."""
+    for env_name in (
+        DEFAULT_WORKER_API_KEY_ENV,
+        DEFAULT_ROUTER_API_KEY_ENV,
+        DEFAULT_CLOUD_API_KEY_ENV,
+        "NVIDIA_API_KEY",
+        "VERTEX_API_KEY",
+    ):
         raw = os.environ.get(env_name, "").strip()
         if raw:
             return raw

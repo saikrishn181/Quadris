@@ -20,8 +20,23 @@ from computer.web import (
     normalize_website_url,
     resolve_mobile_app_target,
 )
-from config.settings import DEFAULT_CLOUD_MODEL, Settings, SettingsError, get_cloud_api_key
+from config.settings import (
+    DEFAULT_CLOUD_MODEL,
+    Settings,
+    SettingsError,
+    get_cloud_api_key,
+    get_router_api_key,
+    get_router_model,
+    get_worker_api_key,
+    get_worker_models_env,
+)
 from core.ai_connector import CloudConnector, ConnectorError, create_connector
+from core.model_router import (
+    RouterDecision,
+    parse_worker_models_list,
+    route_request,
+    run_with_worker_fallback,
+)
 from core.brain import Brain
 from core.daily_brief import build_daily_brief, is_daily_brief_request
 from core.explain import (
@@ -572,12 +587,55 @@ def _parse_mobile_apps_setting(raw_text: Any) -> dict[str, str]:
         return {}
 
 
+def _resolve_router_and_worker(
+    settings_payload: dict[str, Any] | None,
+    user_text: str,
+    *,
+    has_image: bool = False,
+    is_mobile_step: bool = False,
+) -> tuple[RouterDecision, str, str]:
+    """Use API Key 1 (Router) to pick a worker model from API Key 2's Nemotron pool."""
+    raw = settings_payload if isinstance(settings_payload, dict) else {}
+    router_key = str(raw.get("session_router_api_key") or "").strip() or get_router_api_key()
+    router_model = str(raw.get("router_model") or "").strip() or get_router_model()
+    worker_key = (
+        str(raw.get("session_api_key") or "").strip()
+        or get_worker_api_key()
+        or get_cloud_api_key()
+    )
+    raw_pool = str(raw.get("worker_models_text") or "").strip() or str(raw.get("cloud_model") or "").strip() or get_worker_models_env()
+    pool = parse_worker_models_list(raw_pool)
+
+    router_conn = None
+    if router_key and router_model:
+        try:
+            router_conn = create_connector(
+                Settings(ai_provider="cloud", cloud_model=router_model, save_history_enabled=False, device_authorized=True),
+                api_key_override=router_key,
+                model_override=router_model,
+            )
+        except ConnectorError:
+            router_conn = None
+
+    decision = route_request(
+        user_text,
+        has_image=has_image,
+        is_mobile_step=is_mobile_step,
+        router_connector=router_conn,
+        worker_pool=pool,
+    )
+    return decision, worker_key, router_model
+
+
 def _build_runtime_settings(payload: dict[str, Any] | None) -> Settings:
     raw = payload if isinstance(payload, dict) else {}
-    provider = str(raw.get("ai_provider") or ("cloud" if get_cloud_api_key() else "mock")).strip().lower()
+    has_any_key = bool(get_cloud_api_key() or get_router_api_key() or get_worker_api_key())
+    provider = str(raw.get("ai_provider") or ("cloud" if has_any_key else "mock")).strip().lower()
     if provider == "ollama":
-        provider = "cloud" if get_cloud_api_key() else "mock"
-    cloud_model = str(raw.get("cloud_model") or DEFAULT_CLOUD_MODEL).strip() or DEFAULT_CLOUD_MODEL
+        provider = "cloud" if has_any_key else "mock"
+    cloud_model = str(raw.get("cloud_model") or DEFAULT_CLOUD_MODEL).strip()
+    router_model = str(raw.get("router_model") or get_router_model()).strip()
+    worker_models_text = str(raw.get("worker_models_text") or get_worker_models_env()).strip()
     try:
         history_limit = max(1, int(raw.get("history_limit") or 20))
     except (TypeError, ValueError):
@@ -585,6 +643,8 @@ def _build_runtime_settings(payload: dict[str, Any] | None) -> Settings:
     return Settings(
         ai_provider=provider,
         cloud_model=cloud_model,
+        router_model=router_model,
+        worker_models_text=worker_models_text,
         history_limit=history_limit,
         save_history_enabled=False,
         device_authorized=True,
@@ -1265,8 +1325,20 @@ def handle_vercel_rpc(method: str, args: list[Any]) -> tuple[HTTPStatus, dict[st
             tool_events.append({"tool": tool_name, "status": "blocked", "detail": detail})
             return {"ok": False, "error": detail}
 
+        router_decision: RouterDecision | None = None
+        used_worker_model = ""
         try:
-            connector = create_connector(settings)
+            if settings.ai_provider == "cloud":
+                router_decision, worker_key, _ = _resolve_router_and_worker(settings_payload, text)
+                settings.cloud_model = router_decision.assigned_model
+                connector = create_connector(
+                    settings,
+                    api_key_override=worker_key or None,
+                    model_override=router_decision.assigned_model,
+                )
+                used_worker_model = router_decision.assigned_model
+            else:
+                connector = create_connector(settings)
         except ConnectorError as exc:
             return HTTPStatus.OK, {"ok": True, "result": {"ok": False, "error": str(exc)}}
 
@@ -1312,6 +1384,8 @@ def handle_vercel_rpc(method: str, args: list[Any]) -> tuple[HTTPStatus, dict[st
                 "tool_events": tool_events,
                 "created_notes": created_notes,
                 "learned_facts": newly_learned,
+                "routed_model": used_worker_model,
+                "router_info": router_decision.to_dict() if router_decision is not None else None,
                 "usage": usage,
             },
         }
