@@ -459,21 +459,47 @@ def _handle_mobile_control_step(args: list[Any]) -> tuple[HTTPStatus, dict[str, 
         user_message["image_base64"] = safe_shot_b64
         user_message["image_mime"] = safe_shot_mime
 
-    vision_connector = _resolve_vision_connector(connector, settings, bool(safe_shot_b64))
+    step_decision, worker_key, _ = _resolve_router_and_worker(
+        None,
+        goal,
+        has_image=bool(safe_shot_b64),
+        is_mobile_step=True,
+    )
+    step_messages = [
+        {"role": "system", "content": system_prompt},
+        user_message,
+    ]
+
+    def _make_step_connector(model_id: str) -> Any:
+        return create_connector(
+            Settings(
+                ai_provider=settings.ai_provider,
+                cloud_model=model_id,
+                history_limit=settings.history_limit,
+                save_history_enabled=False,
+                device_authorized=True,
+            ),
+            api_key_override=worker_key or None,
+            model_override=model_id,
+        )
 
     try:
-        response = vision_connector.chat(
-            [
-                {"role": "system", "content": system_prompt},
-                user_message,
-            ],
-            tools=MOBILE_CONTROL_TOOLS,
-        )
+        if safe_shot_b64:
+            vision_conn = _make_step_connector(step_decision.assigned_model)
+            response = vision_conn.chat(step_messages, tools=MOBILE_CONTROL_TOOLS)
+        else:
+            response, _, _ = run_with_worker_fallback(
+                step_decision,
+                step_messages,
+                MOBILE_CONTROL_TOOLS,
+                _make_step_connector,
+            )
     except ConnectorError as exc:
         if not safe_shot_b64:
             return HTTPStatus.OK, {"ok": True, "result": {"ok": False, "error": str(exc)}}
         try:
-            response = connector.chat(
+            text_conn = _make_step_connector(step_decision.assigned_model)
+            response = text_conn.chat(
                 [
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_payload},

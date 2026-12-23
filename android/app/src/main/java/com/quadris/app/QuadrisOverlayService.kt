@@ -1130,6 +1130,8 @@ class QuadrisOverlayService : Service() {
 
     private fun isDeviceTaskCommand(cleaned: String): Boolean {
         val lower = cleaned.trim().lowercase()
+            .replace(Regex("^(?:(?:hey|ok(?:ay)?|hi)\\s+(?:quadris|qadris)|quadris|qadris|please|can\\s+you|could\\s+you|bro)\\b[\\s,:-]*"), "")
+            .trim()
         if (lower.isEmpty()) return false
         return Regex(
             "^(?:please\\s+|can\\s+you\\s+|could\\s+you\\s+)?(?:" +

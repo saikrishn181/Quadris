@@ -329,9 +329,12 @@
   }
 
   function isMultiStepAndroidTaskJs(rawText) {
-    const cleaned = String(rawText || "").trim();
+    const cleaned = String(rawText || "")
+      .trim()
+      .replace(/^(?:(?:hey|ok(?:ay)?|hi)\s+(?:quadris|qadris)|quadris|qadris|please|can\s+you|could\s+you|bro)\b[\s,:-]*/i, "")
+      .trim();
     if (!cleaned) return false;
-    return /^(?:please\s+|can\s+you\s+)?(?:(?:open|launch|start)\s+.+?\s+(?:and|then)\s+(?:create|write|make|type|click|tap|press|scroll|swipe|open|edit|save)|(?:click|tap|press|type|scroll|swipe|move\s+cursor)\b)/i.test(
+    return /^(?:(?:open|launch|start)\s+.+?\s+(?:and|then)\s+\S+|(?:click|tap|press|type|scroll|swipe|move\s+cursor)\b|(?:play|listen\s+to)\s+.+?\s+(?:on|in)\s+(?:spotify|youtube)\b)/i.test(
       cleaned
     );
   }
