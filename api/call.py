@@ -810,6 +810,21 @@ def handle_vercel_rpc(method: str, args: list[Any]) -> tuple[HTTPStatus, dict[st
         memory_block = format_memory_context(all_facts, past_chats=past_chats)
         if "THE BOOK OF QUADRIS" not in settings.system_prompt:
             settings.system_prompt = f"{settings.system_prompt}\n\n{QUADRIS_IDENTITY_BOOK_BRIEF}"
+        raw_device_mode = str(settings_payload.get("device_mode") or "").strip().lower()
+        if raw_device_mode == "unlimited":
+            settings.system_prompt = (
+                f"{settings.system_prompt}\n\n"
+                "CURRENT DEVICE MODE: UNLIMITED MODE. All Android permissions (cursor accessibility, screen reading, "
+                "screenshots, overlay bar, microphone, notifications) are ENABLED. You have full device control."
+            )
+        elif raw_device_mode == "limited":
+            settings.system_prompt = (
+                f"{settings.system_prompt}\n\n"
+                "CURRENT DEVICE MODE: LIMITED MODE (restricted Android board or Accessibility not yet granted). "
+                "Cursor control and screen screenshots are currently unavailable, while chat, memory, voice, Telugu STT, "
+                "Gmail drafts, notes, and direct native app launching work. If asked for cursor/screen control, say you "
+                "are in Limited Mode and they can grant Accessibility in Menu -> Devices to upgrade to Unlimited Mode."
+            )
         if needs_quadris_spec(text) and "QUADRIS PIN-TO-PIN IDENTITY" not in settings.system_prompt:
             settings.system_prompt = f"{settings.system_prompt}\n\n{QUADRIS_PIN_TO_PIN_SPEC}"
         if memory_block:

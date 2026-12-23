@@ -140,6 +140,7 @@
   let lastUnlockedState = false;
   let androidPermissionsAccepted = true;
   let androidPermissionItems = [];
+  let currentDeviceMode = "unlimited";
   let desktopPermissionsRequired = false;
   let desktopPermissionsAccepted = true;
   let desktopPermissionItems = [];
@@ -2794,6 +2795,10 @@
           .slice(-hLimit)
           .map((item) => ({ role: item.role, content: item.content }));
         const vercelSettings = { ...state.settings, routines: state.routines || [], reminders: state.reminders || [] };
+        if (isAndroidPermGateMode()) {
+          refreshAndroidPermissionsSnapshot();
+          vercelSettings.device_mode = currentDeviceMode;
+        }
         if (isScreenQuestionJs(effectiveText)) {
           if (hasAndroidBridge() && typeof window.QuadrisAndroid.captureScreenContext === "function") {
             const cap = parseAndroidJson(window.QuadrisAndroid.captureScreenContext());
@@ -3185,8 +3190,21 @@
     if (!isAndroidPermGateMode()) return null;
     const st = parseAndroidJson(window.QuadrisAndroid.getAllPermissionsStatus());
     if (!st || !st.ok) return null;
+    const prevMode = currentDeviceMode;
+    const nextMode = st.mode === "unlimited" || st.allGranted ? "unlimited" : "limited";
+    currentDeviceMode = nextMode;
     androidPermissionsAccepted = Boolean(st.accepted);
     androidPermissionItems = Array.isArray(st.items) ? st.items : [];
+    if (prevMode === "limited" && nextMode === "unlimited" && lastUnlockedState && vercelWebBridge) {
+      if (typeof window.quadrisOnEvent === "function") {
+        window.quadrisOnEvent({
+          type: "chat_message",
+          sender: "Quadris",
+          text: "All permissions granted — upgraded from Limited Mode to Unlimited Mode! I now have full cursor, screen, and screenshot access.",
+          is_error: false,
+        });
+      }
+    }
     return st;
   }
 

@@ -187,6 +187,8 @@ class MainActivity : Activity() {
         val overlayGranted = Settings.canDrawOverlays(this)
         val accessibilityGranted = QuadrisAccessibilityService.isReady()
         val allGranted = micGranted && notifGranted && overlayGranted && accessibilityGranted
+        val mode = if (allGranted) "unlimited" else "limited"
+        AndroidDeviceControl.setPermissionMode(this, mode)
         val accepted = AndroidDeviceControl.areAllPermissionsCompleted(this)
         val items = JSONArray()
             .put(
@@ -230,6 +232,7 @@ class MainActivity : Activity() {
             .put("required", true)
             .put("accepted", accepted)
             .put("allGranted", allGranted)
+            .put("mode", mode)
             .put("micGranted", micGranted)
             .put("notifGranted", notifGranted)
             .put("overlayGranted", overlayGranted)

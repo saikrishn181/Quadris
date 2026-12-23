@@ -32,6 +32,7 @@ object AndroidDeviceControl {
     const val KEY_MEMORY_FACTS = "memory_facts_json"
     const val KEY_ALL_PERMS_COMPLETED = "all_permissions_completed"
     const val KEY_SHARED_CHAT_HISTORY = "shared_chat_history_json"
+    const val KEY_PERMISSION_MODE = "device_permission_mode"
 
     private val SENSITIVE_ACTION_WORDS = listOf(
         "pay",
@@ -80,6 +81,19 @@ object AndroidDeviceControl {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_ALL_PERMS_COMPLETED, completed)
+            .apply()
+    }
+
+    fun getPermissionMode(context: Context): String {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_PERMISSION_MODE, "limited") ?: "limited"
+    }
+
+    fun setPermissionMode(context: Context, mode: String) {
+        val clean = if (mode.trim().lowercase() == "unlimited") "unlimited" else "limited"
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_PERMISSION_MODE, clean)
             .apply()
     }
 
