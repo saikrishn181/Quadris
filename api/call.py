@@ -69,6 +69,7 @@ from core.memory import (
     resolve_recipient_from_memory,
 )
 from core.quadris_knowledge import (
+    QUADRIS_IDENTITY_BOOK_BRIEF,
     QUADRIS_PIN_TO_PIN_SPEC,
     build_quadris_script_document,
     is_retry_command,
@@ -421,6 +422,7 @@ def _handle_mobile_control_step(args: list[Any]) -> tuple[HTTPStatus, dict[str, 
     spec_block = f"\n\n{QUADRIS_PIN_TO_PIN_SPEC}" if needs_quadris_spec(goal) else ""
     mem_block = f"\n\n{memory_context}" if memory_context else ""
     system_prompt = (
+        f"{QUADRIS_IDENTITY_BOOK_BRIEF}\n\n"
         "You are Quadris Mobile Control. STRICT RULE: Do ONLY what the user explicitly ordered—never perform extra unrequested actions, "
         "never open unmentioned apps or sites, and never click unrequested buttons without permission.\n"
         "CRITICAL ANTI-HALLUCINATION RULE: NEVER invent, guess, or type any fake phone number, email address, or personal detail. "
@@ -761,6 +763,8 @@ def handle_vercel_rpc(method: str, args: list[Any]) -> tuple[HTTPStatus, dict[st
             item for item in raw_past_chats if isinstance(item, dict)
         ] if isinstance(raw_past_chats, list) else []
         memory_block = format_memory_context(all_facts, past_chats=past_chats)
+        if "THE BOOK OF QUADRIS" not in settings.system_prompt:
+            settings.system_prompt = f"{settings.system_prompt}\n\n{QUADRIS_IDENTITY_BOOK_BRIEF}"
         if needs_quadris_spec(text) and "QUADRIS PIN-TO-PIN IDENTITY" not in settings.system_prompt:
             settings.system_prompt = f"{settings.system_prompt}\n\n{QUADRIS_PIN_TO_PIN_SPEC}"
         if memory_block:

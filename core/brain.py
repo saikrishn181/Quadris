@@ -15,6 +15,7 @@ from core.memory import (
     resolve_recipient_from_memory,
 )
 from core.quadris_knowledge import (
+    QUADRIS_IDENTITY_BOOK_BRIEF,
     QUADRIS_PIN_TO_PIN_SPEC,
     is_retry_command,
     needs_quadris_spec,
@@ -338,6 +339,8 @@ class Brain:
         )
         memory_block = format_memory_context(facts, past_chats=past_chats)
         sys_prompt = self._settings.system_prompt
+        if "THE BOOK OF QUADRIS" not in sys_prompt:
+            sys_prompt = f"{sys_prompt}\n\n{QUADRIS_IDENTITY_BOOK_BRIEF}"
         last_user = ""
         for item in reversed(trimmed):
             if item.get("role") == "user":

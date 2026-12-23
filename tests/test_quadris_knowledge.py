@@ -10,10 +10,12 @@ from config.settings import DEFAULT_SYSTEM_PROMPT, Settings
 from core.ai_connector import MockConnector
 from core.brain import Brain
 from core.quadris_knowledge import (
+    QUADRIS_IDENTITY_BOOK_BRIEF,
     QUADRIS_PIN_TO_PIN_SPEC,
     QUADRIS_SCRIPT_DOCUMENT,
     answer_quadris_question_offline,
     is_retry_command,
+    load_quadris_book,
     resolve_retry_command,
 )
 
@@ -35,9 +37,17 @@ class TestQuadrisKnowledge(unittest.TestCase):
 
         brain = Brain(MockConnector(), Settings())
         fast_msgs = brain._build_model_messages([{"role": "user", "content": "hello"}])
+        self.assertIn("THE BOOK OF QUADRIS", fast_msgs[0]["content"])
         self.assertNotIn("QUADRIS PIN-TO-PIN IDENTITY", fast_msgs[0]["content"])
         spec_msgs = brain._build_model_messages([{"role": "user", "content": "explain the script of Quadris"}])
         self.assertIn("QUADRIS PIN-TO-PIN IDENTITY", spec_msgs[0]["content"])
+
+        book_text = load_quadris_book()
+        for chapter in ("Chapter 1", "Chapter 2", "Chapter 3", "Chapter 4", "Chapter 5"):
+            self.assertIn(chapter, book_text)
+        self.assertIn("QUADRIS_ROUTER_API_KEY", book_text)
+        self.assertIn("QUADRIS_WORKER_API_KEY", book_text)
+        self.assertIn("Never claim 'I can't open apps'", QUADRIS_IDENTITY_BOOK_BRIEF)
 
     def test_mock_connector_answers_quadris_questions_accurately(self) -> None:
         """Verify offline MockConnector answers purpose and script questions without placeholder echo."""

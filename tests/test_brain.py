@@ -30,7 +30,8 @@ class TestBrain(unittest.TestCase):
         self.assertEqual(reply.steps_used, 0)
         sent_messages, _ = connector.call_history[0]
         self.assertEqual(sent_messages[0]["role"], "system")
-        self.assertEqual(sent_messages[0]["content"], settings.system_prompt)
+        self.assertIn(settings.system_prompt, sent_messages[0]["content"])
+        self.assertIn("THE BOOK OF QUADRIS", sent_messages[0]["content"])
         self.assertEqual(len(brain.history), 2)
         self.assertEqual(brain.history[0], {"role": "user", "content": "Hi Quadris"})
         self.assertEqual(brain.history[1], {"role": "assistant", "content": "Hello! How can I help?"})
