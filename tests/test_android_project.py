@@ -119,6 +119,7 @@ class TestAndroidProject(unittest.TestCase):
         self.assertIn("openAppViaCursor", control_kt)
         self.assertIn("appendSharedChatTurn", control_kt)
         self.assertIn("appendSharedChatTurn", overlay_kt)
+        self.assertIn("setBarHiddenForTask", overlay_kt)
         self.assertIn("fun getSharedChatHistory()", main_kt)
         self.assertIn("isExplicitBrowserRequest", overlay_kt)
         self.assertNotIn("buildSpotifySearchUrl", overlay_kt)

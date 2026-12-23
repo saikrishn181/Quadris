@@ -136,18 +136,31 @@ class QuadrisOverlayService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    fun applyForegroundVisibility() {
+    private fun setBarHiddenForTask(hidden: Boolean) {
         mainHandler.post {
             val root = rootLayout ?: return@post
             if (appInForeground) {
+                root.visibility = View.GONE
+            } else {
+                root.visibility = if (hidden) View.GONE else View.VISIBLE
+            }
+        }
+    }
+
+    fun applyForegroundVisibility() {
+        mainHandler.post {
+            val root = rootLayout ?: return@post
+            if (appInForeground || taskRunning) {
                 enableKeyboardFocus(false)
                 toggleSettingsMenu(false)
                 root.visibility = View.GONE
-                mainHandler.removeCallbacks(restartWakeRunnable)
-                stopRecognizer()
+                if (appInForeground) {
+                    mainHandler.removeCallbacks(restartWakeRunnable)
+                    stopRecognizer()
+                }
             } else {
                 root.visibility = View.VISIBLE
-                if (wakeActive && !isManualListening && !taskRunning) {
+                if (wakeActive && !isManualListening) {
                     scheduleWakeIfEnabled(350L)
                 }
             }
@@ -197,7 +210,7 @@ class QuadrisOverlayService : Service() {
         cancelRequested = false
         mainHandler.post {
             goStopBtn?.text = "Stop"
-            showStatus("Thinking...", false)
+            setBarHiddenForTask(true)
         }
         workerExecutor.execute {
             try {
@@ -207,6 +220,7 @@ class QuadrisOverlayService : Service() {
                 cancelRequested = false
                 mainHandler.post {
                     goStopBtn?.text = "Go"
+                    setBarHiddenForTask(false)
                     scheduleWakeIfEnabled(900L)
                 }
             }
@@ -793,6 +807,7 @@ class QuadrisOverlayService : Service() {
         val latch = CountDownLatch(1)
         var approved = false
         mainHandler.post {
+            rootLayout?.visibility = View.VISIBLE
             if (collapsedButton?.visibility == View.VISIBLE) {
                 toggleCollapsed(false)
             }
@@ -808,6 +823,9 @@ class QuadrisOverlayService : Service() {
             confirmYesBtn?.setOnClickListener {
                 approved = true
                 confirmBtnRow?.visibility = View.GONE
+                if (taskRunning) {
+                    setBarHiddenForTask(true)
+                }
                 latch.countDown()
             }
         }
@@ -1087,7 +1105,7 @@ class QuadrisOverlayService : Service() {
         taskRunning = true
         cancelRequested = false
         goStopBtn?.text = "Stop"
-        showStatus("Thinking...", false)
+        setBarHiddenForTask(true)
 
         workerExecutor.execute {
             try {
@@ -1097,6 +1115,7 @@ class QuadrisOverlayService : Service() {
                 cancelRequested = false
                 mainHandler.post {
                     goStopBtn?.text = "Go"
+                    setBarHiddenForTask(false)
                     scheduleWakeIfEnabled(900L)
                 }
             }
