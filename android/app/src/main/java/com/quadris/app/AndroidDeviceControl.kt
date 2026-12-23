@@ -317,10 +317,26 @@ object AndroidDeviceControl {
                 .put("error", "No installed app matched '$cleaned'.")
         }
         val acc = QuadrisAccessibilityService.instance
+        if (acc != null) {
+            return acc.openAppViaCursor(partial.first, partial.second)
+        }
+        val launchIntent = context.packageManager.getLaunchIntentForPackage(partial.second)
             ?: return JSONObject()
                 .put("ok", false)
-                .put("error", "Enable Quadris Cursor Accessibility so I can open '${partial.first}' with the cursor.")
-        return acc.openAppViaCursor(partial.first, partial.second)
+                .put("error", "App '${partial.first}' cannot be launched on this device.")
+        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return try {
+            context.startActivity(launchIntent)
+            JSONObject()
+                .put("ok", true)
+                .put("app", partial.first)
+                .put("packageName", partial.second)
+                .put("message", "Opened ${partial.first} directly (Accessibility cursor unavailable on this device).")
+        } catch (exc: Exception) {
+            JSONObject()
+                .put("ok", false)
+                .put("error", exc.message ?: "Could not open ${partial.first}.")
+        }
     }
 
     fun openExternalUrl(context: Context, rawUrl: String): JSONObject {

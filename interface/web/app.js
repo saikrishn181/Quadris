@@ -3204,8 +3204,15 @@
     const checks = Array.from(winPermList.querySelectorAll(".win-perm-check"));
     const grantedCount = checks.filter((box) => box.checked).length;
     const total = checks.length || (isAndroidPermGateMode() ? 5 : DEFAULT_WINDOWS_PERM_ITEMS.length);
+    if (isAndroidPermGateMode()) {
+      winPermProgress.textContent = grantedCount + " / " + total + " permissions granted" + (grantedCount < total ? " (Android board? Tap Continue below.)" : "");
+      winPermContinueBtn.disabled = false;
+      winPermContinueBtn.textContent = grantedCount < total ? "Continue (Limited Mode)" : "Allow All & Continue";
+      return;
+    }
     winPermProgress.textContent = grantedCount + " / " + total + " permissions granted";
     winPermContinueBtn.disabled = grantedCount < total;
+    winPermContinueBtn.textContent = "Allow All & Continue";
   }
 
   async function openWindowsSettingsShortcut(permKey) {
@@ -4848,17 +4855,28 @@
   if (winPermContinueBtn) {
     winPermContinueBtn.addEventListener("click", async () => {
       if (isAndroidPermGateMode()) {
-        const res = parseAndroidJson(window.QuadrisAndroid.completeAndroidPermissionsSetup());
+        const st = refreshAndroidPermissionsSnapshot();
+        const useLimited = Boolean(st && !st.allGranted);
+        const rawRes = useLimited && typeof window.QuadrisAndroid.completeAndroidPermissionsSetupLimited === "function"
+          ? window.QuadrisAndroid.completeAndroidPermissionsSetupLimited()
+          : window.QuadrisAndroid.completeAndroidPermissionsSetup();
+        const res = parseAndroidJson(rawRes);
         if (!res || !res.accepted) {
           if (winPermError) {
-            winPermError.textContent = (res && res.error) || "Allow every permission above once so Quadris never asks again.";
+            winPermError.textContent = (res && res.error) || "Could not finish permissions setup.";
           }
           renderWindowsPermissionsList();
           return;
         }
         androidPermissionsAccepted = true;
         syncWindowsPermissionsGate();
-        appendMessage("Quadris", "All Android permissions allowed once. Quadris can now use mic, floating bar, cursor, and see your screen.", false);
+        appendMessage(
+          "Quadris",
+          res.limitedMode
+            ? "Started in Board/Limited Mode (cursor & screenshots disabled while Accessibility is off). Chat, memory, voice, and direct app launching still work!"
+            : "All Android permissions allowed once. Quadris can now use mic, floating bar, cursor, and see your screen.",
+          false
+        );
         return;
       }
       if (!winPermList) return;

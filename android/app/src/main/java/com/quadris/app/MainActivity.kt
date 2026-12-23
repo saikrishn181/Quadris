@@ -187,7 +187,7 @@ class MainActivity : Activity() {
         val overlayGranted = Settings.canDrawOverlays(this)
         val accessibilityGranted = QuadrisAccessibilityService.isReady()
         val allGranted = micGranted && notifGranted && overlayGranted && accessibilityGranted
-        val accepted = allGranted && AndroidDeviceControl.areAllPermissionsCompleted(this)
+        val accepted = AndroidDeviceControl.areAllPermissionsCompleted(this)
         val items = JSONArray()
             .put(
                 JSONObject()
@@ -266,20 +266,34 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun completeAndroidPermissionsSetup(): String {
+            return completeAndroidPermissionsSetupMode(false)
+        }
+
+        @JavascriptInterface
+        fun completeAndroidPermissionsSetupLimited(): String {
+            return completeAndroidPermissionsSetupMode(true)
+        }
+
+        private fun completeAndroidPermissionsSetupMode(allowLimited: Boolean): String {
             val status = buildAndroidPermissionsPayload()
-            if (!status.optBoolean("allGranted", false)) {
+            if (!allowLimited && !status.optBoolean("allGranted", false)) {
                 return status
                     .put("ok", false)
-                    .put("error", "Allow every permission above once so Quadris never has to ask again.")
+                    .put("error", "Allow every permission above once, or continue in limited mode if this Android board blocks Accessibility.")
                     .toString()
             }
             AndroidDeviceControl.setAllPermissionsCompleted(this@MainActivity, true)
-            AndroidDeviceControl.setFloatingBarEnabled(this@MainActivity, true)
-            if (AndroidDeviceControl.isDeviceUnlocked(this@MainActivity) && Settings.canDrawOverlays(this@MainActivity)) {
-                startOverlayServiceInternal()
-                QuadrisOverlayService.setAppInForeground(true)
+            if (Settings.canDrawOverlays(this@MainActivity)) {
+                AndroidDeviceControl.setFloatingBarEnabled(this@MainActivity, true)
+                if (AndroidDeviceControl.isDeviceUnlocked(this@MainActivity)) {
+                    startOverlayServiceInternal()
+                    QuadrisOverlayService.setAppInForeground(true)
+                }
             }
-            return buildAndroidPermissionsPayload().toString()
+            return buildAndroidPermissionsPayload()
+                .put("accepted", true)
+                .put("limitedMode", !status.optBoolean("allGranted", false))
+                .toString()
         }
 
         @JavascriptInterface
