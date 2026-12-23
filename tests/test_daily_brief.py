@@ -57,7 +57,7 @@ class TestDailyBrief(unittest.TestCase):
     def test_bridge_and_vercel_daily_brief(self) -> None:
         """Verify QuadrisBridge.get_daily_brief, allowlist, Vercel API, and UI button."""
         self.assertIn("get_daily_brief", ALLOWED_BRIDGE_METHODS)
-        self.assertIn("daily-brief-btn", INDEX_HTML_PATH.read_text(encoding="utf-8"))
+        self.assertNotIn("daily-brief-btn", INDEX_HTML_PATH.read_text(encoding="utf-8"))
 
         with tempfile.TemporaryDirectory() as tmp_dir:
             db_path = Path(tmp_dir) / "quadris.db"

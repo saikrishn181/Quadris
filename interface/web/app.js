@@ -3911,7 +3911,7 @@
         if (cloudWarningPill && typeof event.cloud_active === "boolean") {
           cloudWarningPill.classList.toggle("hidden", !event.cloud_active);
         }
-        if (typeof event.save_history_enabled === "boolean") {
+        if (saveHistoryToggle && typeof event.save_history_enabled === "boolean") {
           saveHistoryToggle.checked = event.save_history_enabled;
         }
         if (event.speech_language) {
@@ -3962,15 +3962,17 @@
     });
   }
 
-  lockBtn.addEventListener("click", async () => {
-    closeTopMenu();
-    talkBack.stop();
-    try {
-      await api().lock_app();
-    } catch (_) {
-      setAuthUnlocked(false);
-    }
-  });
+  if (lockBtn) {
+    lockBtn.addEventListener("click", async () => {
+      closeTopMenu();
+      talkBack.stop();
+      try {
+        await api().lock_app();
+      } catch (_) {
+        setAuthUnlocked(false);
+      }
+    });
+  }
 
   logsToggleBtn.addEventListener("click", () => {
     closeTopMenu();
@@ -4031,11 +4033,13 @@
   confirmNoBtn.addEventListener("click", () => resolveConfirm(false));
   confirmYesBtn.addEventListener("click", () => resolveConfirm(true));
 
-  saveHistoryToggle.addEventListener("change", async () => {
-    try {
-      await api().set_save_history(saveHistoryToggle.checked);
-    } catch (_) {}
-  });
+  if (saveHistoryToggle) {
+    saveHistoryToggle.addEventListener("change", async () => {
+      try {
+        await api().set_save_history(saveHistoryToggle.checked);
+      } catch (_) {}
+    });
+  }
 
   if (voiceReplyToggle) {
     voiceReplyToggle.checked = voiceReplyEnabled;
@@ -4582,17 +4586,19 @@
 
   setInterval(checkDueReminders, 15000);
 
-  deleteHistoryBtn.addEventListener("click", async () => {
-    closeTopMenu();
-    try {
-      const res = await api().request_delete_history();
-      if (res && res.ok) {
-        replaceChatStreamMessages([]);
+  if (deleteHistoryBtn) {
+    deleteHistoryBtn.addEventListener("click", async () => {
+      closeTopMenu();
+      try {
+        const res = await api().request_delete_history();
+        if (res && res.ok) {
+          replaceChatStreamMessages([]);
+        }
+      } catch (err) {
+        appendMessage("Quadris", "Could not clear history: " + (err && err.message ? err.message : err), true);
       }
-    } catch (err) {
-      appendMessage("Quadris", "Could not clear history: " + (err && err.message ? err.message : err), true);
-    }
-  });
+    });
+  }
 
   function updateProviderFieldsVisibility() {
     const mode = setProvider ? setProvider.value : "mock";
@@ -5299,7 +5305,7 @@
       if (cloudWarningPill) {
         cloudWarningPill.classList.toggle("hidden", !Boolean(initial.cloud_active));
       }
-      if (typeof initial.save_history_enabled === "boolean") {
+      if (saveHistoryToggle && typeof initial.save_history_enabled === "boolean") {
         saveHistoryToggle.checked = initial.save_history_enabled;
       }
       if (initial.speech_language) {

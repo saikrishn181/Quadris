@@ -42,7 +42,7 @@ class TestVoiceConversation(unittest.TestCase):
         html = INDEX_HTML_PATH.read_text(encoding="utf-8")
         js = (WEB_DIR / "app.js").read_text(encoding="utf-8")
         bar = FLOATING_BAR_HTML_PATH.read_text(encoding="utf-8")
-        self.assertIn("conv-mode-toggle", html)
+        self.assertNotIn("conv-mode-toggle", html)
         self.assertIn("isVoiceInterruptCommandJs", js)
         self.assertIn("conversationModeEnabled", js)
         self.assertIn("voice_interrupt", bar)

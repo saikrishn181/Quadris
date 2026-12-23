@@ -48,7 +48,7 @@ class TestExplainCopilot(unittest.TestCase):
     def test_bridge_vercel_and_android_hooks(self) -> None:
         """Verify explain RPC, allowlist, Vercel clipboard explain, and Android JS method."""
         self.assertIn("explain_current_context", ALLOWED_BRIDGE_METHODS)
-        self.assertIn("explain-clipboard-btn", INDEX_HTML_PATH.read_text(encoding="utf-8"))
+        self.assertNotIn("explain-clipboard-btn", INDEX_HTML_PATH.read_text(encoding="utf-8"))
         main_kt = Path("android/app/src/main/java/com/quadris/app/MainActivity.kt").read_text(encoding="utf-8")
         self.assertIn("fun readClipboardText()", main_kt)
 
