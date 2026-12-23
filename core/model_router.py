@@ -17,19 +17,14 @@ DEFAULT_WORKER_MODEL_POOL: tuple[dict[str, str], ...] = (
         "summary": "Multimodal vision, screenshots, icons, charts, and tool calling.",
     },
     {
-        "id": "nvidia/nemotron-nano-12b-v2-vl",
-        "role": "vision_fast",
-        "summary": "Fast lightweight vision fallback for screenshots and mobile UI.",
+        "id": "nvidia/nemotron-3.5-lightning-30b-a3b",
+        "role": "fast",
+        "summary": "Fast everyday chat, short Q&A, translations, and lightweight commands.",
     },
     {
         "id": "nvidia/nemotron-3-ultra-550b-a55b",
         "role": "reasoning",
         "summary": "Deep reasoning, complex coding, architecture, and multi-step planning.",
-    },
-    {
-        "id": "nvidia/nemotron-3.5-lightning-30b-a3b",
-        "role": "fast",
-        "summary": "Fast everyday chat, short Q&A, translations, and lightweight commands.",
     },
 )
 
