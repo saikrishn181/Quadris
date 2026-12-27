@@ -126,6 +126,48 @@ MOBILE_CONTROL_TOOLS: list[dict[str, Any]] = [
         "needs_confirmation": False,
     },
     {
+        "name": "double_tap",
+        "description": "Move the cursor and double-tap exact pixel coordinates (x, y) to open items, zoom, or like/select in apps and turn-based games.",
+        "parameters": {
+            "x": {"type": "integer", "required": True},
+            "y": {"type": "integer", "required": True},
+        },
+        "needs_confirmation": False,
+    },
+    {
+        "name": "long_press",
+        "description": "Move the cursor and press-and-hold at (x, y) for duration_ms (300-2500ms) for context menus, selecting text, or game actions.",
+        "parameters": {
+            "x": {"type": "integer", "required": True},
+            "y": {"type": "integer", "required": True},
+            "duration_ms": {"type": "integer", "required": False},
+        },
+        "needs_confirmation": False,
+    },
+    {
+        "name": "drag_path",
+        "description": "Drag continuously from (start_x, start_y) to (end_x, end_y) over duration_ms (150-2500ms) for sliders, drag-and-drop, board/puzzle games, or straight lines.",
+        "parameters": {
+            "start_x": {"type": "integer", "required": True},
+            "start_y": {"type": "integer", "required": True},
+            "end_x": {"type": "integer", "required": True},
+            "end_y": {"type": "integer", "required": True},
+            "duration_ms": {"type": "integer", "required": False},
+        },
+        "needs_confirmation": False,
+    },
+    {
+        "name": "draw_strokes",
+        "description": "Draw up to 12 smooth sequential strokes (each with up to 40 {x, y} points) on a whiteboard, canvas, or drawing app.",
+        "parameters": {
+            "strokes": {
+                "type": "array",
+                "required": True,
+            },
+        },
+        "needs_confirmation": False,
+    },
+    {
         "name": "type_text",
         "description": "Type text into a visible input box on the current Android screen. Set submit=true to press Enter/Search automatically right after typing (use true for search bars and browser address bars).",
         "parameters": {
@@ -231,6 +273,93 @@ def _validate_mobile_action(
         if x < 0 or y < 0 or x > max_w or y > max_h:
             return False, {}, f"Coordinates ({x}, {y}) outside screen bounds."
         return True, {"x": x, "y": y}, ""
+
+    if action == "double_tap":
+        try:
+            x = int(float(arguments.get("x", -1)))
+            y = int(float(arguments.get("y", -1)))
+        except (TypeError, ValueError):
+            return False, {}, "Coordinates x and y must be numbers."
+        max_w = max(1, int(screen_state.get("screenWidth") or 4000))
+        max_h = max(1, int(screen_state.get("screenHeight") or 4000))
+        if x < 0 or y < 0 or x > max_w or y > max_h:
+            return False, {}, f"Coordinates ({x}, {y}) outside screen bounds."
+        return True, {"x": x, "y": y}, ""
+
+    if action == "long_press":
+        try:
+            x = int(float(arguments.get("x", -1)))
+            y = int(float(arguments.get("y", -1)))
+            duration_ms = int(float(arguments.get("duration_ms", 650)))
+        except (TypeError, ValueError):
+            return False, {}, "long_press requires numeric x, y, and duration_ms."
+        max_w = max(1, int(screen_state.get("screenWidth") or 4000))
+        max_h = max(1, int(screen_state.get("screenHeight") or 4000))
+        if x < 0 or y < 0 or x > max_w or y > max_h:
+            return False, {}, f"Coordinates ({x}, {y}) outside screen bounds."
+        return True, {"x": x, "y": y, "duration_ms": max(300, min(2500, duration_ms))}, ""
+
+    if action == "drag_path":
+        try:
+            sx = int(float(arguments.get("start_x", -1)))
+            sy = int(float(arguments.get("start_y", -1)))
+            ex = int(float(arguments.get("end_x", -1)))
+            ey = int(float(arguments.get("end_y", -1)))
+            duration_ms = int(float(arguments.get("duration_ms", 450)))
+        except (TypeError, ValueError):
+            return False, {}, "drag_path requires numeric start/end coordinates and duration_ms."
+        max_w = max(1, int(screen_state.get("screenWidth") or 4000))
+        max_h = max(1, int(screen_state.get("screenHeight") or 4000))
+        if sx < 0 or sy < 0 or sx > max_w or sy > max_h or ex < 0 or ey < 0 or ex > max_w or ey > max_h:
+            return False, {}, "drag_path coordinates outside screen bounds."
+        return (
+            True,
+            {
+                "start_x": sx,
+                "start_y": sy,
+                "end_x": ex,
+                "end_y": ey,
+                "duration_ms": max(150, min(2500, duration_ms)),
+            },
+            "",
+        )
+
+    if action == "draw_strokes":
+        raw_strokes = arguments.get("strokes")
+        if not isinstance(raw_strokes, list) or not raw_strokes:
+            return False, {}, "draw_strokes requires a non-empty list of strokes."
+        max_w = max(1, int(screen_state.get("screenWidth") or 4000))
+        max_h = max(1, int(screen_state.get("screenHeight") or 4000))
+        clean_strokes: list[dict[str, Any]] = []
+        for raw_stroke in raw_strokes[:12]:
+            if not isinstance(raw_stroke, dict):
+                continue
+            raw_points = raw_stroke.get("points")
+            if not isinstance(raw_points, list) or len(raw_points) < 2:
+                continue
+            clean_points: list[dict[str, int]] = []
+            for pt in raw_points[:40]:
+                if not isinstance(pt, dict):
+                    continue
+                try:
+                    px = int(float(pt.get("x", -1)))
+                    py = int(float(pt.get("y", -1)))
+                except (TypeError, ValueError):
+                    return False, {}, "Stroke point coordinates must be numbers."
+                px = max(0, min(max_w, px))
+                py = max(0, min(max_h, py))
+                clean_points.append({"x": px, "y": py})
+            if len(clean_points) >= 2:
+                try:
+                    duration_ms = int(float(raw_stroke.get("duration_ms", 260)))
+                except (TypeError, ValueError):
+                    duration_ms = 260
+                clean_strokes.append(
+                    {"points": clean_points, "duration_ms": max(120, min(1200, duration_ms))}
+                )
+        if not clean_strokes:
+            return False, {}, "draw_strokes requires at least one stroke with 2+ valid points."
+        return True, {"strokes": clean_strokes}, ""
 
     if action == "type_text":
         text_val = str(arguments.get("text", ""))
@@ -442,7 +571,8 @@ def _handle_mobile_control_step(args: list[Any]) -> tuple[HTTPStatus, dict[str, 
         "- When the user wants to write/draft an email (e.g. 'open Gmail and write a mail...'), call draft_email directly with to, subject, and body in one step.\n"
         "- When the user explicitly asks to create a quick note in Notes/Keep, call create_note directly.\n"
         "- If the user said only 'open <app>', open only that app and immediately call finish_task on the next step.\n"
-        "Choose EXACTLY ONE next tool call using draft_email, create_note, open_mobile_app, click_text, tap_at (cx, cy from elements), type_text, swipe, press_key, or finish_task."
+        "Choose EXACTLY ONE next tool call using draft_email, create_note, open_mobile_app, click_text, tap_at (cx, cy from elements), double_tap, long_press, drag_path, draw_strokes, type_text, swipe, press_key, or finish_task."
+        "\nRICH GESTURES & DRAWING: Use double_tap for zoom/double-tap actions, long_press (duration_ms 300-2500) for hold menus or selection, drag_path (start_x, start_y, end_x, end_y) for sliders/drag-and-drop/turn-based board games, and draw_strokes (strokes=[{points:[{x,y},...], duration_ms:260}]) to sketch shapes or diagrams on canvas/whiteboard apps."
         f"{mem_block}{spec_block}"
     )
     user_payload = json.dumps(

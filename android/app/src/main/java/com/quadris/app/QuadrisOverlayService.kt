@@ -1693,6 +1693,54 @@ class QuadrisOverlayService : Service() {
                     stepOk = acc.tapAt(args.optDouble("x", 0.0).toFloat(), args.optDouble("y", 0.0).toFloat())
                     stepMsg = if (stepOk) "Tapped (${args.optInt("x")}, ${args.optInt("y")})." else "Tap failed."
                 }
+                "double_tap" -> {
+                    if (acc == null) {
+                        val accMsg = "Enable Quadris Accessibility service for double taps."
+                        showStatus(accMsg, true)
+                        return accMsg
+                    }
+                    val x = args.optDouble("x", 0.0).toFloat()
+                    val y = args.optDouble("y", 0.0).toFloat()
+                    stepOk = acc.doubleTapAt(x, y)
+                    stepMsg = if (stepOk) "Double-tapped (${args.optInt("x")}, ${args.optInt("y")})." else "Double tap failed."
+                }
+                "long_press" -> {
+                    if (acc == null) {
+                        val accMsg = "Enable Quadris Accessibility service for long press."
+                        showStatus(accMsg, true)
+                        return accMsg
+                    }
+                    val x = args.optDouble("x", 0.0).toFloat()
+                    val y = args.optDouble("y", 0.0).toFloat()
+                    val dur = args.optLong("duration_ms", 650L)
+                    stepOk = acc.longPressAt(x, y, dur)
+                    stepMsg = if (stepOk) "Long-pressed (${args.optInt("x")}, ${args.optInt("y")})." else "Long press failed."
+                }
+                "drag_path" -> {
+                    if (acc == null) {
+                        val accMsg = "Enable Quadris Accessibility service for drag gestures."
+                        showStatus(accMsg, true)
+                        return accMsg
+                    }
+                    val sx = args.optDouble("start_x", 0.0).toFloat()
+                    val sy = args.optDouble("start_y", 0.0).toFloat()
+                    val ex = args.optDouble("end_x", 0.0).toFloat()
+                    val ey = args.optDouble("end_y", 0.0).toFloat()
+                    val dur = args.optLong("duration_ms", 450L)
+                    stepOk = acc.dragPath(sx, sy, ex, ey, dur)
+                    stepMsg = if (stepOk) "Dragged (${args.optInt("start_x")}, ${args.optInt("start_y")}) to (${args.optInt("end_x")}, ${args.optInt("end_y")})." else "Drag failed."
+                }
+                "draw_strokes" -> {
+                    if (acc == null) {
+                        val accMsg = "Enable Quadris Accessibility service to draw strokes."
+                        showStatus(accMsg, true)
+                        return accMsg
+                    }
+                    val strokes = args.optJSONArray("strokes") ?: JSONArray()
+                    val res = acc.drawStrokes(strokes)
+                    stepOk = res.optBoolean("ok", false)
+                    stepMsg = res.optString("message", res.optString("error", ""))
+                }
                 "type_text" -> {
                     if (acc == null) {
                         val accMsg = "Enable Quadris Accessibility service to type text."

@@ -185,6 +185,61 @@ class TestVercelAPI(unittest.TestCase):
         self.assertEqual(enter_step["result"]["action"], "press_key")
         self.assertEqual(enter_step["result"]["arguments"]["key"], "enter")
 
+    def test_rich_cursor_gesture_validation(self) -> None:
+        """Verify double_tap, long_press, drag_path, and draw_strokes validation rules."""
+        from api.call import MOBILE_CONTROL_TOOLS, _validate_mobile_action
+
+        tool_names = {t["name"] for t in MOBILE_CONTROL_TOOLS}
+        for name in ("double_tap", "long_press", "drag_path", "draw_strokes"):
+            self.assertIn(name, tool_names)
+
+        screen = {"screenWidth": 1080, "screenHeight": 2400}
+
+        ok, args, _ = _validate_mobile_action("double_tap", {"x": 500, "y": 900}, screen)
+        self.assertTrue(ok)
+        self.assertEqual(args, {"x": 500, "y": 900})
+        ok_bad, _, err_bad = _validate_mobile_action("double_tap", {"x": 2000, "y": 100}, screen)
+        self.assertFalse(ok_bad)
+        self.assertIn("outside screen bounds", err_bad)
+
+        ok, args, _ = _validate_mobile_action("long_press", {"x": 300, "y": 400, "duration_ms": 9999}, screen)
+        self.assertTrue(ok)
+        self.assertEqual(args["duration_ms"], 2500)
+
+        ok, args, _ = _validate_mobile_action(
+            "drag_path",
+            {"start_x": 100, "start_y": 200, "end_x": 800, "end_y": 1200, "duration_ms": 50},
+            screen,
+        )
+        self.assertTrue(ok)
+        self.assertEqual(args["duration_ms"], 150)
+        ok_bad, _, _ = _validate_mobile_action(
+            "drag_path",
+            {"start_x": 100, "start_y": 200, "end_x": 9999, "end_y": 1200},
+            screen,
+        )
+        self.assertFalse(ok_bad)
+
+        ok_empty, _, _ = _validate_mobile_action("draw_strokes", {"strokes": []}, screen)
+        self.assertFalse(ok_empty)
+
+        ok, args, _ = _validate_mobile_action(
+            "draw_strokes",
+            {
+                "strokes": [
+                    {
+                        "points": [{"x": 100, "y": 100}, {"x": 5000, "y": 200}],
+                        "duration_ms": 3000,
+                    }
+                ]
+            },
+            screen,
+        )
+        self.assertTrue(ok)
+        self.assertEqual(len(args["strokes"]), 1)
+        self.assertEqual(args["strokes"][0]["points"][1], {"x": 1080, "y": 200})
+        self.assertEqual(args["strokes"][0]["duration_ms"], 1200)
+
     def test_vercel_cross_chat_memory_learning_and_recipient_resolution(self) -> None:
         """Verify Vercel send_message learns memory facts and resolves recipients in new chats."""
         _, learn_res = handle_vercel_rpc(

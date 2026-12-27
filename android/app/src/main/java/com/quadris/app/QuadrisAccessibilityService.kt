@@ -465,6 +465,159 @@ class QuadrisAccessibilityService : AccessibilityService() {
         return completed
     }
 
+    private fun dispatchGestureBlocking(gesture: GestureDescription, timeoutMs: Long = 3500L): Boolean {
+        val latch = CountDownLatch(1)
+        var completed = false
+        val ok = dispatchGesture(gesture, object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+                completed = true
+                latch.countDown()
+            }
+
+            override fun onCancelled(gestureDescription: GestureDescription?) {
+                completed = false
+                latch.countDown()
+            }
+        }, null)
+        if (!ok) {
+            return false
+        }
+        return try {
+            latch.await(timeoutMs, TimeUnit.MILLISECONDS) && completed
+        } catch (_: InterruptedException) {
+            false
+        }
+    }
+
+    fun doubleTapAt(rawX: Float, rawY: Float): Boolean {
+        val (screenW, screenH) = getRealScreenSize()
+        val clampedX = max(1f, min(screenW - 1f, rawX))
+        val clampedY = max(1f, min(screenH - 1f, rawY))
+        val latch = CountDownLatch(1)
+        var completed = false
+        moveCursorSmooth(clampedX, clampedY, 220L, true) {
+            val path1 = Path().apply { moveTo(clampedX, clampedY) }
+            val path2 = Path().apply { moveTo(clampedX, clampedY) }
+            val stroke1 = GestureDescription.StrokeDescription(path1, 0L, 40L)
+            val stroke2 = GestureDescription.StrokeDescription(path2, 120L, 40L)
+            val gesture = GestureDescription.Builder()
+                .addStroke(stroke1)
+                .addStroke(stroke2)
+                .build()
+            completed = dispatchGestureBlocking(gesture, 2500L)
+            latch.countDown()
+        }
+        return try {
+            latch.await(3, TimeUnit.SECONDS) && completed
+        } catch (_: InterruptedException) {
+            false
+        }
+    }
+
+    fun longPressAt(rawX: Float, rawY: Float, durationMs: Long = 650L): Boolean {
+        val (screenW, screenH) = getRealScreenSize()
+        val clampedX = max(1f, min(screenW - 1f, rawX))
+        val clampedY = max(1f, min(screenH - 1f, rawY))
+        val safeDuration = durationMs.coerceIn(300L, 2500L)
+        val latch = CountDownLatch(1)
+        var completed = false
+        moveCursorSmooth(clampedX, clampedY, 240L, true) {
+            val path = Path().apply { moveTo(clampedX, clampedY) }
+            val stroke = GestureDescription.StrokeDescription(path, 0L, safeDuration)
+            val gesture = GestureDescription.Builder().addStroke(stroke).build()
+            completed = dispatchGestureBlocking(gesture, safeDuration + 2000L)
+            latch.countDown()
+        }
+        return try {
+            latch.await(safeDuration + 3000L, TimeUnit.MILLISECONDS) && completed
+        } catch (_: InterruptedException) {
+            false
+        }
+    }
+
+    fun dragPath(
+        startX: Float,
+        startY: Float,
+        endX: Float,
+        endY: Float,
+        durationMs: Long = 450L
+    ): Boolean {
+        val (screenW, screenH) = getRealScreenSize()
+        val sx = max(1f, min(screenW - 1f, startX))
+        val sy = max(1f, min(screenH - 1f, startY))
+        val ex = max(1f, min(screenW - 1f, endX))
+        val ey = max(1f, min(screenH - 1f, endY))
+        val safeDuration = durationMs.coerceIn(150L, 2500L)
+        val path = Path().apply {
+            moveTo(sx, sy)
+            lineTo(ex, ey)
+        }
+        val stroke = GestureDescription.StrokeDescription(path, 0L, safeDuration)
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        val latch = CountDownLatch(1)
+        var completed = false
+        moveCursorSmooth(sx, sy, 200L, true) {
+            moveCursorSmooth(ex, ey, safeDuration, false)
+            completed = dispatchGestureBlocking(gesture, safeDuration + 2000L)
+            latch.countDown()
+        }
+        return try {
+            latch.await(safeDuration + 3000L, TimeUnit.MILLISECONDS) && completed
+        } catch (_: InterruptedException) {
+            false
+        }
+    }
+
+    fun drawStrokes(strokesJson: JSONArray): JSONObject {
+        val (screenW, screenH) = getRealScreenSize()
+        val maxStrokes = min(12, strokesJson.length())
+        if (maxStrokes == 0) {
+            return JSONObject().put("ok", false).put("error", "No strokes provided.")
+        }
+        var drawnCount = 0
+        for (i in 0 until maxStrokes) {
+            val strokeObj = strokesJson.optJSONObject(i) ?: continue
+            val points = strokeObj.optJSONArray("points") ?: continue
+            val pointCount = min(40, points.length())
+            if (pointCount < 2) continue
+            val path = Path()
+            var hasValidStart = false
+            var lastX = 0f
+            var lastY = 0f
+            for (p in 0 until pointCount) {
+                val pt = points.optJSONObject(p) ?: continue
+                val px = max(1f, min(screenW - 1f, pt.optDouble("x", -1.0).toFloat()))
+                val py = max(1f, min(screenH - 1f, pt.optDouble("y", -1.0).toFloat()))
+                if (!hasValidStart) {
+                    path.moveTo(px, py)
+                    hasValidStart = true
+                } else {
+                    path.lineTo(px, py)
+                }
+                lastX = px
+                lastY = py
+            }
+            if (!hasValidStart) continue
+            val durationMs = strokeObj.optLong("duration_ms", 260L).coerceIn(120L, 1200L)
+            val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs)
+            val gesture = GestureDescription.Builder().addStroke(stroke).build()
+            if (dispatchGestureBlocking(gesture, durationMs + 1500L)) {
+                drawnCount += 1
+                moveCursorSmooth(lastX, lastY, 80L, false)
+            }
+            try {
+                Thread.sleep(60L)
+            } catch (_: InterruptedException) {
+                break
+            }
+        }
+        return if (drawnCount > 0) {
+            JSONObject().put("ok", true).put("message", "Drew $drawnCount stroke(s).")
+        } else {
+            JSONObject().put("ok", false).put("error", "Could not draw strokes on screen.")
+        }
+    }
+
     private data class RankedNode(
         val node: AccessibilityNodeInfo,
         val rect: Rect,
