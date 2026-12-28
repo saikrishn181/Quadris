@@ -30,21 +30,7 @@ jobs:
         with:
           gradle-version: "8.7"
 
-      - name: Restore stable signing keystore (optional)
-        env:
-          QUADRIS_KEYSTORE_BASE64: ${{ secrets.QUADRIS_KEYSTORE_BASE64 }}
-        run: |
-          if [ -n "$QUADRIS_KEYSTORE_BASE64" ]; then
-            echo "$QUADRIS_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/quadris-stable.jks"
-            echo "QUADRIS_KEYSTORE_PATH=$RUNNER_TEMP/quadris-stable.jks" >> "$GITHUB_ENV"
-          fi
-
       - name: Build Debug APK
-        env:
-          QUADRIS_VERSION_CODE: ${{ github.run_number }}
-          QUADRIS_KEYSTORE_PASSWORD: ${{ secrets.QUADRIS_KEYSTORE_PASSWORD }}
-          QUADRIS_KEY_ALIAS: ${{ secrets.QUADRIS_KEY_ALIAS }}
-          QUADRIS_KEY_PASSWORD: ${{ secrets.QUADRIS_KEY_PASSWORD }}
         run: gradle -p android assembleDebug
 
       - name: Upload Debug APK
