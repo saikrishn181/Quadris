@@ -92,6 +92,8 @@ class QuadrisOverlayService : Service() {
     private var collapsedButton: Button? = null
     private var collapsedProgressDrawable: PillProgressDrawable? = null
     private var currentTaskProgress: Float = 0f
+    @Volatile
+    private var pendingCompletionMessage: String = ""
     private var statusRow: LinearLayout? = null
     private var statusLabel: TextView? = null
     private var confirmBtnRow: LinearLayout? = null
@@ -321,6 +323,10 @@ class QuadrisOverlayService : Service() {
                     collapsedProgressDrawable?.update(0f, false)
                     currentTaskProgress = 0f
                     setBarHiddenForTask(false)
+                    val doneText = pendingCompletionMessage.ifEmpty { "Task completed." }
+                    pendingCompletionMessage = ""
+                    showStatus(doneText, false)
+                    AndroidDeviceControl.showLocalNotification(this@QuadrisOverlayService, "Quadris", doneText)
                     scheduleWakeIfEnabled(900L)
                 }, 650L)
             }
@@ -886,14 +892,19 @@ class QuadrisOverlayService : Service() {
     }
 
     private fun showStatus(text: String, autoHide: Boolean) {
-        speakIfEnabled(text)
+        val trimmed = text.trim()
+        val isTransient = trimmed == "Working..." || trimmed == "Thinking..." || trimmed == "Stopping..." || trimmed.startsWith("Listening")
+        if (!isTransient && trimmed.isNotEmpty() && taskRunning) {
+            pendingCompletionMessage = trimmed
+        }
+        speakIfEnabled(trimmed)
         mainHandler.post {
             if (appInForeground || collapsedButton?.visibility == View.VISIBLE) {
                 return@post
             }
             replyDismissToken += 1
             val currentToken = replyDismissToken
-            statusLabel?.text = text
+            statusLabel?.text = trimmed
             confirmBtnRow?.visibility = View.GONE
             statusRow?.visibility = View.VISIBLE
             if (autoHide) {
@@ -904,6 +915,13 @@ class QuadrisOverlayService : Service() {
                 }, 4200L)
             }
         }
+    }
+
+    private fun finishAndRecord(userCmd: String, reply: String, autoHide: Boolean = false) {
+        val cleanReply = reply.trim().ifEmpty { "Task completed." }
+        pendingCompletionMessage = cleanReply
+        appendOverlayChatTurn(userCmd, cleanReply)
+        showStatus(cleanReply, autoHide)
     }
 
     private fun askConfirmationBlocking(promptText: String): Boolean {
@@ -1225,6 +1243,10 @@ class QuadrisOverlayService : Service() {
                     collapsedProgressDrawable?.update(0f, false)
                     currentTaskProgress = 0f
                     setBarHiddenForTask(false)
+                    val doneText = pendingCompletionMessage.ifEmpty { "Task completed." }
+                    pendingCompletionMessage = ""
+                    showStatus(doneText, false)
+                    AndroidDeviceControl.showLocalNotification(this@QuadrisOverlayService, "Quadris", doneText)
                     scheduleWakeIfEnabled(900L)
                 }, 650L)
             }
@@ -1493,7 +1515,7 @@ class QuadrisOverlayService : Service() {
                 return
             }
             val opened = AndroidDeviceControl.openInstalledApp(this, "YouTube")
-            showStatus(opened.optString("message", opened.optString("error", "Could not open YouTube with cursor.")), false)
+            finishAndRecord(cleaned, opened.optString("message", opened.optString("error", "Could not open YouTube with cursor.")))
             return
         }
 
@@ -1512,7 +1534,7 @@ class QuadrisOverlayService : Service() {
                 val emailTo = if (Regex("^[^\\s,;]+@[^\\s,;]+$").matches(rawTo)) rawTo else ""
                 val subj = if (sep == "about" || sep == "regarding") rawBody.take(60).trimEnd('.') else "Draft"
                 val res = AndroidDeviceControl.draftEmailIntent(this, emailTo, subj.ifEmpty { "Draft" }, rawBody)
-                showStatus(if (res.optBoolean("ok")) "Opened Gmail compose draft." else res.optString("error"), false)
+                finishAndRecord(cleaned, if (res.optBoolean("ok")) "Opened Gmail compose draft." else res.optString("error"))
                 return
             }
         }
@@ -1531,7 +1553,7 @@ class QuadrisOverlayService : Service() {
                     noteContent = titled.groupValues[2].trim()
                 }
                 val res = AndroidDeviceControl.createNoteIntent(this, noteTitle, noteContent)
-                showStatus(res.optString("message", res.optString("error", "Done.")), false)
+                finishAndRecord(cleaned, res.optString("message", res.optString("error", "Done.")))
                 return
             }
         }
@@ -1545,8 +1567,7 @@ class QuadrisOverlayService : Service() {
             } else {
                 opened.optString("error", "No installed app matched '$target'.")
             }
-            appendOverlayChatTurn(cleaned, openMsg)
-            showStatus(openMsg, false)
+            finishAndRecord(cleaned, openMsg)
             return
         }
 

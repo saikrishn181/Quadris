@@ -129,6 +129,8 @@ class TestAndroidProject(unittest.TestCase):
         self.assertIn("consecutiveNoChange", overlay_kt)
         self.assertIn("PillProgressDrawable", overlay_kt)
         self.assertIn("updateTaskProgress", overlay_kt)
+        self.assertIn("pendingCompletionMessage", overlay_kt)
+        self.assertIn("finishAndRecord", overlay_kt)
         self.assertIn("readTimeout = 90000", control_kt)
         self.assertIn("SocketTimeoutException", control_kt)
         self.assertIn("openAppViaCursor", control_kt)
