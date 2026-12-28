@@ -13,11 +13,13 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorFilter
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PathMeasure
 import android.graphics.PixelFormat
 import android.graphics.RectF
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
@@ -38,7 +40,6 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
-import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import org.json.JSONArray
@@ -88,8 +89,8 @@ class QuadrisOverlayService : Service() {
     private var layoutParams: WindowManager.LayoutParams? = null
     private var barContainer: LinearLayout? = null
     private var settingsMenuRow: LinearLayout? = null
-    private var collapsedButton: FrameLayout? = null
-    private var collapsedProgressRing: MiniProgressRingView? = null
+    private var collapsedButton: Button? = null
+    private var collapsedProgressDrawable: PillProgressDrawable? = null
     private var currentTaskProgress: Float = 0f
     private var statusRow: LinearLayout? = null
     private var statusLabel: TextView? = null
@@ -144,12 +145,22 @@ class QuadrisOverlayService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    private class MiniProgressRingView(context: Context, private val strokePx: Float) : View(context) {
+    private class PillProgressDrawable(private val strokePx: Float) : Drawable() {
         private var progress: Float = 0f
+        private var ringVisible: Boolean = false
         private val rect = RectF()
         private val fullPath = Path()
         private val segmentPath = Path()
         private val pathMeasure = PathMeasure()
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = Color.parseColor("#0A0A0A")
+        }
+        private val idleBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = (strokePx * 0.5f).coerceAtLeast(1f)
+            color = Color.parseColor("#3F3F46")
+        }
         private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = strokePx
@@ -162,36 +173,58 @@ class QuadrisOverlayService : Service() {
             color = Color.parseColor("#22C55E")
         }
 
-        fun setProgress(value: Float) {
+        fun update(value: Float, showRing: Boolean) {
             progress = value.coerceIn(0f, 1f)
-            invalidate()
+            ringVisible = showRing
+            invalidateSelf()
         }
 
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            if (width <= 0 || height <= 0) return
+        override fun draw(canvas: Canvas) {
+            val b = bounds
+            if (b.isEmpty) return
             val inset = strokePx / 2f + 1f
-            rect.set(inset, inset, width - inset, height - inset)
-            val cornerRadius = (height - inset * 2f) / 2f
+            rect.set(b.left + inset, b.top + inset, b.right - inset, b.bottom - inset)
+            val cornerRadius = (rect.height() / 2f).coerceAtLeast(1f)
             fullPath.reset()
             fullPath.addRoundRect(rect, cornerRadius, cornerRadius, Path.Direction.CW)
-            canvas.drawPath(fullPath, trackPaint)
-            if (progress > 0f) {
-                pathMeasure.setPath(fullPath, false)
-                val len = pathMeasure.length
-                segmentPath.reset()
-                pathMeasure.getSegment(0f, len * progress, segmentPath, true)
-                canvas.drawPath(segmentPath, progressPaint)
+            canvas.drawPath(fullPath, fillPaint)
+            if (ringVisible) {
+                canvas.drawPath(fullPath, trackPaint)
+                if (progress > 0f) {
+                    pathMeasure.setPath(fullPath, false)
+                    val len = pathMeasure.length
+                    segmentPath.reset()
+                    pathMeasure.getSegment(0f, len * progress, segmentPath, true)
+                    canvas.drawPath(segmentPath, progressPaint)
+                }
+            } else {
+                canvas.drawPath(fullPath, idleBorderPaint)
             }
         }
+
+        override fun setAlpha(alpha: Int) {
+            fillPaint.alpha = alpha
+            idleBorderPaint.alpha = alpha
+            trackPaint.alpha = alpha
+            progressPaint.alpha = alpha
+        }
+
+        override fun setColorFilter(colorFilter: ColorFilter?) {
+            fillPaint.colorFilter = colorFilter
+            idleBorderPaint.colorFilter = colorFilter
+            trackPaint.colorFilter = colorFilter
+            progressPaint.colorFilter = colorFilter
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
     }
 
     private fun updateTaskProgress(value: Float, showCompleteFlash: Boolean = false) {
         val clamped = value.coerceIn(0f, 1f)
         currentTaskProgress = clamped
         mainHandler.post {
-            collapsedProgressRing?.visibility = if (taskRunning || showCompleteFlash) View.VISIBLE else View.GONE
-            collapsedProgressRing?.setProgress(clamped)
+            collapsedProgressDrawable?.update(clamped, taskRunning || showCompleteFlash)
         }
     }
 
@@ -285,7 +318,7 @@ class QuadrisOverlayService : Service() {
                 updateTaskProgress(1f, showCompleteFlash = true)
                 mainHandler.postDelayed({
                     goStopBtn?.text = "Go"
-                    collapsedProgressRing?.visibility = View.GONE
+                    collapsedProgressDrawable?.update(0f, false)
                     currentTaskProgress = 0f
                     setBarHiddenForTask(false)
                     scheduleWakeIfEnabled(900L)
@@ -599,34 +632,12 @@ class QuadrisOverlayService : Service() {
         bar.addView(mic, LinearLayout.LayoutParams(dp(46), dp(36)).apply { marginStart = dp(4) })
         bar.addView(goBtn, LinearLayout.LayoutParams(dp(46), dp(36)).apply { marginStart = dp(4) })
 
-        val miniWrap = FrameLayout(this).apply {
-            visibility = View.GONE
-        }
+        val pillDrawable = PillProgressDrawable(dp(3).toFloat())
         val miniBtn = makePillButton("Quadris", "#0A0A0A", "#FFFFFF").apply {
-            setPadding(dp(16), dp(9), dp(16), dp(9))
-        }
-        val miniRing = MiniProgressRingView(this, dp(3).toFloat()).apply {
             visibility = View.GONE
-            isClickable = false
-            isFocusable = false
+            background = pillDrawable
+            setPadding(dp(18), dp(10), dp(18), dp(10))
         }
-        miniWrap.addView(
-            miniBtn,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                val pad = dp(3)
-                setMargins(pad, pad, pad, pad)
-            }
-        )
-        miniWrap.addView(
-            miniRing,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-        )
         var miniMoved = false
         miniBtn.setOnTouchListener { _, event ->
             when (event.actionMasked) {
@@ -710,7 +721,7 @@ class QuadrisOverlayService : Service() {
         }
 
         container.addView(bar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        container.addView(miniWrap, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+        container.addView(miniBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
             gravity = Gravity.END
         })
 
@@ -721,8 +732,8 @@ class QuadrisOverlayService : Service() {
             layoutParams = params
             barContainer = bar
             settingsMenuRow = menuRow
-            collapsedButton = miniWrap
-            collapsedProgressRing = miniRing
+            collapsedButton = miniBtn
+            collapsedProgressDrawable = pillDrawable
             statusRow = sRow
             statusLabel = sLabel
             confirmBtnRow = cBtnRow
@@ -1211,7 +1222,7 @@ class QuadrisOverlayService : Service() {
                 updateTaskProgress(1f, showCompleteFlash = true)
                 mainHandler.postDelayed({
                     goStopBtn?.text = "Go"
-                    collapsedProgressRing?.visibility = View.GONE
+                    collapsedProgressDrawable?.update(0f, false)
                     currentTaskProgress = 0f
                     setBarHiddenForTask(false)
                     scheduleWakeIfEnabled(900L)

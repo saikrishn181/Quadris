@@ -127,7 +127,7 @@ class TestAndroidProject(unittest.TestCase):
         self.assertIn("computeScreenSignature", overlay_kt)
         self.assertIn("screen_changed", overlay_kt)
         self.assertIn("consecutiveNoChange", overlay_kt)
-        self.assertIn("MiniProgressRingView", overlay_kt)
+        self.assertIn("PillProgressDrawable", overlay_kt)
         self.assertIn("updateTaskProgress", overlay_kt)
         self.assertIn("readTimeout = 90000", control_kt)
         self.assertIn("SocketTimeoutException", control_kt)
