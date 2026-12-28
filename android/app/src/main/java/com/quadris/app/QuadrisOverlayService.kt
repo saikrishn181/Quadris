@@ -97,6 +97,7 @@ class QuadrisOverlayService : Service() {
     private var pendingCompletionMessage: String = ""
     private var statusRow: LinearLayout? = null
     private var statusLabel: TextView? = null
+    private var qaContainer: LinearLayout? = null
     private var confirmBtnRow: LinearLayout? = null
     private var confirmNoBtn: Button? = null
     private var confirmYesBtn: Button? = null
@@ -494,11 +495,18 @@ class QuadrisOverlayService : Service() {
             textSize = 14f
         }
         sLabel.setOnClickListener {
-            if (!taskRunning && confirmBtnRow?.visibility != View.VISIBLE) {
+            if (!taskRunning && confirmBtnRow?.visibility != View.VISIBLE && qaContainer?.visibility != View.VISIBLE) {
                 sRow.visibility = View.GONE
             }
         }
         sRow.addView(sLabel)
+
+        val qaBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(0, dp(8), 0, 0)
+        }
+        sRow.addView(qaBox)
 
         val cBtnRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -743,6 +751,7 @@ class QuadrisOverlayService : Service() {
             collapsedProgressDrawable = pillDrawable
             statusRow = sRow
             statusLabel = sLabel
+            qaContainer = qaBox
             confirmBtnRow = cBtnRow
             confirmNoBtn = noBtn
             confirmYesBtn = yesBtn
@@ -892,6 +901,135 @@ class QuadrisOverlayService : Service() {
         }
     }
 
+    private fun parseClarifyingQuestions(rawText: String): Pair<String, List<String>> {
+        val lines = rawText.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        val numberedRe = Regex("^(?:\\d+[.)]|[-•*])\\s+(.+)$")
+        val headerLines = mutableListOf<String>()
+        val questions = mutableListOf<String>()
+        for (line in lines) {
+            val match = numberedRe.find(line)
+            if (match != null) {
+                val qText = match.groupValues[1].trim()
+                if (qText.isNotEmpty()) {
+                    questions.add(qText)
+                }
+            } else if (questions.isEmpty()) {
+                headerLines.add(line)
+            }
+        }
+        if (questions.isNotEmpty()) {
+            val header = headerLines.joinToString(" ").ifEmpty { "Please answer these quick questions:" }
+            return header to questions.take(6)
+        }
+        return rawText to emptyList()
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun renderInteractiveQaCard(header: String, questions: List<String>) {
+        val qaBox = qaContainer ?: return
+        qaBox.removeAllViews()
+        statusLabel?.text = header
+        val answerInputs = mutableListOf<Pair<String, EditText>>()
+        for ((index, question) in questions.withIndex()) {
+            val qLabel = TextView(this).apply {
+                text = "Q${index + 1}. $question"
+                setTextColor(Color.parseColor("#0A0A0A"))
+                textSize = 13f
+                setPadding(0, if (index == 0) 0 else dp(8), 0, dp(4))
+            }
+            val ansInput = EditText(this).apply {
+                hint = "Tap to type your answer..."
+                setHintTextColor(Color.parseColor("#71717A"))
+                setTextColor(Color.parseColor("#0A0A0A"))
+                textSize = 13f
+                isSingleLine = true
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                imeOptions = if (index == questions.lastIndex) EditorInfo.IME_ACTION_DONE else EditorInfo.IME_ACTION_NEXT
+                setPadding(dp(10), dp(7), dp(10), dp(7))
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#F4F4F5"))
+                    cornerRadius = dp(8).toFloat()
+                    setStroke(dp(1), Color.parseColor("#D4D4D8"))
+                }
+            }
+            val focusAction = {
+                enableKeyboardFocus(true)
+                ansInput.requestFocus()
+                ansInput.post {
+                    val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                    imm?.showSoftInput(ansInput, InputMethodManager.SHOW_IMPLICIT)
+                }
+            }
+            qLabel.setOnClickListener { focusAction() }
+            ansInput.setOnTouchListener { _, event ->
+                if (event.action == MotionEvent.ACTION_UP) {
+                    focusAction()
+                }
+                false
+            }
+            qaBox.addView(qLabel)
+            qaBox.addView(
+                ansInput,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            )
+            answerInputs.add(question to ansInput)
+        }
+
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(10), 0, 0)
+        }
+        val cancelBtn = makePillButton("Cancel", "#F4F4F5", "#0A0A0A")
+        val sendBtn = makePillButton("Send Answers", "#0A0A0A", "#FFFFFF")
+        cancelBtn.setOnClickListener {
+            qaBox.visibility = View.GONE
+            qaBox.removeAllViews()
+            enableKeyboardFocus(false)
+            statusRow?.visibility = View.GONE
+        }
+        sendBtn.setOnClickListener {
+            val parts = answerInputs.mapIndexedNotNull { idx, (qText, inputEl) ->
+                val ans = inputEl.text?.toString()?.trim().orEmpty()
+                if (ans.isEmpty()) null else "${idx + 1}. $qText -> $ans"
+            }
+            if (parts.isEmpty()) {
+                return@setOnClickListener
+            }
+            val combined = parts.joinToString("\n")
+            qaBox.visibility = View.GONE
+            qaBox.removeAllViews()
+            statusRow?.visibility = View.GONE
+            commandInput?.setText(combined)
+            submitCommandFromBar()
+        }
+        btnRow.addView(
+            cancelBtn,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
+        )
+        btnRow.addView(
+            sendBtn,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.4f)
+        )
+        qaBox.addView(btnRow)
+        qaBox.visibility = View.VISIBLE
+        confirmBtnRow?.visibility = View.GONE
+        statusRow?.visibility = View.VISIBLE
+
+        val params = layoutParams
+        val root = rootLayout
+        val wm = windowManager
+        if (params != null && root != null && wm != null) {
+            params.width = barWidthForScale(max(scaleIndex, 1))
+            try {
+                wm.updateViewLayout(root, params)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     private fun showStatus(text: String, autoHide: Boolean) {
         val trimmed = text.trim()
         val isTransient = trimmed == "Working..." || trimmed == "Thinking..." || trimmed == "Stopping..." || trimmed.startsWith("Listening")
@@ -905,12 +1043,23 @@ class QuadrisOverlayService : Service() {
             }
             replyDismissToken += 1
             val currentToken = replyDismissToken
+            val (qaHeader, qaItems) = if (!isTransient && !taskRunning && trimmed.contains("?")) {
+                parseClarifyingQuestions(trimmed)
+            } else {
+                trimmed to emptyList()
+            }
+            if (qaItems.isNotEmpty()) {
+                renderInteractiveQaCard(qaHeader, qaItems)
+                return@post
+            }
+            qaContainer?.visibility = View.GONE
+            qaContainer?.removeAllViews()
             statusLabel?.text = trimmed
             confirmBtnRow?.visibility = View.GONE
             statusRow?.visibility = View.VISIBLE
             if (autoHide) {
                 mainHandler.postDelayed({
-                    if (replyDismissToken == currentToken && !taskRunning && !isWakeListening && confirmBtnRow?.visibility != View.VISIBLE) {
+                    if (replyDismissToken == currentToken && !taskRunning && !isWakeListening && confirmBtnRow?.visibility != View.VISIBLE && qaContainer?.visibility != View.VISIBLE) {
                         statusRow?.visibility = View.GONE
                     }
                 }, 4200L)
