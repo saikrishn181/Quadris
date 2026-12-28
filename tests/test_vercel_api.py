@@ -240,6 +240,30 @@ class TestVercelAPI(unittest.TestCase):
         self.assertEqual(args["strokes"][0]["points"][1], {"x": 1080, "y": 200})
         self.assertEqual(args["strokes"][0]["duration_ms"], 1200)
 
+    def test_plan_verify_recover_loop_guards_stuck_repeats(self) -> None:
+        """Verify recovery_hint is sent when screen stays unchanged and stuck repeats stop safely."""
+        captured_payloads: list[str] = []
+
+        class _RepeatConn:
+            def chat(self, messages: list[dict[str, object]], tools: list[dict[str, object]]) -> AIResponse:
+                captured_payloads.append(str(messages[-1].get("content", "")))
+                return AIResponse(tool_request=ToolRequest("click_text", {"label": "Next"}))
+
+        screen = {"packageName": "com.example.game", "screenWidth": 1080, "screenHeight": 2400, "elements": []}
+        stuck_history = [
+            {"step": 1, "action": 'click_text: {"label":"Next"}', "ok": True, "screen_changed": False},
+            {"step": 2, "action": 'click_text: {"label":"Next"}', "ok": True, "screen_changed": False},
+        ]
+        with patch("api.call.create_connector", return_value=_RepeatConn()):
+            _, res = handle_vercel_rpc(
+                "mobile_control_step",
+                ["advance screen", screen, [], stuck_history],
+            )
+        self.assertTrue(res["result"]["ok"])
+        self.assertEqual(res["result"]["action"], "finish_task")
+        self.assertIn("unchanged", res["result"]["reply"].lower())
+        self.assertTrue(any("recovery_hint" in p for p in captured_payloads))
+
     def test_vercel_cross_chat_memory_learning_and_recipient_resolution(self) -> None:
         """Verify Vercel send_message learns memory facts and resolves recipients in new chats."""
         _, learn_res = handle_vercel_rpc(

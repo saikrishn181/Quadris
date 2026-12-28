@@ -1570,11 +1570,32 @@ class QuadrisOverlayService : Service() {
         return true
     }
 
+    private fun computeScreenSignature(screenState: JSONObject): String {
+        val pkg = screenState.optString("packageName", "")
+        val elements = screenState.optJSONArray("elements") ?: JSONArray()
+        val sampleCount = minOf(24, elements.length())
+        val sb = StringBuilder(pkg).append('#').append(elements.length())
+        for (i in 0 until sampleCount) {
+            val el = elements.optJSONObject(i) ?: continue
+            sb.append('|')
+                .append(el.optString("text", "").take(24))
+                .append(':')
+                .append(el.optString("desc", "").take(24))
+                .append('@')
+                .append(el.optInt("cx", 0))
+                .append(',')
+                .append(el.optInt("cy", 0))
+        }
+        return "$pkg:${elements.length()}:${sb.toString().hashCode()}"
+    }
+
     private fun runCloudMultiStepControl(serverUrl: String, goal: String): String {
         val acc = QuadrisAccessibilityService.instance
         val appNames = AndroidDeviceControl.queryLauncherApps(this).map { it.first }
         val stepHistory = JSONArray()
         val goalLower = goal.lowercase()
+        var consecutiveNoChange = 0
+        var lastActionKey = ""
 
         for (stepIdx in 1..MAX_AGENT_STEPS) {
             if (cancelRequested) {
@@ -1588,12 +1609,14 @@ class QuadrisOverlayService : Service() {
                 .put("hasPassword", false)
                 .put("elements", JSONArray())
 
+            val beforeSig = computeScreenSignature(screenState)
             val elemCount = screenState.optJSONArray("elements")?.length() ?: 0
             val pkgLower = screenState.optString("packageName", "").lowercase()
-            val prevFailed = stepHistory.length() > 0 &&
-                !(stepHistory.optJSONObject(stepHistory.length() - 1)?.optBoolean("ok", true) ?: true)
+            val lastStepObj = if (stepHistory.length() > 0) stepHistory.optJSONObject(stepHistory.length() - 1) else null
+            val prevFailed = lastStepObj != null && !lastStepObj.optBoolean("ok", true)
+            val prevNoChange = lastStepObj != null && !lastStepObj.optBoolean("screen_changed", true)
             val canvasApp = Regex("docs|editors|pdf|word|office|reader|viewer|paint|canva").containsMatchIn(pkgLower)
-            if (acc != null && !screenState.optBoolean("hasPassword", false) && (elemCount < 8 || canvasApp || prevFailed)) {
+            if (acc != null && !screenState.optBoolean("hasPassword", false) && (elemCount < 8 || canvasApp || prevFailed || prevNoChange)) {
                 val snapB64 = acc.takeScreenshotBase64()
                 if (!snapB64.isNullOrEmpty()) {
                     screenState.put("screenshot_base64", snapB64)
@@ -1780,18 +1803,47 @@ class QuadrisOverlayService : Service() {
                 }
             }
 
-            stepHistory.put(
-                JSONObject()
-                    .put("step", stepIdx)
-                    .put("action", summaryText)
-                    .put("ok", stepOk)
-                    .put("result", stepMsg)
-            )
             showStatus(stepMsg.ifEmpty { "Working..." }, false)
             try {
                 Thread.sleep(900L)
             } catch (_: InterruptedException) {
                 return "Interrupted."
+            }
+
+            val screenChanged = if (acc != null && action !in setOf("draft_email", "create_note")) {
+                val afterState = acc.captureScreenContextJson()
+                computeScreenSignature(afterState) != beforeSig
+            } else {
+                stepOk
+            }
+            if (!screenChanged || !stepOk) {
+                consecutiveNoChange += 1
+            } else {
+                consecutiveNoChange = 0
+            }
+            val repeatedSameAction = summaryText == lastActionKey
+            lastActionKey = summaryText
+
+            val verifyNote = when {
+                consecutiveNoChange >= 3 -> "$stepMsg (Screen stayed unchanged $consecutiveNoChange times. Try a different approach, swipe/scroll, press back, use screenshot coordinates, or finish safely.)"
+                !screenChanged && repeatedSameAction -> "$stepMsg (Repeated action did not change the screen. Do not repeat it; try a different element or action.)"
+                !screenChanged -> "$stepMsg (No screen change detected after this action.)"
+                else -> stepMsg
+            }
+
+            stepHistory.put(
+                JSONObject()
+                    .put("step", stepIdx)
+                    .put("action", summaryText)
+                    .put("ok", stepOk)
+                    .put("screen_changed", screenChanged)
+                    .put("consecutive_no_change", consecutiveNoChange)
+                    .put("result", verifyNote)
+            )
+            if (consecutiveNoChange >= 4) {
+                val stuckMsg = "Stopped safely because the screen stopped changing after $consecutiveNoChange attempts."
+                showStatus(stuckMsg, false)
+                return stuckMsg
             }
         }
         val limitMsg = "Reached $MAX_AGENT_STEPS-step limit."

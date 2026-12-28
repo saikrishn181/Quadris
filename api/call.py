@@ -580,17 +580,24 @@ def _handle_mobile_control_step(args: list[Any]) -> tuple[HTTPStatus, dict[str, 
         "- If the user said only 'open <app>', open only that app and immediately call finish_task on the next step.\n"
         "Choose EXACTLY ONE next tool call using draft_email, create_note, open_mobile_app, click_text, tap_at (cx, cy from elements), double_tap, long_press, drag_path, draw_strokes, type_text, swipe, press_key, or finish_task."
         "\nRICH GESTURES & DRAWING: Use double_tap for zoom/double-tap actions, long_press (duration_ms 300-2500) for hold menus or selection, drag_path (start_x, start_y, end_x, end_y) for sliders/drag-and-drop/turn-based board games, and draw_strokes (strokes=[{points:[{x,y},...], duration_ms:260}]) to sketch shapes or diagrams on canvas/whiteboard apps."
+        "\nPLAN-VERIFY-RECOVER LOOP: Check previous_steps for screen_changed=false or consecutive_no_change>=1. If the last step did not change the screen, do NOT repeat the exact same action—recover smartly by tapping exact screenshot coordinates, scrolling/swiping to reveal hidden targets, pressing back, or calling finish_task with a clear explanation."
         f"{mem_block}{spec_block}"
     )
-    user_payload = json.dumps(
-        {
-            "goal": goal,
-            "current_screen": compact_screen,
-            "installed_apps_sample": compact_apps,
-            "previous_steps": compact_history,
-        },
-        ensure_ascii=False,
-    )
+    recent_no_change = [
+        item for item in compact_history[-2:] if isinstance(item, dict) and item.get("screen_changed") is False
+    ]
+    payload_dict: dict[str, Any] = {
+        "goal": goal,
+        "current_screen": compact_screen,
+        "installed_apps_sample": compact_apps,
+        "previous_steps": compact_history,
+    }
+    if len(recent_no_change) >= 2:
+        payload_dict["recovery_hint"] = (
+            "The last 2 actions did not change the screen. Choose a different recovery strategy "
+            "(scroll/swipe, press back, different coordinate from screenshot, or finish_task safely)."
+        )
+    user_payload = json.dumps(payload_dict, ensure_ascii=False)
     user_message: dict[str, Any] = {"role": "user", "content": user_payload}
     if safe_shot_b64:
         user_message["image_base64"] = safe_shot_b64
@@ -663,6 +670,33 @@ def _handle_mobile_control_step(args: list[Any]) -> tuple[HTTPStatus, dict[str, 
     valid, clean_args, err = _validate_mobile_action(raw_action, raw_args, compact_screen)
     if not valid:
         return HTTPStatus.OK, {"ok": True, "result": {"ok": False, "error": err}}
+
+    candidate_sig = f"{raw_action}: {json.dumps(clean_args, ensure_ascii=False, sort_keys=True)}"
+    compact_args_sig = json.dumps(clean_args, ensure_ascii=False, separators=(",", ":"))
+    if (
+        raw_action != "finish_task"
+        and len(recent_no_change) >= 2
+        and all(str(item.get("action", "")).startswith(f"{raw_action}:") for item in recent_no_change)
+        and all(
+            compact_args_sig in str(item.get("action", "")).replace(" ", "")
+            or str(item.get("action", "")) == candidate_sig
+            for item in recent_no_change
+        )
+    ):
+        stuck_reply = (
+            f"Stopped safely after '{raw_action}' left the screen unchanged twice in a row. "
+            "Please check the screen and tell me how you want to continue."
+        )
+        return HTTPStatus.OK, {
+            "ok": True,
+            "result": {
+                "ok": True,
+                "action": "finish_task",
+                "arguments": {"summary": stuck_reply},
+                "needs_confirmation": False,
+                "reply": stuck_reply,
+            },
+        }
 
     if raw_action == "finish_task":
         return HTTPStatus.OK, {
