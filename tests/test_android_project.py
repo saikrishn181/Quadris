@@ -37,6 +37,8 @@ class TestAndroidProject(unittest.TestCase):
         self.assertIn("android:canRetrieveWindowContent=\"true\"", acc_xml)
         self.assertIn("android:canTakeScreenshot=\"true\"", acc_xml)
         self.assertIn("../../interface/web", app_gradle)
+        self.assertIn("GITHUB_RUN_NUMBER", app_gradle)
+        self.assertIn("QUADRIS_KEYSTORE_PATH", app_gradle)
 
     def test_kotlin_bridge_services_and_workflow_exist(self) -> None:
         """Verify Kotlin bridge, overlay bar, accessibility cursor, and GitHub Actions workflow."""
