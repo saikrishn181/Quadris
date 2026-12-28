@@ -290,6 +290,30 @@ class TestVercelAPI(unittest.TestCase):
         self.assertTrue(draft_res["result"]["action_urls"][0].startswith("https://mail.google.com/mail/"))
         self.assertIn("public+holiday", draft_res["result"]["reply"].lower().replace(" ", "+"))
 
+    def test_email_draft_asks_only_missing_details(self) -> None:
+        """Ask only for details not already given, and draft immediately when all details are present."""
+        partial_prompt = (
+            "open Gmail and draft a mail to parents@vrhs.edu about "
+            "tomorrow is a public holiday at Vijaya Ratna High School"
+        )
+        _, partial_res = handle_vercel_rpc("send_message", [partial_prompt, [], {"ai_provider": "mock"}])
+        reply_low = partial_res["result"]["reply"].lower()
+        self.assertEqual(partial_res["result"]["action_urls"], [])
+        self.assertNotIn("who is receiving", reply_low)
+        self.assertIn("occasion or reason", reply_low)
+        self.assertIn("sign off", reply_low)
+
+        complete_prompt = (
+            "open Gmail and draft a mail to parents@vrhs.edu about "
+            "tomorrow is a public holiday due to Republic Day and classes resume on Dec 30 "
+            "at Vijaya Ratna High School from Principal"
+        )
+        _, full_res = handle_vercel_rpc("send_message", [complete_prompt, [], {"ai_provider": "mock"}])
+        self.assertTrue(full_res["result"]["ok"])
+        self.assertEqual(len(full_res["result"]["action_urls"]), 1)
+        self.assertTrue(full_res["result"]["action_urls"][0].startswith("https://mail.google.com/mail/"))
+        self.assertIn("opened gmail", full_res["result"]["reply"].lower())
+
     def test_vercel_cross_chat_memory_learning_and_recipient_resolution(self) -> None:
         """Verify Vercel send_message learns memory facts and resolves recipients in new chats."""
         _, learn_res = handle_vercel_rpc(
@@ -300,11 +324,29 @@ class TestVercelAPI(unittest.TestCase):
         learned = learn_res["result"]["learned_facts"]
         self.assertTrue(any(item["value"] == "amigo@example.com" for item in learned))
 
-        _, draft_res = handle_vercel_rpc(
+        _, ask_res = handle_vercel_rpc(
             "send_message",
             [
                 "Open Gmail and write a mail to my friend about Quadris project succeeded",
                 [],
+                {},
+                learned,
+                [{"title": "Old Chat", "summary": "user: My friend email is amigo@example.com"}],
+            ],
+        )
+        self.assertTrue(ask_res["result"]["ok"])
+        self.assertEqual(ask_res["result"]["action_urls"], [])
+        self.assertNotIn("who is receiving", ask_res["result"]["reply"].lower())
+
+        history = [
+            {"role": "user", "content": "Open Gmail and write a mail to my friend about Quadris project succeeded"},
+            {"role": "assistant", "content": ask_res["result"]["reply"]},
+        ]
+        _, draft_res = handle_vercel_rpc(
+            "send_message",
+            [
+                "Casual tone, Regards Sai",
+                history,
                 {},
                 learned,
                 [{"title": "Old Chat", "summary": "user: My friend email is amigo@example.com"}],

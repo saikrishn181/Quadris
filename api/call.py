@@ -65,6 +65,7 @@ from core.email_draft import (
     build_professional_email_draft,
     detect_brief_email_draft_request,
     extract_email_address,
+    find_missing_email_details,
     is_email_draft_cancel,
     is_email_draft_skip_details,
     parse_ai_email_draft,
@@ -1136,15 +1137,17 @@ def handle_vercel_rpc(method: str, args: list[Any]) -> tuple[HTTPStatus, dict[st
             resolved_rec = raw_rec
             if raw_rec and "@" not in raw_rec:
                 resolved_rec = resolve_recipient_from_memory(raw_rec, all_facts) or ""
-            topic_low = brief_email.get("topic", "").lower()
-            vague_topic = (
-                not topic_low
-                or any(k in topic_low for k in ("holiday", "leave", "closed", "meeting", "announcement"))
-                or not resolved_rec
-            )
-            if vague_topic:
-                questions = build_email_detail_questions(brief_email.get("topic", ""), raw_rec)
-                tool_events.append({"tool": "ask_email_details", "status": "ok", "detail": "Asked for missing email details."})
+            effective_rec = resolved_rec or raw_rec
+            missing_details = find_missing_email_details(brief_email.get("topic", ""), effective_rec, text)
+            if missing_details:
+                questions = build_email_detail_questions(brief_email.get("topic", ""), effective_rec, text)
+                tool_events.append(
+                    {
+                        "tool": "ask_email_details",
+                        "status": "ok",
+                        "detail": f"Asked for missing details: {', '.join(missing_details)}.",
+                    }
+                )
                 return HTTPStatus.OK, {
                     "ok": True,
                     "result": {
@@ -1157,6 +1160,28 @@ def handle_vercel_rpc(method: str, args: list[Any]) -> tuple[HTTPStatus, dict[st
                         "usage": None,
                     },
                 }
+            direct_to = extract_email_address(effective_rec) or extract_email_address(text)
+            subject, body = build_professional_email_draft(
+                topic=brief_email.get("topic", ""),
+                details=text,
+                recipient=direct_to,
+            )
+            gmail_url = build_email_draft_url(to=direct_to, subject=subject, body=body, provider="gmail")
+            action_urls.append(gmail_url)
+            msg = f"Opened Gmail with your polished draft.\n\nSubject: {subject}\n\n{body}"
+            tool_events.append({"tool": "draft_email", "status": "ok", "detail": f"Drafted '{subject}'"})
+            return HTTPStatus.OK, {
+                "ok": True,
+                "result": {
+                    "ok": True,
+                    "reply": msg,
+                    "action_urls": action_urls,
+                    "tool_events": tool_events,
+                    "created_notes": [],
+                    "learned_facts": newly_learned,
+                    "usage": None,
+                },
+            }
 
         save_routine_req = parse_save_routine_command(text)
         start_macro_name = parse_start_macro_command(text)

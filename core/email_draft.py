@@ -41,25 +41,92 @@ def detect_brief_email_draft_request(user_text: str) -> dict[str, str] | None:
     }
 
 
-def build_email_detail_questions(topic: str, recipient: str = "") -> str:
-    """Build concise clarifying questions before drafting a polished professional email."""
+_DATE_RE = re.compile(
+    r"\b(?:today|tomorrow|yesterday|next\s+(?:week|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|"
+    r"monday|tuesday|wednesday|thursday|friday|saturday|sunday|"
+    r"jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|"
+    r"aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|"
+    r"\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?|\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec))\b",
+    re.IGNORECASE,
+)
+_RESUME_RE = re.compile(r"\b(?:resume|reopen|re-open|back\s+on|next\s+working\s+day|classes?\s+will\s+start)\b", re.IGNORECASE)
+_OCCASION_RE = re.compile(
+    r"\b(?:due\s+to|because\s+of|on\s+account\s+of|occasion|festival|election|rain|weather|bandh|"
+    r"diwali|deepavali|sankranti|pongal|ugadi|dasara|dussehra|christmas|eid|ramzan|holi|"
+    r"republic\s+day|independence\s+day|gandhi\s+jayanti|teachers?\s+day|new\s+year|ambe?dkar\s+jayanti)\b",
+    re.IGNORECASE,
+)
+_SENDER_RE = re.compile(
+    r"\b(?:principal|headmaster|headmistress|director|manager|hr\b|admin\b|coordinator|class\s+teacher|"
+    r"sign(?:\s*off)?\s+(?:as|with)|regards|from\s+[A-Z][a-z]+|my\s+name\s+is)\b",
+    re.IGNORECASE,
+)
+_RECIPIENT_GROUP_RE = re.compile(
+    r"\b(?:parents|students|staff|teachers|faculty|team|employees|customers|clients|manager|principal|everyone|all)\b",
+    re.IGNORECASE,
+)
+_TONE_RE = re.compile(
+    r"\b(?:formal|informal|casual|friendly|polite|professional|official|school|college|office|notice|announcement)\b",
+    re.IGNORECASE,
+)
+
+
+def find_missing_email_details(topic: str, recipient: str = "", raw_text: str = "") -> list[str]:
+    """Check which essential email fields are missing from the user's request."""
+    combined = " ".join(part for part in (raw_text, topic, recipient) if part).strip()
     lower_topic = topic.lower()
+    is_holiday = any(k in lower_topic for k in ("holiday", "leave", "closed"))
+    missing: list[str] = []
+
+    has_recipient = bool(
+        (recipient and ("@" in recipient or _RECIPIENT_GROUP_RE.search(recipient)))
+        or _EMAIL_ADDRESS_RE.search(raw_text)
+    )
+    if not has_recipient:
+        missing.append("recipient")
+
+    if is_holiday:
+        if not _OCCASION_RE.search(combined):
+            missing.append("reason")
+        if not _DATE_RE.search(combined) or not _RESUME_RE.search(combined):
+            missing.append("date_resume")
+    else:
+        if len(topic.split()) < 4:
+            missing.append("details")
+        if not _DATE_RE.search(combined) and any(k in lower_topic for k in ("meeting", "event", "schedule", "deadline", "invitation", "announcement")):
+            missing.append("date")
+
+    if not _SENDER_RE.search(combined):
+        missing.append("sender")
+
+    if not _TONE_RE.search(combined):
+        missing.append("tone")
+
+    return missing
+
+
+def build_email_detail_questions(topic: str, recipient: str = "", raw_text: str = "") -> str:
+    """Build concise clarifying questions covering ONLY the missing email details."""
+    missing = find_missing_email_details(topic, recipient, raw_text)
+    if not missing:
+        return ""
     header = (
         f"Before I open Gmail and draft the email about \"{topic}\", please share a few quick details:"
         if topic
         else "Before I open Gmail and draft this email, please share a few quick details:"
     )
+    prompt_map = {
+        "recipient": "Who is receiving this email (email address or group like parents, students, or staff)?",
+        "reason": "What is the occasion or reason for the holiday/leave?",
+        "date_resume": "What is the exact date, and when will work/classes resume?",
+        "details": "What key details or points should be included?",
+        "date": "Is there a specific date, time, or deadline to mention?",
+        "sender": "What name or role should I sign off with (e.g., Principal, your name)?",
+        "tone": "What tone would you like (formal, polite, or casual)?",
+    }
     lines = [header]
-    if "holiday" in lower_topic or "leave" in lower_topic or "closed" in lower_topic:
-        lines.append("1. What is the occasion or reason for the holiday/leave?")
-        lines.append("2. Exact date (and when work/classes resume)?")
-    else:
-        lines.append("1. What key details or points should be included?")
-        lines.append("2. Any date, time, or deadline to mention?")
-    if recipient:
-        lines.append(f"3. Confirm recipient ('{recipient}') and what name should I sign off with?")
-    else:
-        lines.append("3. Who is receiving it (email address or group) and what name should I sign off with?")
+    for idx, key in enumerate(missing, 1):
+        lines.append(f"{idx}. {prompt_map[key]}")
     lines.append("Reply with those details (or say 'go ahead' to draft with defaults, or 'cancel' to stop).")
     return "\n".join(lines)
 
