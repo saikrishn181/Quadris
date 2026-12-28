@@ -264,6 +264,32 @@ class TestVercelAPI(unittest.TestCase):
         self.assertIn("unchanged", res["result"]["reply"].lower())
         self.assertTrue(any("recovery_hint" in p for p in captured_payloads))
 
+    def test_school_holiday_email_asks_details_before_drafting(self) -> None:
+        """Verify 18+ word school holiday Gmail prompts ask clarifying questions before drafting."""
+        prompt = "open Gmail and draft a mail about that tomorrow is a public holiday and also it was Vijaya Ratna High School"
+        _, ask_res = handle_vercel_rpc("send_message", [prompt, [], {"ai_provider": "mock"}])
+        self.assertTrue(ask_res["result"]["ok"])
+        self.assertEqual(ask_res["result"]["action_urls"], [])
+        self.assertIn("please share a few quick details", ask_res["result"]["reply"].lower())
+        self.assertNotIn("about \"that ", ask_res["result"]["reply"].lower())
+
+        history = [
+            {"role": "user", "content": prompt},
+            {"role": "assistant", "content": ask_res["result"]["reply"]},
+        ]
+        _, draft_res = handle_vercel_rpc(
+            "send_message",
+            [
+                "Due to Republic Day, classes resume on Dec 30, send to parents@vrhs.edu, Regards Principal",
+                history,
+                {"ai_provider": "mock"},
+            ],
+        )
+        self.assertTrue(draft_res["result"]["ok"])
+        self.assertEqual(len(draft_res["result"]["action_urls"]), 1)
+        self.assertTrue(draft_res["result"]["action_urls"][0].startswith("https://mail.google.com/mail/"))
+        self.assertIn("public+holiday", draft_res["result"]["reply"].lower().replace(" ", "+"))
+
     def test_vercel_cross_chat_memory_learning_and_recipient_resolution(self) -> None:
         """Verify Vercel send_message learns memory facts and resolves recipients in new chats."""
         _, learn_res = handle_vercel_rpc(

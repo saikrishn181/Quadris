@@ -32,7 +32,8 @@ def detect_brief_email_draft_request(user_text: str) -> dict[str, str] | None:
         return None
     raw_recipient = (match.group("recipient") or "").strip().strip(",.")
     raw_topic = (match.group("topic") or "").strip().strip(",.")
-    if raw_topic and len(raw_topic.split()) >= 16:
+    raw_topic = re.sub(r"^that\s+", "", raw_topic, flags=re.IGNORECASE).strip()
+    if raw_topic and len(raw_topic.split()) >= 35:
         return None
     return {
         "topic": raw_topic,
@@ -123,19 +124,27 @@ def build_professional_email_draft(
 
     lower_topic = clean_topic.lower()
     if "holiday" in lower_topic or "closed" in lower_topic:
+        is_school = "school" in lower_topic or "college" in lower_topic or "school" in clean_details.lower()
         subject = f"Holiday Notice: {clean_topic[0].upper()}{clean_topic[1:]}"
-        if "tomorrow" in lower_topic and len(clean_topic) < 35:
-            subject = "Notice: Holiday Tomorrow"
-        greeting = "Dear Team," if not recipient or "@" not in recipient else "Hello,"
+        if "tomorrow" in lower_topic and len(clean_topic) < 40:
+            subject = "Notice: Public Holiday Tomorrow" if "public" in lower_topic else "Notice: Holiday Tomorrow"
+        if is_school:
+            greeting = "Dear Parents, Students, and Staff," if not recipient or "@" not in recipient else "Hello,"
+        else:
+            greeting = "Dear Team," if not recipient or "@" not in recipient else "Hello,"
         paragraphs = [
             greeting,
-            "I am writing to inform you that tomorrow will be observed as a holiday.",
+            (
+                "This is to inform you that tomorrow will be observed as a public holiday."
+                if "public" in lower_topic
+                else "I am writing to inform you that tomorrow will be observed as a holiday."
+            ),
         ]
         if clean_details:
             paragraphs.append(f"Details: {clean_details}")
         else:
-            paragraphs.append("Regular schedules will resume on the next working day.")
-        paragraphs.append("Please plan your tasks accordingly and reach out if you have any questions.")
+            paragraphs.append("Regular classes/schedules will resume on the next working day." if is_school else "Regular schedules will resume on the next working day.")
+        paragraphs.append("Please plan accordingly and reach out if you have any questions.")
     else:
         cap_topic = f"{clean_topic[0].upper()}{clean_topic[1:]}"
         subject = cap_topic[:72]

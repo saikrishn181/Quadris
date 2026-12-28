@@ -11,6 +11,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.net.Uri
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
@@ -1527,13 +1528,10 @@ class QuadrisOverlayService : Service() {
             val rawTo = draftMatch.groupValues[1].trim().trimEnd('.', ',')
             val sep = draftMatch.groupValues[2].trim().lowercase()
             var rawBody = draftMatch.groupValues[3].trim()
-            if ((sep == "about" || sep == "regarding") && rawBody.lowercase().startsWith("that ")) {
-                rawBody = rawBody.substring(5).trim()
-            }
-            if (rawBody.isNotEmpty()) {
+            val isExplicitLiteralBody = sep == "saying" || sep == ":" || sep.startsWith("with ")
+            if (isExplicitLiteralBody && rawBody.isNotEmpty()) {
                 val emailTo = if (Regex("^[^\\s,;]+@[^\\s,;]+$").matches(rawTo)) rawTo else ""
-                val subj = if (sep == "about" || sep == "regarding") rawBody.take(60).trimEnd('.') else "Draft"
-                val res = AndroidDeviceControl.draftEmailIntent(this, emailTo, subj.ifEmpty { "Draft" }, rawBody)
+                val res = AndroidDeviceControl.draftEmailIntent(this, emailTo, "Draft", rawBody)
                 finishAndRecord(cleaned, if (res.optBoolean("ok")) "Opened Gmail compose draft." else res.optString("error"))
                 return
             }
@@ -1571,8 +1569,16 @@ class QuadrisOverlayService : Service() {
             return
         }
 
+        val lastAssistantMsg = if (overlayChatHistory.length() > 0) {
+            val lastObj = overlayChatHistory.optJSONObject(overlayChatHistory.length() - 1)
+            if (lastObj?.optString("role") == "assistant") lastObj.optString("content", "") else ""
+        } else {
+            ""
+        }
+        val answeringEmailQuestions = lastAssistantMsg.lowercase().contains("please share a few quick details:")
+        val isAboutEmailDraft = draftMatch != null
         val serverUrl = AndroidDeviceControl.getSavedServerUrl(this)
-        if (!isDeviceTaskCommand(cleaned)) {
+        if (answeringEmailQuestions || isAboutEmailDraft || !isDeviceTaskCommand(cleaned)) {
             val offlineGreeting = AndroidDeviceControl.offlineChatReply(cleaned)
             if (serverUrl.isEmpty()) {
                 if (offlineGreeting != null) {
@@ -1619,6 +1625,14 @@ class QuadrisOverlayService : Service() {
                         val candidateUrl = actionUrls.optString(i, "").trim()
                         if (candidateUrl.isEmpty()) continue
                         val lowerUrl = candidateUrl.lowercase()
+                        if (lowerUrl.startsWith("https://mail.google.com/mail/")) {
+                            val parsedUri = Uri.parse(candidateUrl)
+                            val mailTo = parsedUri.getQueryParameter("to") ?: ""
+                            val mailSu = parsedUri.getQueryParameter("su") ?: "Draft"
+                            val mailBody = parsedUri.getQueryParameter("body") ?: ""
+                            AndroidDeviceControl.draftEmailIntent(this, mailTo, mailSu, mailBody)
+                            continue
+                        }
                         val isBrowserUrl = lowerUrl.startsWith("http://") || lowerUrl.startsWith("https://")
                         if (isBrowserUrl && !isExplicitBrowserRequest(cleaned)) {
                             if (!askConfirmationBlocking("Allow opening browser for $candidateUrl?")) {
