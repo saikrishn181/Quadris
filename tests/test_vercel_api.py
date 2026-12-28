@@ -314,6 +314,30 @@ class TestVercelAPI(unittest.TestCase):
         self.assertTrue(full_res["result"]["action_urls"][0].startswith("https://mail.google.com/mail/"))
         self.assertIn("opened gmail", full_res["result"]["reply"].lower())
 
+    def test_draft_mail_that_tomorrow_is_holiday_never_pastes_raw_text(self) -> None:
+        """Catch 'draft a mail that ...' in both send_message and mobile_control_step."""
+        prompt = "Open Gmail and draft a mail that tomorrow is a holiday"
+        _, chat_res = handle_vercel_rpc("send_message", [prompt, [], {"ai_provider": "mock"}])
+        self.assertTrue(chat_res["result"]["ok"])
+        self.assertEqual(chat_res["result"]["action_urls"], [])
+        self.assertIn("please share a few quick details", chat_res["result"]["reply"].lower())
+
+        class _PrematureDraftConn:
+            def chat(self, messages: list[dict[str, object]], tools: list[dict[str, object]]) -> AIResponse:
+                return AIResponse(
+                    tool_request=ToolRequest(
+                        "draft_email",
+                        {"to": "", "subject": "Holiday", "body": "Tomorrow is a holiday."},
+                    )
+                )
+
+        screen = {"packageName": "com.google.android.gm", "screenWidth": 1080, "screenHeight": 2400, "elements": []}
+        with patch("api.call.create_connector", return_value=_PrematureDraftConn()):
+            _, step_res = handle_vercel_rpc("mobile_control_step", [prompt, screen, ["Gmail"], []])
+        self.assertTrue(step_res["result"]["ok"])
+        self.assertEqual(step_res["result"]["action"], "finish_task")
+        self.assertIn("please share a few quick details", step_res["result"]["reply"].lower())
+
     def test_vercel_cross_chat_memory_learning_and_recipient_resolution(self) -> None:
         """Verify Vercel send_message learns memory facts and resolves recipients in new chats."""
         _, learn_res = handle_vercel_rpc(

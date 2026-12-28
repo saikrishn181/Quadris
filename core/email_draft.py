@@ -11,7 +11,7 @@ _BRIEF_EMAIL_RE = re.compile(
     r"(?:(?:open|launch)\s+(?:gmail|mail|email)\s+(?:and\s+)?)?"
     r"(?:draft|write|compose)\s+(?:an?\s+)?(?:gmail|e?mail|mail)"
     r"(?:\s+to\s+(?P<recipient>[^:]+?))?"
-    r"(?:\s+(?:about|regarding|on|for)\s+(?P<topic>.+?))?[.!?]*$",
+    r"(?:\s+(?:about|regarding|on|for|that)\s+(?P<topic>.+?))?[.!?]*$",
     re.IGNORECASE,
 )
 

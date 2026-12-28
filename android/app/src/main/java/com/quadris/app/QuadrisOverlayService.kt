@@ -1521,7 +1521,7 @@ class QuadrisOverlayService : Service() {
         }
 
         val draftMatch = Regex(
-            "^(?:(?:open|launch)\\s+(?:gmail|mail|email)\\s+(?:and\\s+)?)?(?:draft|write|compose)\\s+(?:an?\\s+)?(?:e?mail|mail|message)(?:\\s+to\\s+(.+?))?\\s+(saying|about|regarding|with\\s+(?:body|text)|:)\\s*(.+)$",
+            "^(?:(?:open|launch)\\s+(?:gmail|mail|email)\\s+(?:and\\s+)?)?(?:draft|write|compose)\\s+(?:an?\\s+)?(?:e?mail|mail|message)(?:\\s+to\\s+(.+?))?\\s+(saying|about|regarding|that|with\\s+(?:body|text)|:)\\s*(.+)$",
             RegexOption.IGNORE_CASE
         ).find(cleaned)
         if (draftMatch != null) {

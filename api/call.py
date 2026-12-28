@@ -711,6 +711,24 @@ def _handle_mobile_control_step(args: list[Any]) -> tuple[HTTPStatus, dict[str, 
             },
         }
 
+    if raw_action == "draft_email" and not re.search(r"\b(?:saying|with\s+(?:body|text)|body\s*:)\b", goal, re.IGNORECASE):
+        draft_topic = f"{clean_args.get('subject', '')} {clean_args.get('body', '')}".strip()
+        draft_to = str(clean_args.get("to", "")).strip()
+        missing_mail = find_missing_email_details(draft_topic, draft_to, goal)
+        is_notice_mail = any(k in f"{goal} {draft_topic}".lower() for k in ("holiday", "leave", "closed"))
+        if missing_mail and (not draft_to or is_notice_mail):
+            ask_msg = build_email_detail_questions(str(clean_args.get("subject") or draft_topic), draft_to, goal)
+            return HTTPStatus.OK, {
+                "ok": True,
+                "result": {
+                    "ok": True,
+                    "action": "finish_task",
+                    "arguments": {"summary": ask_msg},
+                    "needs_confirmation": False,
+                    "reply": ask_msg,
+                },
+            }
+
     if raw_action == "type_text":
         fake_phone = find_unverified_phone_in_text(
             str(clean_args.get("text", "")),
