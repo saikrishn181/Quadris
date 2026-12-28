@@ -2918,11 +2918,18 @@
           }, 120);
         }
         const replyText = String(res.reply || "");
+        const replyDiagrams = Array.isArray(res.diagrams) ? res.diagrams : [];
         store.appendMessages([
           { timestamp: new Date().toISOString(), role: "user", content: rawInput },
           { timestamp: new Date().toISOString(), role: "assistant", content: replyText },
         ]);
-        window.quadrisOnEvent({ type: "chat_message", sender: "Quadris", text: replyText, is_error: false });
+        window.quadrisOnEvent({
+          type: "chat_message",
+          sender: "Quadris",
+          text: replyText,
+          is_error: false,
+          diagrams: replyDiagrams,
+        });
         window.quadrisOnEvent({ type: "status", status: "Ready" });
         scheduleQuietCloudSync();
         return { ok: true };
@@ -3509,7 +3516,88 @@
     editor.setSelectionRange(editor.value.length, editor.value.length);
   }
 
-  function appendMessage(sender, text, isError = false) {
+  function triggerBlobDownload(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1200);
+  }
+
+  function sanitizeDiagramFilename(title, ext) {
+    const base = String(title || "quadris-diagram")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 48);
+    return (base || "quadris-diagram") + "." + ext;
+  }
+
+  function createDiagramCard(diagram) {
+    const svgText = String((diagram && diagram.svg) || "").trim();
+    if (!svgText || !svgText.toLowerCase().includes("<svg")) return null;
+    const title = String((diagram && diagram.title) || "Quadris Diagram").trim() || "Quadris Diagram";
+
+    const card = document.createElement("div");
+    card.className = "diagram-card";
+
+    const head = document.createElement("div");
+    head.className = "diagram-head";
+    head.textContent = title;
+
+    const dataUri = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svgText);
+    const img = document.createElement("img");
+    img.className = "diagram-preview";
+    img.alt = title;
+    img.src = dataUri;
+
+    const actions = document.createElement("div");
+    actions.className = "diagram-actions";
+
+    const svgBtn = document.createElement("button");
+    svgBtn.type = "button";
+    svgBtn.className = "outline-btn diagram-btn";
+    svgBtn.textContent = "Download SVG";
+    svgBtn.addEventListener("click", () => {
+      const blob = new Blob([svgText], { type: "image/svg+xml;charset=utf-8" });
+      triggerBlobDownload(blob, sanitizeDiagramFilename(title, "svg"));
+    });
+
+    const pngBtn = document.createElement("button");
+    pngBtn.type = "button";
+    pngBtn.className = "outline-btn diagram-btn";
+    pngBtn.textContent = "Download PNG";
+    pngBtn.addEventListener("click", () => {
+      const loader = new Image();
+      loader.onload = () => {
+        const w = Math.max(800, loader.naturalWidth || 800);
+        const h = Math.max(380, loader.naturalHeight || 460);
+        const canvas = document.createElement("canvas");
+        canvas.width = w * 2;
+        canvas.height = h * 2;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return;
+        ctx.scale(2, 2);
+        ctx.drawImage(loader, 0, 0, w, h);
+        canvas.toBlob((blob) => {
+          if (blob) triggerBlobDownload(blob, sanitizeDiagramFilename(title, "png"));
+        }, "image/png");
+      };
+      loader.src = dataUri;
+    });
+
+    actions.appendChild(svgBtn);
+    actions.appendChild(pngBtn);
+    card.appendChild(head);
+    card.appendChild(img);
+    card.appendChild(actions);
+    return card;
+  }
+
+  function appendMessage(sender, text, isError = false, diagrams = []) {
     if (emptyState) {
       emptyState.classList.add("hidden");
     }
@@ -3524,6 +3612,12 @@
     const bubble = document.createElement("div");
     bubble.className = "msg-bubble";
     bubble.textContent = text;
+    if (sender !== "You" && Array.isArray(diagrams) && diagrams.length > 0) {
+      for (const diag of diagrams) {
+        const card = createDiagramCard(diag);
+        if (card) bubble.appendChild(card);
+      }
+    }
 
     if (sender === "You") {
       const msgUserIndex = userMessageCounter;
@@ -3822,7 +3916,8 @@
         const sender = event.sender || "Quadris";
         const msgText = event.text || "";
         const isErr = Boolean(event.is_error);
-        appendMessage(sender, msgText, isErr);
+        const diagrams = Array.isArray(event.diagrams) ? event.diagrams : [];
+        appendMessage(sender, msgText, isErr, diagrams);
         if (sender !== "You" && !isErr && msgText.trim()) {
           talkBack.speak(msgText, () => {
             if (conversationModeEnabled && !isBusy && authGate.classList.contains("hidden")) {

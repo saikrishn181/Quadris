@@ -39,6 +39,13 @@ from core.model_router import (
 )
 from core.brain import Brain
 from core.daily_brief import build_daily_brief, is_daily_brief_request
+from core.diagrams import (
+    build_diagram_prompt,
+    build_fallback_diagram_svg,
+    derive_diagram_title,
+    extract_svg_and_caption,
+    is_diagram_request,
+)
 from core.explain import (
     build_explain_prompt,
     build_offline_explain_summary,
@@ -967,6 +974,48 @@ def handle_vercel_rpc(method: str, args: list[Any]) -> tuple[HTTPStatus, dict[st
 
         mobile_match = _extract_mobile_open_target(text, custom_apps)
         rule_req = match_rule_command(text, settings, memory_facts=all_facts)
+
+        if is_diagram_request(text):
+            diag_title = derive_diagram_title(text)
+            diag_svg: str | None = None
+            diag_caption = ""
+            if settings.ai_provider == "cloud":
+                try:
+                    _, worker_key, _ = _resolve_router_and_worker(settings_payload, text)
+                    diag_conn = create_connector(settings, api_key_override=worker_key or None)
+                    diag_resp = diag_conn.chat(
+                        [
+                            {
+                                "role": "system",
+                                "content": "You are Quadris Vector Designer. Output one clean, valid standalone SVG diagram and a short caption.",
+                            },
+                            {"role": "user", "content": build_diagram_prompt(text)},
+                        ],
+                        [],
+                    )
+                    diag_svg, diag_caption = extract_svg_and_caption(str(diag_resp.text or ""))
+                except Exception:
+                    diag_svg = None
+            if not diag_svg:
+                diag_svg = build_fallback_diagram_svg(text)
+                if not diag_caption:
+                    diag_caption = f"Here is your vector diagram for {diag_title}."
+            elif not diag_caption:
+                diag_caption = f"Created diagram: {diag_title}."
+            tool_events.append({"tool": "generate_diagram", "status": "ok", "detail": diag_title})
+            return HTTPStatus.OK, {
+                "ok": True,
+                "result": {
+                    "ok": True,
+                    "reply": diag_caption,
+                    "action_urls": [],
+                    "tool_events": tool_events,
+                    "created_notes": [],
+                    "diagrams": [{"title": diag_title, "svg": diag_svg}],
+                    "learned_facts": newly_learned,
+                    "usage": None,
+                },
+            }
 
         prev_assistant = ""
         prev_user = ""

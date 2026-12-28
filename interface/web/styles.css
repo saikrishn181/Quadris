@@ -1269,3 +1269,40 @@ body {
     font-size: 12px;
   }
 }
+
+.diagram-card {
+  margin-top: 10px;
+  padding: 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: #0f172a;
+}
+
+.diagram-head {
+  font-size: 12px;
+  font-weight: 600;
+  color: #e2e8f0;
+  margin-bottom: 8px;
+}
+
+.diagram-preview {
+  display: block;
+  width: 100%;
+  max-width: 680px;
+  height: auto;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: #0f172a;
+}
+
+.diagram-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.diagram-btn {
+  font-size: 12px;
+  padding: 5px 10px;
+}
