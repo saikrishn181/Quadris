@@ -11,8 +11,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PathMeasure
 import android.graphics.PixelFormat
+import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
@@ -33,6 +38,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import org.json.JSONArray
@@ -82,7 +88,9 @@ class QuadrisOverlayService : Service() {
     private var layoutParams: WindowManager.LayoutParams? = null
     private var barContainer: LinearLayout? = null
     private var settingsMenuRow: LinearLayout? = null
-    private var collapsedButton: Button? = null
+    private var collapsedButton: FrameLayout? = null
+    private var collapsedProgressRing: MiniProgressRingView? = null
+    private var currentTaskProgress: Float = 0f
     private var statusRow: LinearLayout? = null
     private var statusLabel: TextView? = null
     private var confirmBtnRow: LinearLayout? = null
@@ -136,6 +144,57 @@ class QuadrisOverlayService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    private class MiniProgressRingView(context: Context, private val strokePx: Float) : View(context) {
+        private var progress: Float = 0f
+        private val rect = RectF()
+        private val fullPath = Path()
+        private val segmentPath = Path()
+        private val pathMeasure = PathMeasure()
+        private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = strokePx
+            color = Color.parseColor("#4022C55E")
+        }
+        private val progressPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = strokePx
+            strokeCap = Paint.Cap.ROUND
+            color = Color.parseColor("#22C55E")
+        }
+
+        fun setProgress(value: Float) {
+            progress = value.coerceIn(0f, 1f)
+            invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            if (width <= 0 || height <= 0) return
+            val inset = strokePx / 2f + 1f
+            rect.set(inset, inset, width - inset, height - inset)
+            val cornerRadius = (height - inset * 2f) / 2f
+            fullPath.reset()
+            fullPath.addRoundRect(rect, cornerRadius, cornerRadius, Path.Direction.CW)
+            canvas.drawPath(fullPath, trackPaint)
+            if (progress > 0f) {
+                pathMeasure.setPath(fullPath, false)
+                val len = pathMeasure.length
+                segmentPath.reset()
+                pathMeasure.getSegment(0f, len * progress, segmentPath, true)
+                canvas.drawPath(segmentPath, progressPaint)
+            }
+        }
+    }
+
+    private fun updateTaskProgress(value: Float, showCompleteFlash: Boolean = false) {
+        val clamped = value.coerceIn(0f, 1f)
+        currentTaskProgress = clamped
+        mainHandler.post {
+            collapsedProgressRing?.visibility = if (taskRunning || showCompleteFlash) View.VISIBLE else View.GONE
+            collapsedProgressRing?.setProgress(clamped)
+        }
+    }
+
     private fun setBarHiddenForTask(hidden: Boolean) {
         mainHandler.post {
             val root = rootLayout ?: return@post
@@ -143,6 +202,10 @@ class QuadrisOverlayService : Service() {
                 root.visibility = View.GONE
             } else {
                 root.visibility = View.VISIBLE
+                if (hidden) {
+                    enableKeyboardFocus(false)
+                    updateTaskProgress(if (currentTaskProgress <= 0f) 0.12f else currentTaskProgress)
+                }
                 toggleCollapsed(hidden)
             }
         }
@@ -219,11 +282,14 @@ class QuadrisOverlayService : Service() {
             } finally {
                 taskRunning = false
                 cancelRequested = false
-                mainHandler.post {
+                updateTaskProgress(1f, showCompleteFlash = true)
+                mainHandler.postDelayed({
                     goStopBtn?.text = "Go"
+                    collapsedProgressRing?.visibility = View.GONE
+                    currentTaskProgress = 0f
                     setBarHiddenForTask(false)
                     scheduleWakeIfEnabled(900L)
-                }
+                }, 650L)
             }
         }
     }
@@ -533,10 +599,34 @@ class QuadrisOverlayService : Service() {
         bar.addView(mic, LinearLayout.LayoutParams(dp(46), dp(36)).apply { marginStart = dp(4) })
         bar.addView(goBtn, LinearLayout.LayoutParams(dp(46), dp(36)).apply { marginStart = dp(4) })
 
-        val miniBtn = makePillButton("Quadris", "#0A0A0A", "#FFFFFF").apply {
+        val miniWrap = FrameLayout(this).apply {
             visibility = View.GONE
-            setPadding(dp(14), dp(8), dp(14), dp(8))
         }
+        val miniBtn = makePillButton("Quadris", "#0A0A0A", "#FFFFFF").apply {
+            setPadding(dp(16), dp(9), dp(16), dp(9))
+        }
+        val miniRing = MiniProgressRingView(this, dp(3).toFloat()).apply {
+            visibility = View.GONE
+            isClickable = false
+            isFocusable = false
+        }
+        miniWrap.addView(
+            miniBtn,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                val pad = dp(3)
+                setMargins(pad, pad, pad, pad)
+            }
+        )
+        miniWrap.addView(
+            miniRing,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
         var miniMoved = false
         miniBtn.setOnTouchListener { _, event ->
             when (event.actionMasked) {
@@ -620,7 +710,7 @@ class QuadrisOverlayService : Service() {
         }
 
         container.addView(bar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        container.addView(miniBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+        container.addView(miniWrap, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
             gravity = Gravity.END
         })
 
@@ -631,7 +721,8 @@ class QuadrisOverlayService : Service() {
             layoutParams = params
             barContainer = bar
             settingsMenuRow = menuRow
-            collapsedButton = miniBtn
+            collapsedButton = miniWrap
+            collapsedProgressRing = miniRing
             statusRow = sRow
             statusLabel = sLabel
             confirmBtnRow = cBtnRow
@@ -1117,11 +1208,14 @@ class QuadrisOverlayService : Service() {
             } finally {
                 taskRunning = false
                 cancelRequested = false
-                mainHandler.post {
+                updateTaskProgress(1f, showCompleteFlash = true)
+                mainHandler.postDelayed({
                     goStopBtn?.text = "Go"
+                    collapsedProgressRing?.visibility = View.GONE
+                    currentTaskProgress = 0f
                     setBarHiddenForTask(false)
                     scheduleWakeIfEnabled(900L)
-                }
+                }, 650L)
             }
         }
     }
@@ -1602,6 +1696,8 @@ class QuadrisOverlayService : Service() {
                 showStatus("Stopped by user.", false)
                 return "Stopped by user."
             }
+            val progressFrac = (0.14f + (stepIdx.toFloat() / (MAX_AGENT_STEPS + 1).toFloat()) * 0.78f).coerceAtMost(0.92f)
+            updateTaskProgress(progressFrac)
             val screenState = acc?.captureScreenContextJson() ?: JSONObject()
                 .put("packageName", "")
                 .put("screenWidth", resources.displayMetrics.widthPixels)
@@ -1636,6 +1732,15 @@ class QuadrisOverlayService : Service() {
             )
             if (!decision.optBoolean("ok", false)) {
                 val errMsg = decision.optString("error", "Cloud control error.")
+                if (consecutiveNoChange < 2 && (errMsg.contains("more time", true) || errMsg.contains("timed out", true) || errMsg.contains("Network error", true))) {
+                    consecutiveNoChange += 1
+                    try {
+                        Thread.sleep(700L)
+                    } catch (_: InterruptedException) {
+                        return "Interrupted."
+                    }
+                    continue
+                }
                 showStatus(errMsg, false)
                 return errMsg
             }

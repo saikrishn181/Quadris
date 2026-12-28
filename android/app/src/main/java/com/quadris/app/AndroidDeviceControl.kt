@@ -14,6 +14,7 @@ import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.URLEncoder
 
@@ -512,48 +513,66 @@ object AndroidDeviceControl {
         if (base.isEmpty()) {
             return JSONObject().put("ok", false).put("error", "Server URL is not set.")
         }
-        var conn: HttpURLConnection? = null
-        return try {
-            val url = URL("$base/api/call")
-            conn = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = 15000
-                readTimeout = 30000
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            }
-            val appsJson = JSONArray()
-            for (name in appNames.take(120)) {
-                appsJson.put(name)
-            }
-            val args = JSONArray()
-                .put(goal)
-                .put(screenState)
-                .put(appsJson)
-                .put(stepHistory)
-                .put(memoryFacts)
-            val body = JSONObject()
-                .put("method", "mobile_control_step")
-                .put("args", args)
-                .toString()
-            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
-                writer.write(body)
-                writer.flush()
-            }
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
-            val rawResponse = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
-            val parsed = JSONObject(rawResponse)
-            if (!parsed.optBoolean("ok", false)) {
-                return JSONObject().put("ok", false).put("error", parsed.optString("error", "Server error (HTTP $code)."))
-            }
-            parsed.optJSONObject("result")
-                ?: JSONObject().put("ok", false).put("error", "Malformed server result.")
-        } catch (exc: Exception) {
-            JSONObject().put("ok", false).put("error", exc.message ?: "Network error contacting Quadris Cloud.")
-        } finally {
-            conn?.disconnect()
+        val appsJson = JSONArray()
+        for (name in appNames.take(120)) {
+            appsJson.put(name)
         }
+        val args = JSONArray()
+            .put(goal)
+            .put(screenState)
+            .put(appsJson)
+            .put(stepHistory)
+            .put(memoryFacts)
+        val body = JSONObject()
+            .put("method", "mobile_control_step")
+            .put("args", args)
+            .toString()
+
+        var lastError = ""
+        for (attempt in 1..2) {
+            var conn: HttpURLConnection? = null
+            try {
+                val url = URL("$base/api/call")
+                conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 20000
+                    readTimeout = 90000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                }
+                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
+                    writer.write(body)
+                    writer.flush()
+                }
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
+                val rawResponse = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
+                val parsed = JSONObject(rawResponse)
+                if (!parsed.optBoolean("ok", false)) {
+                    return JSONObject().put("ok", false).put("error", parsed.optString("error", "Server error (HTTP $code)."))
+                }
+                return parsed.optJSONObject("result")
+                    ?: JSONObject().put("ok", false).put("error", "Malformed server result.")
+            } catch (exc: SocketTimeoutException) {
+                lastError = exc.message ?: "Request took too long."
+                if (attempt == 1) {
+                    try {
+                        Thread.sleep(500L)
+                    } catch (_: InterruptedException) {
+                        break
+                    }
+                    continue
+                }
+            } catch (exc: Exception) {
+                lastError = exc.message ?: "Network error contacting Quadris Cloud."
+                break
+            } finally {
+                conn?.disconnect()
+            }
+        }
+        return JSONObject()
+            .put("ok", false)
+            .put("error", if (lastError.contains("timed out", true) || lastError.contains("took too long", true)) "Still working on this complex step—please try again in a moment." else lastError)
     }
 
     fun offlineChatReply(cleaned: String): String? {
@@ -583,46 +602,64 @@ object AndroidDeviceControl {
         if (base.isEmpty()) {
             return JSONObject().put("ok", false).put("error", "Server URL is not set.")
         }
-        var conn: HttpURLConnection? = null
-        return try {
-            val url = URL("$base/api/call")
-            conn = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = 15000
-                readTimeout = 30000
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            }
-            val settingsPayload = JSONObject()
-            if (screenContext != null) {
-                settingsPayload.put("screen_context", screenContext)
-            }
-            val args = JSONArray()
-                .put(messageText)
-                .put(history)
-                .put(settingsPayload)
-                .put(memoryFacts)
-            val body = JSONObject()
-                .put("method", "send_message")
-                .put("args", args)
-                .toString()
-            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
-                writer.write(body)
-                writer.flush()
-            }
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
-            val rawResponse = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
-            val parsed = JSONObject(rawResponse)
-            if (!parsed.optBoolean("ok", false)) {
-                return JSONObject().put("ok", false).put("error", parsed.optString("error", "Server error (HTTP $code)."))
-            }
-            parsed.optJSONObject("result")
-                ?: JSONObject().put("ok", false).put("error", "Malformed server result.")
-        } catch (exc: Exception) {
-            JSONObject().put("ok", false).put("error", exc.message ?: "Network error contacting Quadris Cloud.")
-        } finally {
-            conn?.disconnect()
+        val settingsPayload = JSONObject()
+        if (screenContext != null) {
+            settingsPayload.put("screen_context", screenContext)
         }
+        val args = JSONArray()
+            .put(messageText)
+            .put(history)
+            .put(settingsPayload)
+            .put(memoryFacts)
+        val body = JSONObject()
+            .put("method", "send_message")
+            .put("args", args)
+            .toString()
+
+        var lastError = ""
+        for (attempt in 1..2) {
+            var conn: HttpURLConnection? = null
+            try {
+                val url = URL("$base/api/call")
+                conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 20000
+                    readTimeout = 90000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                }
+                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
+                    writer.write(body)
+                    writer.flush()
+                }
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
+                val rawResponse = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
+                val parsed = JSONObject(rawResponse)
+                if (!parsed.optBoolean("ok", false)) {
+                    return JSONObject().put("ok", false).put("error", parsed.optString("error", "Server error (HTTP $code)."))
+                }
+                return parsed.optJSONObject("result")
+                    ?: JSONObject().put("ok", false).put("error", "Malformed server result.")
+            } catch (exc: SocketTimeoutException) {
+                lastError = exc.message ?: "Request took too long."
+                if (attempt == 1) {
+                    try {
+                        Thread.sleep(500L)
+                    } catch (_: InterruptedException) {
+                        break
+                    }
+                    continue
+                }
+            } catch (exc: Exception) {
+                lastError = exc.message ?: "Network error contacting Quadris Cloud."
+                break
+            } finally {
+                conn?.disconnect()
+            }
+        }
+        return JSONObject()
+            .put("ok", false)
+            .put("error", if (lastError.contains("timed out", true) || lastError.contains("took too long", true)) "The task needed more time than the connection allowed. Please retry once." else lastError)
     }
 }
