@@ -1575,10 +1575,13 @@ class QuadrisOverlayService : Service() {
         } else {
             ""
         }
-        val answeringEmailQuestions = lastAssistantMsg.lowercase().contains("please share a few quick details:")
+        val lastAssistantTrimmed = lastAssistantMsg.trim()
+        val answeringClarifyingQuestion = lastAssistantTrimmed.lowercase().contains("please share a few quick details:") ||
+            lastAssistantTrimmed.endsWith("?") ||
+            (lastAssistantTrimmed.lines().lastOrNull()?.contains("?") == true)
         val isAboutEmailDraft = draftMatch != null
         val serverUrl = AndroidDeviceControl.getSavedServerUrl(this)
-        if (answeringEmailQuestions || isAboutEmailDraft || !isDeviceTaskCommand(cleaned)) {
+        if (answeringClarifyingQuestion || isAboutEmailDraft || !isDeviceTaskCommand(cleaned)) {
             val offlineGreeting = AndroidDeviceControl.offlineChatReply(cleaned)
             if (serverUrl.isEmpty()) {
                 if (offlineGreeting != null) {
