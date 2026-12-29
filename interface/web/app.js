@@ -4078,6 +4078,10 @@
     logPanel.classList.remove("open");
   });
 
+  window.addEventListener("orientationchange", () => {
+    if (logPanel) logPanel.classList.remove("open");
+  });
+
   sendBtn.addEventListener("click", sendCurrentMessage);
   chatInput.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey) {

@@ -400,7 +400,7 @@ body {
 
 .logs-toggle-btn,
 .logs-close-btn {
-  display: none;
+  display: inline-flex;
 }
 
 .switch-control {
@@ -625,7 +625,7 @@ body {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 296px;
+  grid-template-columns: 1fr;
 }
 
 .chat-panel {
@@ -638,13 +638,25 @@ body {
 }
 
 .log-panel {
-  display: flex;
+  display: none;
   flex-direction: column;
+  position: fixed;
+  right: 12px;
+  top: 62px;
+  bottom: 70px;
+  width: min(320px, calc(100vw - 24px));
+  z-index: 45;
   min-height: 0;
   padding: 14px;
   gap: 10px;
-  border-left: 1px solid var(--line);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
   background: var(--surface);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.14);
+}
+
+.log-panel.open {
+  display: flex;
 }
 
 .recording-banner {
